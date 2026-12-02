@@ -70,17 +70,20 @@ test("pasteText bracketed-pastes via a named buffer (no trailing newline -> no s
   const { runner, calls } = fakeRunner();
   await pasteText(runner, "tdsp-1-x", "/wt/.claude/pasted/paste-1.png");
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls[0], { file: "tmux", args: ["set-buffer", "-b", "tdsp-paste", "--", "/wt/.claude/pasted/paste-1.png"] });
+  const buffer = calls[0].args[2];
+  assert.match(buffer, /^tdsp-paste-[0-9a-f-]{36}$/);
+  assert.deepEqual(calls[0], { file: "tmux", args: ["set-buffer", "-b", buffer, "--", "/wt/.claude/pasted/paste-1.png"] });
   // -p = bracketed paste (so claude attaches it as an image), -d removes the buffer after
-  assert.deepEqual(calls[1], { file: "tmux", args: ["paste-buffer", "-t", "tdsp-1-x", "-b", "tdsp-paste", "-p", "-d"] });
+  assert.deepEqual(calls[1], { file: "tmux", args: ["paste-buffer", "-t", "tdsp-1-x", "-b", buffer, "-p", "-d"] });
 });
 
 test("pasteSubmit bracketed-pastes text, then sends a real Enter", async () => {
   const { runner, calls } = fakeRunner();
   await pasteSubmit(runner, "tdsp-1-x", "hello\nworld");
   assert.equal(calls.length, 3);
-  assert.deepEqual(calls[0], { file: "tmux", args: ["set-buffer", "-b", "tdsp-paste", "--", "hello\nworld"] });
-  assert.deepEqual(calls[1], { file: "tmux", args: ["paste-buffer", "-t", "tdsp-1-x", "-b", "tdsp-paste", "-p", "-d"] });
+  const buffer = calls[0].args[2];
+  assert.deepEqual(calls[0], { file: "tmux", args: ["set-buffer", "-b", buffer, "--", "hello\nworld"] });
+  assert.deepEqual(calls[1], { file: "tmux", args: ["paste-buffer", "-t", "tdsp-1-x", "-b", buffer, "-p", "-d"] });
   assert.deepEqual(calls[2], { file: "tmux", args: ["send-keys", "-t", "tdsp-1-x", "Enter"] });
 });
 
@@ -256,8 +259,8 @@ test("startSession(agent='kimi') launches Kimi TUI, then submits the prompt", as
   const paste = calls.findIndex((call) => call.args[0] === "set-buffer");
   assert.ok(ready > calls.indexOf(launch) && ready < paste, "the opening waits for Kimi's TUI before it is pasted");
   assert.deepEqual(calls.slice(-3), [
-    { file: "tmux", args: ["set-buffer", "-b", "tdsp-paste", "--", "do it"] },
-    { file: "tmux", args: ["paste-buffer", "-t", "tdsp-1-x", "-b", "tdsp-paste", "-p", "-d"] },
+    { file: "tmux", args: ["set-buffer", "-b", calls.find(c => c.args[0] === "set-buffer")!.args[2], "--", "do it"] },
+    { file: "tmux", args: ["paste-buffer", "-t", "tdsp-1-x", "-b", calls.find(c => c.args[0] === "set-buffer")!.args[2], "-p", "-d"] },
     { file: "tmux", args: ["send-keys", "-t", "tdsp-1-x", "Enter"] },
   ]);
 });

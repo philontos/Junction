@@ -1,242 +1,177 @@
-// Mobile "阅读 / Reading" view. Renders a task's agent conversation — fetched from
-// the owning node's transcript endpoint as a normalized Entry stream — into a
-// native, smooth-scrolling chat, and auto-tails new messages while it's open.
-// Read-only: the shared input bar sends, and the live terminal (实时) is where you watch/act. The one
-// write-ish exception is echoUser(): a just-sent message is echoed optimistically so it
-// shows before the next poll; the transcript stays the source of truth (see below).
-//
-// Imports only DOM + pure target helpers. The mode plumbing runs the OTHER way (mobile.js calls
-// openReading/closeReading; the empty-transcript "go live" nudge is an injected
-// callback; the "去实时" button is window-bridged), so there's no import cycle.
+// Per-task, memory-only conversation state. Reading never recreates a terminal,
+// changes focus, or blocks another task's request. Modern nodes push incremental
+// pages over the existing socket; older/SSH nodes use the same cursor over HTTP.
 import { $, api } from "../core/dom.js";
 import { targetWaiting, transcriptUrl } from "../core/reading-target.js";
+import { watchTranscript } from "./terminal.js";
+import { createTranscriptView } from "./transcript-view.js";
 
-const POLL_MS = 2500;
-const MAX_POLL_MS = 15000;
+const sessions = new Map();
+let mount, active = null, opened = false;
 
-let box = null;                 // #term-read scroll container
-let paneId = null;              // local numeric id or "n<host>:<task>" (null = unopened)
-let agent = "claude";           // for the assistant role label
-let source = null, cursor = 0;  // tail state: file identity + byte cursor (see server)
-let lastRole = null;            // drives role-change headers
-let hasContent = false;
-let atBottom = true;
-let timer = null;
-let polling = false;
-let onEmpty = null;             // called once when a fresh load has no conversation (→ 实时)
-const tools = new Map();        // tool_call id → { body, status } nodes, to fold results in
-const pending = [];             // optimistic echoes awaiting their transcript entry: { nodes, text }
-
-export function initReading(opts = {}) {
-  box = $("term-read");
-  onEmpty = opts.onEmpty || null;
-  box.addEventListener("scroll", () => {
-    atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 44;
-    $("read-jump").classList.toggle("show", !atBottom);
+export function initReading() {
+  mount = $("term-read");
+  $("read-jump").addEventListener("click", scrollReadingToBottom);
+  document.addEventListener("visibilitychange", () => {
+    if (!active || !opened) return;
+    if (document.visibilityState === "hidden") stop(active);
+    else start(active);
   });
-  $("read-jump").addEventListener("click", () => { atBottom = true; box.scrollTop = box.scrollHeight; $("read-jump").classList.remove("show"); });
 }
+function session(id) {
+  let s = sessions.get(id);
+  if (s) { sessions.delete(id); sessions.set(id, s); return s; }
+  const viewport = document.createElement("div"); viewport.className = "read-session";
+  viewport.hidden = true; mount.append(viewport);
+  s = { id, viewport, source: null, cursor: 0, loaded: false, more: false,
+    rows: [], tools: new Map(), echoes: new Map(), role: null, version: 0,
+    timer: null, abort: null, unsubscribe: null, polling: false, applying: false, disposed: false, failures: 0 };
+  s.view = createTranscriptView(viewport, row => renderRow(row, s.agent), following => {
+    if (s === active) $("read-jump").classList.toggle("show", !following);
+  });
+  sessions.set(id, s);
+  // Cache only a few task views; source data remains on its owning device.
+  for (const [key, cached] of sessions) {
+    if (sessions.size <= 6) break;
+    if (cached !== active && cached !== s) disposeReading(key);
+  }
+  return s;
+}
+function stateRow(s, key) {
+  if (s.rows.length || s.echoes.size) return;
+  s.view.update([{ type: "state", text: I18N.t(key), version: ++s.version }], true);
+}
+function redraw(s, reset = false) { s.view.update([...s.rows, ...s.echoes.values()], reset); }
 
-// Begin (or resume) reading a local or transcript-capable remote task. Pending/new
-// pane ids have no semantic endpoint and are ignored here.
 export function openReading(id) {
-  if (!transcriptUrl(id)) return;
-  if (id !== paneId) reset(id);
-  stopPoll();
-  polling = true;
-  tick();
+  if (!mount || !transcriptUrl(id)) return;
+  if (active && active.id !== id) { stop(active); active.viewport.hidden = true; }
+  active = session(id); opened = true; active.viewport.hidden = false; active.view.show();
+  if (!active.loaded) stateRow(active, "read.loading");
+  start(active);
 }
-export function closeReading() { polling = false; stopPoll(); }
-function stopPoll() { if (timer) { clearTimeout(timer); timer = null; } }
-function schedulePoll(delay) {
-  if (!polling) return;
-  stopPoll();
-  timer = setTimeout(tick, delay);
+export function closeReading() { opened = false; if (active) stop(active); }
+export function disposeReading(id) {
+  const s = sessions.get(id); if (!s) return;
+  stop(s); s.disposed = true; s.view.dispose(); s.viewport.remove(); sessions.delete(id);
+  if (active === s) active = null;
 }
-
-export function scrollReadingToBottom() {
-  if (!box) return;
-  atBottom = true;
-  box.scrollTop = box.scrollHeight;
-  $("read-jump").classList.remove("show");
+export function scrollReadingToBottom() { active?.view.latest(); }
+export function refreshReading(id) { const s = sessions.get(id); if (s === active && opened && !s.unsubscribe) schedule(s, 0); }
+export function reflectReceipt(id, receipt) {
+  const s = sessions.get(id);
+  if (!s || receipt.kind !== "submit" || !receipt.text.trim()) return;
+  if (receipt.state === "pending" && s.loaded && !s.more && !s.applying && !s.echoes.has(receipt.id)) {
+    s.echoes.set(receipt.id, { type: "local", text: receipt.text, state: receipt.state, version: 0, source: s.source });
+    s.view.latest();
+  }
+  const echo = s.echoes.get(receipt.id);
+  if (echo) { echo.state = receipt.state; echo.version++; redraw(s); }
 }
-
-// ---- optimistic echo (乐观上屏) ----
-// Sending is terminal-bound, so a message only shows once the agent writes it to the
-// transcript AND the next poll picks it up — seconds of "did that go through?". echoUser
-// renders it immediately instead. The echo is a pure overlay: it reuses the normal
-// user-bubble markup but touches NONE of the tail state (cursor/source/lastRole/tools),
-// so polling stays correct no matter what happens to the echo. settleEcho removes it
-// when the real entry arrives; reset/clearRendered drop leftovers with everything else.
-
-// Echo a just-sent user message for the task being read (no-op for any other id, so the
-// caller doesn't need to know whether reading is open). Empty text = a bare Enter
-// accepting some prompt's default — not a message, nothing to echo.
-export function echoUser(id, text) {
-  if (id !== paneId || !box) return;
-  const t = String(text ?? "").trim();
-  if (!t) return;
-  const nodes = [roleHeader("user"), entryNode({ t: "user", text: t })];
-  for (const n of nodes) box.appendChild(n);
-  pending.push({ nodes, text: t });
-  scrollReadingToBottom();
+function stop(s) {
+  s.polling = false; clearTimeout(s.timer); s.timer = null;
+  s.abort?.abort(); s.abort = null;
+  s.unsubscribe?.(); s.unsubscribe = null;
 }
-
-// An arriving user entry settles echoes up to and including its own: sends reach the
-// agent in order, so any echo OLDER than a transcribed message will never show up (it
-// answered a TUI prompt, say, and isn't a conversation message) — drop those too rather
-// than let phantoms linger. No exact match (text transformed in transit) settles just
-// the oldest: a transient re-render next poll beats a permanent duplicate bubble.
-function settleEcho(text) {
-  if (!pending.length) return;
-  const t = String(text ?? "").trim();
-  let i = pending.findIndex((p) => p.text === t);
-  if (i < 0) i = 0;
-  for (const p of pending.splice(0, i + 1)) for (const n of p.nodes) n.remove();
+function start(s) {
+  if (s.polling || s.unsubscribe || !mount.clientHeight || document.visibilityState === "hidden") return;
+  s.polling = true; schedule(s, 0);
 }
-
-function clearPending() {
-  for (const p of pending) for (const n of p.nodes) n.remove();
-  pending.length = 0;
+function schedule(s, delay) {
+  clearTimeout(s.timer);
+  if (!opened || active !== s || s.disposed || document.visibilityState === "hidden") return;
+  s.timer = setTimeout(() => tick(s), delay);
 }
-
-function reset(id) {
-  paneId = id; source = null; cursor = 0; lastRole = null; hasContent = false; atBottom = true;
-  failures = 0;
-  tools.clear(); clearPending();
-  box.innerHTML = `<div class="rd-state" id="rd-state">${esc(I18N.t("read.loading"))}</div>`;
-}
-
-// Ticks run strictly one at a time. Overlapping polls — a fetch outlasting POLL_MS on a
-// slow link, or the immediate tick every openReading fires — would all ask from the same
-// not-yet-advanced cursor and each append the same window (the "my message showed up 3×"
-// bug). A tick arriving mid-flight coalesces into ONE follow-up run instead, so opening /
-// switching during a slow fetch still refreshes promptly rather than waiting a full poll.
-let busy = false, again = false, failures = 0;
-async function tick() {
-  if (busy) { again = true; return; }
-  busy = true;
-  let immediate = false;
+async function tick(s) {
+  if (!s.polling || s.abort || s.disposed) return;
+  if (s.applying) { schedule(s, 50); return; }
+  // Only move to the push stream between HTTP pages. Both transports share the
+  // same source/cursor and never apply an overlapping page.
+  s.unsubscribe = watchTranscript(s.id, s.cursor, s.source, data => apply(s, data), reason => {
+    stateRow(s, "read.unavailable");
+    if (reason === "disconnected") {
+      const unsubscribe = s.unsubscribe; s.unsubscribe = null; unsubscribe?.(); schedule(s, 500);
+    }
+  });
+  if (s.unsubscribe) return;
+  const abort = s.abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), 15000);
+  let delay = 1500;
   try {
-    const id = paneId;
-    const endpoint = transcriptUrl(id);
-    if (!endpoint) return;
-    const q = new URLSearchParams({ since: String(cursor) });
-    if (source) q.set("source", source);
-    let data;
-    try {
-      data = await api(endpoint + "?" + q.toString());
-    } catch {
-      failures++;
-      if (paneId === id && !hasContent) showState(I18N.t("read.unavailable"));
-      return;
-    }
-    if (paneId !== id) return;                                 // switched away mid-fetch
-    failures = 0;
-    agent = data.agent || agent;
-    if (source !== null && data.source !== source) clearRendered();   // a new session started → reload
-    const firstLoad = source === null;
-    source = data.source;
-    if (data.entries && data.entries.length) { hasContent = true; hideState(); appendAll(data.entries); }
-    else if (firstLoad && !hasContent) { showState(I18N.t("read.empty")); if (onEmpty) onEmpty(); }
-    cursor = data.cursor ?? cursor;
-    immediate = !!data.hasMore;
+    const q = new URLSearchParams({ since: String(s.cursor) });
+    if (s.source) q.set("source", s.source);
+    const data = await api(transcriptUrl(s.id) + "?" + q, { signal: abort.signal });
+    if (abort.signal.aborted || s.disposed) return;
+    await apply(s, data); s.failures = 0; delay = data.hasMore ? 0 : 1500;
+  } catch {
+    if (!abort.signal.aborted) { s.failures++; stateRow(s, "read.unavailable"); }
+    delay = Math.min(15000, 1500 * 2 ** s.failures);
   } finally {
-    busy = false;
-    if (!polling) { again = false; return; }
-    if (again || immediate) { again = false; tick(); }
-    else {
-      const retryMs = Math.min(MAX_POLL_MS, POLL_MS * (2 ** Math.max(0, failures - 1)));
-      schedulePoll(retryMs);
+    clearTimeout(timeout);
+    if (s.abort === abort) { s.abort = null; schedule(s, delay); }
+  }
+}
+async function apply(s, data) {
+  if (s.disposed || !data || !Array.isArray(data.entries) || !Number.isSafeInteger(data.cursor)) return;
+  if (s.loaded && data.source === s.source && data.cursor === s.cursor) return;
+  s.applying = true;
+  try {
+    const reset = (s.source !== null && s.source !== data.source) || (s.source === data.source && data.cursor < s.cursor);
+    if (reset) { s.rows = []; s.tools.clear(); s.echoes.clear(); s.role = null; }
+    s.agent = data.agent; s.source = data.source; s.more = !!data.hasMore;
+    let count = 0;
+    for (const entry of data.entries) {
+      if (entry.t === "user") {
+        // Match only locally submitted text AFTER the initial backlog was read.
+        // Never settle an arbitrary oldest echo or write optimistic text into logs.
+        for (const [id, echo] of s.echoes) if (echo.source === s.source && echo.text.trim() === entry.text.trim()) {
+          s.echoes.delete(id); break;
+        }
+      }
+      if (entry.t === "tool_result" && s.tools.has(entry.id)) {
+        const row = s.tools.get(entry.id); row.result = entry; row.version++;
+      } else {
+        const role = entry.t === "user" ? "user" : "assistant";
+        const row = { ...entry, type: entry.t, header: s.role !== role ? role : null, version: 0, open: false };
+        s.role = role; s.rows.push(row);
+        if (entry.t === "tool_call" && entry.id) s.tools.set(entry.id, row);
+      }
+      // Large initial histories yield to typing and navigation between batches.
+      if (++count % 200 === 0) { await new Promise(resolve => setTimeout(resolve, 0)); if (s.disposed) return; }
     }
-  }
+    s.cursor = data.cursor; s.loaded = true;
+    if (s.rows.length || s.echoes.size) redraw(s, reset);
+    else stateRow(s, "read.empty");
+  } finally { s.applying = false; }
 }
-
-function clearRendered() { box.innerHTML = ""; lastRole = null; hasContent = false; tools.clear(); clearPending(); cursor = 0; }
-function showState(msg) { box.innerHTML = `<div class="rd-state">${esc(msg)}</div>`; }
-function hideState() { const s = box.querySelector(".rd-state"); if (s) s.remove(); }
-
-// ---- rendering ----
-
-function appendAll(entries) {
-  for (const e of entries) {
-    if (e.t === "user") settleEcho(e.text);
-    if (e.t === "tool_result") { foldResult(e); continue; }
-    const dr = e.t === "user" ? "user" : "assistant";
-    if (dr !== lastRole) { box.appendChild(roleHeader(dr)); lastRole = dr; }
-    box.appendChild(entryNode(e));
+function renderRow(row, agent) {
+  const node = document.createElement("article"); node.className = "rd-row";
+  if (row.type === "state") { node.className += " rd-state"; node.textContent = row.text; return node; }
+  if (row.header) {
+    const label = row.header === "user" ? I18N.t("read.you") : ({ codex: "Codex", kimi: "Kimi", pi: "Pi", claude: "Claude" }[agent] || agent || "Agent");
+    node.innerHTML = `<div class="rd-role ${row.header}">${esc(label)}</div>`;
   }
-  // unsettled echoes are still the newest sends — keep them below what just rendered
-  // (appendChild MOVES an attached node, so this is a reorder, not a duplicate)
-  for (const p of pending) for (const n of p.nodes) box.appendChild(n);
-  if (atBottom) box.scrollTop = box.scrollHeight;
-  else $("read-jump").classList.add("show");
+  if (row.type === "user" || row.type === "local") {
+    node.innerHTML += `<div class="rd-bubble"><div class="rd-text">${mdLite(row.text)}</div></div>`;
+    if (row.type === "local") {
+      const label = document.createElement("div"); label.className = "rd-delivery";
+      label.textContent = I18N.t("interaction." + row.state); node.append(label);
+    }
+  } else if (row.type === "assistant") node.innerHTML += `<div class="rd-text">${mdLite(row.text)}</div>`;
+  else {
+    const details = document.createElement("details"); details.className = "rd-blk"; details.open = row.open;
+    const thinking = row.type === "thinking", result = row.result || (row.type === "tool_result" ? row : null);
+    const title = thinking ? I18N.t("read.thinking") : row.name || I18N.t("read.running");
+    details.innerHTML = `<summary><span class="rd-caret">▶</span><span class="rd-tname">${esc(title)}</span><span class="rd-targ">${esc(row.arg || "")}</span><span class="rd-tstatus ${result ? result.ok ? "ok" : "bad" : ""}">${result ? result.ok ? "✓" : "✗" : ""}</span></summary>`;
+    const content = document.createElement("pre"); content.className = thinking ? "rd-think rd-blkbody" : "rd-out rd-blkbody";
+    content.textContent = thinking ? row.text : result?.output || I18N.t(result ? "read.noOutput" : "read.running");
+    details.append(content); details.addEventListener("toggle", () => { row.open = details.open; }); node.append(details);
+  }
+  return node;
 }
-
-function roleHeader(dr) {
-  const d = document.createElement("div");
-  d.className = "rd-role " + dr;
-  const agentName = agent === "codex" ? "Codex" : agent === "kimi" ? "Kimi" : "Claude";
-  d.innerHTML = dr === "user"
-    ? esc(I18N.t("read.you"))
-    : `<span class="rd-dot"></span>${esc(agentName)}`;
-  return d;
-}
-
-function entryNode(e) {
-  if (e.t === "user") {
-    const d = document.createElement("div");
-    d.className = "rd-msg user";
-    d.innerHTML = `<div class="rd-bubble"><div class="rd-text">${mdLite(e.text)}</div></div>`;
-    return d;
-  }
-  if (e.t === "assistant") {
-    const d = document.createElement("div");
-    d.className = "rd-text";
-    d.innerHTML = mdLite(e.text);
-    return d;
-  }
-  if (e.t === "thinking") {
-    const d = document.createElement("details");
-    d.className = "rd-blk";
-    d.innerHTML = `<summary><span class="rd-caret">▶</span>💭 ${esc(I18N.t("read.thinking"))}</summary><div class="rd-blkbody rd-think">${esc(e.text)}</div>`;
-    return d;
-  }
-  // tool_call
-  const d = document.createElement("details");
-  d.className = "rd-blk rd-tool";
-  d.innerHTML = `<summary><span class="rd-caret">▶</span>🔧 <span class="rd-tname">${esc(e.name)}</span> <span class="rd-targ">${esc(e.arg || "")}</span><span class="rd-tstatus"></span></summary><div class="rd-blkbody"><pre class="rd-out">${esc(I18N.t("read.running"))}</pre></div>`;
-  if (e.id) tools.set(e.id, { status: d.querySelector(".rd-tstatus"), out: d.querySelector(".rd-out") });
-  return d;
-}
-
-// Fill a tool's result into its call block (correlated by id, possibly across polls).
-// If the call hasn't been seen (rare out-of-order), render the result standalone.
-function foldResult(e) {
-  const t = e.id && tools.get(e.id);
-  if (t) {
-    t.out.textContent = e.output || I18N.t("read.noOutput");
-    t.status.textContent = e.ok ? "✓" : "✗";
-    t.status.classList.add(e.ok ? "ok" : "bad");
-    return;
-  }
-  if (lastRole !== "assistant") { box.appendChild(roleHeader("assistant")); lastRole = "assistant"; }
-  const d = document.createElement("details");
-  d.className = "rd-blk rd-tool";
-  d.innerHTML = `<summary><span class="rd-caret">▶</span>🔧 <span class="rd-tstatus ${e.ok ? "ok" : "bad"}">${e.ok ? "✓" : "✗"}</span></summary><div class="rd-blkbody"><pre class="rd-out">${esc(e.output || "")}</pre></div>`;
-  box.appendChild(d);
-}
-
-// Update the "needs you" banner: shown while reading a task that is blocked on a
-// permission prompt (task.waiting, the same amber-light signal the list uses). Fed by
-// main.js after each task poll so reading.js stays decoupled from the task cache.
 export function reflectWaiting(selId, tasks, fleet) {
-  const banner = $("read-banner");
-  if (!banner) return;
-  const show = selId === paneId
-    && targetWaiting(paneId, tasks, fleet)
-    && !document.body.classList.contains("mode-live");
-  banner.classList.toggle("show", show);
+  $("read-banner")?.classList.toggle("show", active?.id === selId && targetWaiting(selId, tasks, fleet)
+    && !document.body.classList.contains("mode-live"));
 }
 
 // ---- tiny markdown: fenced code, inline code, HTML-escaped, newlines preserved ----

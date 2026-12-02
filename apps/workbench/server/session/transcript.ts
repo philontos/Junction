@@ -20,6 +20,7 @@ import { agentAdapter, asAgentKind, type AgentKind } from "../agents/index.js";
 import { isAgentKind } from "./agent.js";
 import type { Task } from "../core/db.js";
 import { taskCwd } from "../task/workspace.js";
+import { readTranscriptTail } from "./transcript-tail.js";
 
 import type { Entry } from "../agents/types.js";
 export type { Entry } from "../agents/types.js";
@@ -63,7 +64,7 @@ export type TranscriptCommandResult =
   | { ok: false; error: "notFound" | "invalidRequest" | "readFailed"; message: string };
 
 const SOURCE_CAP = 4096;
-const PAGE_CAP = 4 * 1024 * 1024;
+const PAGE_CAP = 256 * 1024;
 export function isTranscriptReadRequest(value: unknown): value is TranscriptReadRequest {
   const request = value as Partial<TranscriptReadRequest> | null;
   return !!request
@@ -108,17 +109,18 @@ export function isTranscriptResult(value: unknown): value is TranscriptResult {
 
 // Read a file's bytes from `since` to EOF, keeping only complete lines. Returns the new
 // text and the advanced byte cursor; resets to 0 if the file shrank (rotated).
-async function tailFrom(runner: Runner, file: string, since: number): Promise<{ text: string; cursor: number } | null> {
+async function tailFrom(runner: Runner, file: string, since: number): Promise<{ text: string; start: number; cursor: number; more?: boolean } | null> {
+  if (runner.readRange) return readTranscriptTail(runner.readRange.bind(runner), file, since);
   const sizeOut = await runner.exec("wc", ["-c", file]).catch(() => null);
   if (sizeOut == null) return null;   // missing / unreadable
   const size = parseInt(sizeOut.trim().split(/\s+/)[0] || "0", 10) || 0;
   let from = since > size ? 0 : since;   // shrank/rotated → reload from the top
-  if (from >= size) return { text: "", cursor: size };
+  if (from >= size) return { text: "", start: from, cursor: size };
   const raw = await runner.exec("tail", ["-c", "+" + (from + 1), file]).catch(() => "");
   const lastNl = raw.lastIndexOf("\n");
-  if (lastNl < 0) return { text: "", cursor: from };   // no complete line yet
+  if (lastNl < 0) return { text: "", start: from, cursor: from };   // no complete line yet
   const consumed = raw.slice(0, lastNl + 1);
-  return { text: consumed, cursor: from + Buffer.byteLength(consumed, "utf8") };
+  return { text: consumed, start: from, cursor: from + Buffer.byteLength(consumed, "utf8") };
 }
 
 /**
@@ -151,7 +153,7 @@ export async function readTranscript(
 
   const parse = userOnly ? adapter.parseUserLine! : adapter.parseLine;
   const entries: Entry[] = [];
-  let cursor = from;
+  let cursor = tail.start;
   let payloadBytes = 0;
   for (const line of tail.text.split("\n")) {
     if (!line) {
@@ -172,5 +174,5 @@ export async function readTranscript(
     cursor += lineBytes;
   }
   cursor = Math.min(cursor, tail.cursor);
-  return { agent, source, entries, cursor, hasMore: cursor < tail.cursor, mode };
+  return { agent, source, entries, cursor, hasMore: cursor < tail.cursor || !!tail.more, mode };
 }

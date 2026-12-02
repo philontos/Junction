@@ -20,6 +20,7 @@
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/vendor/xterm.css" />
 <link rel="stylesheet" href="/css/app.css" />
+<link rel="stylesheet" href="/css/task-view.css" />
 <link rel="stylesheet" href="/css/navigation.css" />
 <link rel="modulepreload" href="/js/main.js" />
 <link rel="modulepreload" href="/js/core/workbench-data.js" />
@@ -39,16 +40,17 @@
       <!-- mobile master-detail: back to the machine/repo list. Hidden on desktop
            (the list is always visible there). -->
       <button id="term-back" class="sec" onclick="mobileBack()" data-i18n-title="m.back" aria-label="Back">‹</button>
-      <!-- mobile-only 阅读/实时 mode toggle (hidden on desktop). Reading shows the agent
+      <!-- Shared local reading / live terminal toggle. Reading shows the agent
            conversation as a native-scrolling chat; 实时 is the live terminal. -->
       <div id="term-mode" class="term-mode">
         <button id="tm-read" type="button" class="on" onclick="setReadMode('read')" data-i18n="read.tabRead"></button>
         <button id="tm-live" type="button" onclick="setReadMode('live')" data-i18n="read.tabLive"></button>
       </div>
       <span id="term-title" data-i18n="term.notConnected"></span>
+      <span id="term-status" class="term-status" role="status" aria-live="polite"></span>
       <button id="term-attach" class="attach-btn" type="button" data-i18n="term.attach" data-i18n-title="term.attachCopy"></button>
       <code id="term-claude" class="term-claude" style="display:none"></code>
-      <span style="flex:1"></span>
+      <span class="termbar-spacer" style="flex:1"></span>
       <button id="term-share-context" class="sec" type="button" title="共享当前 Context">共享</button>
       <button id="term-ref" class="term-ref" type="button" data-i18n-title="runtimeRef.open" aria-label="Add reference" hidden>
         <span class="term-ref-plus" aria-hidden="true">＋</span><span class="term-ref-label" data-i18n="runtimeRef.short"></span><span id="term-ref-count" class="term-ref-count" hidden></span>
@@ -61,17 +63,16 @@
       <span>⚠ <b data-i18n="read.needsYou"></b></span>
       <button type="button" onclick="setReadMode('live')" data-i18n="read.goLive"></button>
     </div>
-    <!-- mobile-only reading pane: the agent conversation as a scrollable chat (reading.js).
-         Hidden on desktop and in 实时 mode. -->
+    <!-- Per-task native scroll view, hidden in Live mode. -->
     <div id="term-read" class="term-read"></div>
     <div id="term"></div>
     <div id="term-empty" class="term-empty"><div class="te-ic">🖥</div><div data-i18n="term.empty"></div></div>
-    <!-- mobile-only quick-input bar (hidden on desktop via CSS). A whole line is
+    <!-- Shared local composer. A whole line is
          buffered in the field (IME-friendly) and sent on 发送/Enter; the key row
          sends single keystrokes a soft keyboard can't deliver raw: 1/2/3 answer
          claude's numbered permission prompts (a bare digit selects AND confirms),
          ↑↓↵ drive any other menu, ⌃C/Esc interrupt. All input on mobile routes
-         through here — see js/features/mobile.js. -->
+         through here — see js/features/task-view.js. -->
     <div id="term-input" class="term-input">
       <!-- quick-key popover: toggled by the fixed keyboard button, and auto-opened while the dock task is
            blocked on a permission prompt (mobile.js reflectKeysWaiting). Sticky —
@@ -83,6 +84,7 @@
         <button class="ti-key tk-num" data-k="1" type="button">1</button>
         <button class="ti-key tk-num" data-k="2" type="button">2</button>
         <button class="ti-key tk-num" data-k="3" type="button">3</button>
+        <button class="ti-key" data-k="tab" type="button">Tab</button>
         <button class="ti-key" data-k="up" type="button">↑</button>
         <button class="ti-key" data-k="down" type="button">↓</button>
         <button class="ti-key" data-k="enter" type="button">↵</button>
@@ -90,9 +92,10 @@
         <button class="ti-key" data-k="esc" type="button">Esc</button>
       </div>
       <div class="ti-row">
-        <!-- auto-growing compose field (mobile.js). Enter inserts a newline; 发送 sends
-             (a multiline value goes as one bracketed paste + Enter). -->
+        <!-- Desktop: Enter sends, Shift+Enter inserts a newline. Mobile: Enter
+             inserts a newline. IME confirmation never submits the composer. -->
         <textarea id="ti-field" rows="1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-i18n-ph="m.inputPh"></textarea>
+        <button id="ti-recover" class="sec" type="button" data-i18n="interaction.recover" hidden></button>
         <button id="ti-send" class="primary" type="button" data-i18n="m.send"></button>
       </div>
       <!-- Fixed mobile overlay controls: keyboard at bottom-left, latest at bottom-right.

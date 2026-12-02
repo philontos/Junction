@@ -44,6 +44,10 @@ npm run dev
 
 ## 任务工作区
 
+桌面和手机共用本地输入与阅读视图。输入、中文编辑、滚动和任务切换不等待网络；每个任务保留当前页内的草稿、阅读位置和“阅读 / 实时”选择。长对话只渲染视口附近的内容，隐藏阅读页停止刷新。原生终端仍在“实时”中完整保留。
+
+提交立即显示轻量状态，正文继续按远端记录增量更新。桌面 Enter 发送、Shift+Enter 换行；手机 Enter 换行、Ctrl/Cmd+Enter 发送。空白时发送按钮禁用；在实时视图中，空输入框的发送快捷键或按键行的 ↵ 可以确认远端菜单。Tab 会把本地草稿交给实时终端补全；候选项、菜单和执行结果以远端为准。断线保留新草稿，查询未确认提交的回执，不自动重放；失败或状态不明的内容可以恢复为草稿。回执表示已送达终端，不代表 Agent 已执行完成。旧节点继续支持输入与阅读；草稿补全与送达确认需要升级节点。
+
 新建任务默认自动分配目录，只需选择 Agent 并描述任务。选择仓库时自动创建独立 Worktree；也可以选择“指定已有目录”。从共享 Context 接续时，无需选择工作位置：执行设备自动匹配对应仓库，缺少时添加仓库并拉取代码，再从记录的提交创建新分支和 Worktree；同一仓库有多个登记时复用最早就绪的一项。仓库访问使用本机已有的 Git 认证，不会沿用来源设备的绝对路径或凭据。没有仓库地址的 Context 自动分配独立任务目录；来源包含代码信息却缺少地址时明确提示代码尚未恢复。
 
 接续过程展示读取 Context、准备仓库、拉取代码、创建工作区、启动 Agent 的实际阶段。主仓库或固定提交无法准备时，改为普通 Agent 任务并保留历史，不会冒充恢复成功或改用主分支；修复网络或权限后重试会复用已添加的仓库。历史中只记录了分支时使用该分支的当前版本，并在启动前注明；未提交修改仍不随 Context 传输。
@@ -88,10 +92,13 @@ tdsp context report <task-id> --json
 npm run typecheck
 npm run test:targeted
 npm run test:context
+npm run test:interaction
 npm run build
 ```
 
 构建产生 `dist/node.tar.gz`、`dist/junction.tar.gz`、SHA-256 和共同的源提交号。分别用于节点/云端网关与 Context 服务，无需把 Python 服务安装到每个节点。
+
+`test:interaction` 使用临时 Chrome 配置、模拟任务与内存数据验证弱网交互，不启动 Agent 或 tmux。需要 Chrome，可通过 `CHROME_BIN` 指定路径；`INTERACTION_LATENCY_MS=1500` 可模拟更高延迟。截图保存在 Git 忽略的 `.local/interaction-check/`。
 
 - [部署与升级](deploy/README.md)
 - [架构与依赖方向](docs/architecture.md)

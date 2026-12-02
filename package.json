@@ -22,6 +22,7 @@
     "test:targeted": "node deploy/test-node.mjs",
     "test:context": ".venv/bin/python -m pytest services/junction/tests/test_parsers.py services/junction/tests/test_pi.py services/junction/tests/test_fidelity.py",
     "build": "node deploy/build.mjs",
-    "postinstall": "node deploy/postinstall.mjs"
+    "postinstall": "node deploy/postinstall.mjs",
+    "test:interaction": "node --import tsx apps/workbench/scripts/interaction-check/integration.mjs"
   }
 }

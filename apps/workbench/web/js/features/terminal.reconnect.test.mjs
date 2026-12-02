@@ -72,8 +72,9 @@ beforeEach(t => {
       sent = [];
       closeCalls = 0;
       constructor(url) { this.url = url; sockets.push(this); }
-      open() { this.readyState = 1; this.onopen?.(); }
-      message(data) { this.onmessage?.({ data }); }
+      through = 0;
+      open() { this.readyState = 1; this.onopen?.(); this.onmessage?.({ data: JSON.stringify({ type: "hello", protocol: "junction-terminal/1" }) }); }
+      message(data) { this.through += data.length; this.onmessage?.({ data: JSON.stringify({ type: "output", data, through: this.through }) }); }
       disconnect(code = 1006) { this.readyState = 3; this.onclose?.({ code }); }
       close() { this.closeCalls++; this.readyState = 2; }
       send(data) {
@@ -118,10 +119,11 @@ function visibility(state) {
   document.emit("visibilitychange");
 }
 
-test("returning from background replaces a socket still marked OPEN and shows the current screen", () => {
+test("returning from background replaces a socket still marked OPEN and shows the current screen", t => {
   const old = attach();
   old.open();
   old.message("output before background");
+  t.mock.timers.tick(16);
   const term = terminals[0];
   const lateClose = old.onclose;
   const lateMessage = old.onmessage;
@@ -136,8 +138,9 @@ test("returning from background replaces a socket still marked OPEN and shows th
   assert.deepEqual(current.sent, ["\x00resize:80x24"], "a fresh attachment always receives its size");
   const scrolls = term.scrolls;
   current.message("current tmux screen including output generated in background");
+  t.mock.timers.tick(16);
   assert.equal(term.output.at(-1), "current tmux screen including output generated in background");
-  assert.ok(term.scrolls > scrolls, "the restored screen is visible without re-entering Live");
+  assert.equal(term.scrolls, scrolls, "a reconnect preserves the browser reading position");
   lateClose({ code: 1006 });
   lateMessage({ data: "obsolete socket output" });
   assert.equal(term.output.length, 2, "late events from the replaced connection cannot corrupt the screen");
@@ -207,7 +210,7 @@ test("a close delivered after the foreground event retries automatically", t => 
   assert.equal(sockets.length, 2, "no input or navigation is needed to reconnect");
   sockets[1].open();
   assert.equal(submitToActive("continue"), true);
-  assert.equal(sockets[1].sent.at(-1), '\x00submit:{"text":"continue"}');
+  assert.equal(JSON.parse(sockets[1].sent.at(-1)).text, "continue");
 });
 
 test("failed reconnects back off and stop retrying while the page is hidden", t => {
@@ -307,7 +310,7 @@ test("inactive panes reconnect when selected without stealing the current task",
   attach(1).open();
   assert.equal(sockets.length, 4);
   assert.equal(submitToActive("task one"), true);
-  assert.equal(sockets[3].sent.at(-1), '\x00submit:{"text":"task one"}');
+  assert.equal(JSON.parse(sockets[3].sent.at(-1)).text, "task one");
   assert.deepEqual(sockets[2].sent, ["\x00resize:80x24"]);
 });
 
