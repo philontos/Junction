@@ -143,7 +143,7 @@ export function connect(id) {
     references: t.references || [],
   } : null;
   openPty(`session=${encodeURIComponent(t.session)}`,
-    `#${t.id} ${t.title}`, "tmux attach -t " + t.session, t.id, t.claude_session || "", t.kind === "local" ? "shell" : t.agent, codeTarget, referenceTarget);
+    `#${t.id} ${t.title}`, "tmux attach -t " + t.session, t.id, t.claude_session || "", t.kind === "local" ? "shell" : t.agent, codeTarget, referenceTarget, t.interaction);
 }
 
 let agentPickerEpoch = 0;

@@ -1,0 +1,178 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import type { AgentEvent, AgentItem, AgentModel, AgentSession } from "@junction/agent-adapters/session";
+import { CodexSession } from "@junction/agent-adapters/codex-session";
+import { RpcError } from "@junction/agent-adapters/codex-rpc";
+import { codexAdapter } from "@junction/agent-adapters/codex";
+import type { Runner } from "../fleet/runner.js";
+import type { Task } from "../core/db.js";
+import { taskCwd } from "../task/workspace.js";
+import { pastedDest, pasteTargetBase } from "../task/paste.js";
+
+export const AGENT_PROTOCOL = "junction-agent/1";
+type Selection = { model: string; effort: string | null };
+type Receipt = { type: "receipt"; id: string; state: "pending" | "delivered" | "failed" | "unknown"; error?: string; result?: unknown };
+export const previewItem = (item: AgentItem) => ({ ...item, text: item.text.slice(0, 16000), detail: item.detail?.slice(0, 16000),
+  textLength: item.text.length, detailLength: item.detail?.length || 0,
+  images: item.images?.map(() => ({})) }); // Owner-local paths and data URLs stay on the node.
+
+// One session per owned task, shared by browser tabs. The adapter connection
+// survives a browser disconnect, so approvals and operation receipts remain
+// queryable. No browser can select a daemon, thread, cwd or RPC method.
+export class AgentTaskSession {
+  adapter: AgentSession;
+  selection: Selection | null = null;
+  catalog: AgentModel[] = [];
+  private listeners = new Set<(event: object) => void>();
+  private records = new Map<string, { signature: string; receipt: Receipt; at: number }>();
+  private content = new Map<string, AgentItem>();
+  private contentBytes = 0;
+  private queue = Promise.resolve();
+  private closed = false;
+  touched = Date.now();
+  get retained() { return this.listeners.size > 0 || [...this.records.values()].some(r => r.receipt.state === "pending"); }
+  private settingsFile: string;
+  constructor(readonly task: Task, private runner: Runner, threadId: string,
+    factory: (emit: (event: AgentEvent) => void) => AgentSession = emit => new CodexSession(threadId, taskCwd(task), emit)) {
+    this.settingsFile = path.join(runner.dataDir, "tasks", String(task.id), "agent-selection.json");
+    this.adapter = factory(event => this.event(event));
+  }
+  async open() {
+    await this.adapter.open();
+    try {
+      const saved = JSON.parse(await fs.readFile(this.settingsFile, "utf8"));
+      if (saved.threadId === this.adapter.state.threadId && typeof saved.model === "string") this.selection = { model: saved.model, effort: saved.effort || null };
+    } catch { /* No selection for this exact thread. */ }
+    this.catalog = await this.adapter.models();
+    if (this.selection && !this.catalog.some(m => m.id === this.selection!.model && (!this.selection!.effort || m.efforts.includes(this.selection!.effort)))) this.selection = null;
+  }
+  get online() { return !this.closed; }
+  snapshot() { return { state: this.adapter.state, selection: this.selection, models: this.catalog,
+    interactions: [...this.adapter.interactions.values()], commands: this.adapter.commands }; }
+  listen(fn: (event: object) => void) { this.touched = Date.now(); this.listeners.add(fn); return () => { this.touched = Date.now(); this.listeners.delete(fn); }; }
+  close() { this.closed = true; this.adapter.close(); this.listeners.clear(); this.content.clear(); this.contentBytes = 0; }
+  private emit(event: object) { for (const listener of this.listeners) listener(event); }
+  private remember(item: AgentItem) {
+    const old = this.content.get(item.id);
+    if (old) this.contentBytes -= old.text.length + (old.detail?.length || 0);
+    this.content.set(item.id, item); this.contentBytes += item.text.length + (item.detail?.length || 0);
+    while ((this.content.size > 1000 || this.contentBytes > 32 * 1024 * 1024) && this.content.size > 1) {
+      const [key, row] = this.content.entries().next().value!;
+      this.content.delete(key); this.contentBytes -= row.text.length + (row.detail?.length || 0);
+    }
+  }
+  private event(event: AgentEvent) {
+    if (this.closed) return;
+    if (event.type === "item") { this.remember(event.item); this.emit({ type: "item", item: previewItem(event.item) }); }
+    else if (event.type === "delta") {
+      const item = this.content.get(event.id) || { id: event.id, turnId: event.turnId, nativeType: "stream", kind: event.kind, text: "" };
+      const previous = item[event.field] || "";
+      // Keep the full content; only the preview is bounded. Final item events
+      // replace streaming aggregates with the provider's authoritative value.
+      this.remember({ ...item, [event.field]: previous + event.text });
+      this.emit({ ...event, text: event.text.slice(0, Math.max(0, 16000 - previous.length)), length: previous.length + event.text.length });
+    } else {
+      if (event.type === "offline") this.closed = true;
+      this.emit(event);
+    }
+  }
+  async history(cursor?: string | null) {
+    const page = await this.adapter.history(cursor);
+    for (const item of page.items) if (!this.content.has(item.id)) this.remember(item);
+    return { items: page.items.map(previewItem), cursor: page.cursor };
+  }
+  async item(id: string, turnId: string) {
+    const cached = this.content.get(id);
+    if (cached?.turnId === turnId) return cached;
+    const item = await this.adapter.item(id, turnId); this.remember(item); return item;
+  }
+  async detail(id: string, turnId: string, field: "text" | "detail", offset: number) {
+    const item = await this.item(id, turnId), text = item[field] || "";
+    return { text: text.slice(offset, offset + 64000), total: text.length, offset };
+  }
+  async status() { return { ...await this.adapter.status(), nextModel: this.selection }; }
+  receipt(id: string): Receipt { return this.records.get(id)?.receipt || { type: "receipt", id, state: "unknown" }; }
+  execute(id: string, operation: string, args: any, alive: () => boolean) {
+    const signature = createHash("sha256").update(JSON.stringify([operation, args])).digest("hex");
+    const old = this.records.get(id);
+    if (old) return old.signature === signature ? old.receipt : { type: "receipt", id, state: "failed", error: "操作编号已被使用。" };
+    for (const [key, entry] of this.records) if (entry.receipt.state !== "pending" && (Date.now() - entry.at > 600000 || this.records.size >= 1000)) this.records.delete(key);
+    if (this.records.size >= 1000 || [...this.records.values()].filter(r => r.receipt.state === "pending").length >= 32) {
+      return { type: "receipt", id, state: "failed", error: "待处理操作过多，请稍后重试。" };
+    }
+    const entry = { signature, receipt: { type: "receipt", id, state: "pending" } as Receipt, at: Date.now() };
+    this.records.set(id, entry);
+    const run = async () => {
+      try {
+        if (!alive() || this.closed) throw new Error("连接已断开，操作未发送。");
+        await this.perform(id, operation, args);
+        entry.receipt = { type: "receipt", id, state: "delivered" };
+      } catch (error) {
+        entry.receipt = { type: "receipt", id, state: error instanceof RpcError && error.uncertain ? "unknown" : "failed", error: error instanceof Error ? error.message : "操作失败" };
+      }
+      this.emit(entry.receipt);
+    };
+    // Stop/answers must never wait behind an operation that itself needs an answer.
+    if (operation === "interrupt" || operation === "answer") void run();
+    else this.queue = this.queue.then(run);
+    return entry.receipt;
+  }
+  private async perform(id: string, operation: string, args: any) {
+    if (operation === "submit") {
+      if (typeof args?.text !== "string" || args.text.length > 256000 || !Array.isArray(args.images) || args.images.length > 8) throw new Error("提交内容无效。");
+      const images: string[] = [];
+      for (const name of args.images) {
+        if (typeof name !== "string" || !/^paste-[\w-]+\.(png|jpe?g|webp|gif)$/.test(name)) throw new Error("图片附件无效。");
+        const base = pasteTargetBase(this.task);
+        if (!base) throw new Error("任务没有附件目录。");
+        const file = pastedDest(base, name, "codex");
+        const stat = await fs.lstat(file);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 25 * 1024 * 1024) throw new Error("图片附件不可用。");
+        images.push(file);
+      }
+      await this.adapter.submit(id, args.text, images, this.selection || undefined);
+    } else if (operation === "model") {
+      const catalog = await this.adapter.models();
+      const model = catalog.find(m => m.id === args?.model);
+      if (!model || (args.effort != null && !model.efforts.includes(args.effort))) throw new Error("当前账号不支持此模型或推理强度。");
+      const selection = { model: model.id, effort: args.effort || model.defaultEffort || null };
+      await fs.mkdir(path.dirname(this.settingsFile), { recursive: true, mode: 0o700 });
+      await fs.writeFile(this.settingsFile + ".next", JSON.stringify({ threadId: this.adapter.state.threadId, ...selection }), { mode: 0o600 });
+      await fs.rename(this.settingsFile + ".next", this.settingsFile);
+      this.catalog = catalog; this.selection = selection;
+      this.emit({ type: "selection", selection, models: catalog });
+    } else if (operation === "interrupt") await this.adapter.interrupt();
+    else if (operation === "compact") await this.adapter.compact();
+    else if (operation === "review") await this.adapter.review();
+    else if (operation === "answer") await this.adapter.answer(args?.id, args?.answer);
+    else throw new Error("此命令尚未支持。");
+  }
+}
+
+export function createAgentSessions(runner: Runner) {
+  const sessions = new Map<string, Promise<AgentTaskSession>>();
+  const prune = setInterval(() => {
+    for (const [key, pending] of sessions) void pending.then(session => {
+      if (!session.retained && Date.now() - session.touched > 600000 && sessions.get(key) === pending) {
+        session.close(); sessions.delete(key);
+      }
+    }).catch(() => {});
+  }, 60000);
+  prune.unref();
+  return async (task: Task): Promise<AgentTaskSession> => {
+    if (runner.kind !== "local" || task.agent !== "codex" || task.kind === "local") throw new Error("此任务尚未接入统一会话界面。");
+    const key = `${task.id}:${task.session}:${task.created_at}`;
+    const existing = sessions.get(key);
+    if (existing) { const session = await existing; if (session.online) return session; session.close(); sessions.delete(key); }
+    if (sessions.size >= 32) throw new Error("打开的会话过多，请关闭不用的任务后重试。");
+    const opening = (async () => {
+      const threadId = await codexAdapter.directoryResumeId!(runner, task);
+      if (!threadId || !/^[\w-]{1,128}$/.test(threadId)) throw Object.assign(new Error("Codex 正在准备会话，请稍后重试。"), { retryable: true });
+      const session = new AgentTaskSession(task, runner, threadId);
+      try { await session.open(); return session; } catch (error) { session.close(); throw error; }
+    })();
+    sessions.set(key, opening);
+    try { return await opening; } catch (error) { if (sessions.get(key) === opening) sessions.delete(key); throw error; }
+  };
+}

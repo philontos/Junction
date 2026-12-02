@@ -1,0 +1,47 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createAgentChannel } from "./agent-channel.js";
+
+const turn = () => new Promise(resolve => setImmediate(resolve));
+function fixture(t) {
+  let next = 0; const writes = [], receipts = [];
+  const channel = createAgentChannel({ uuid: () => "id" + ++next, receipt: r => receipts.push({ ...r }) });
+  channel.open(raw => writes.push(JSON.parse(raw))); t.after(() => channel.close());
+  const ready = () => channel.receive({ type: "ready", state: { threadId: "one", status: "idle" }, models: [], commands: [], interactions: [] });
+  const reply = result => channel.receive({ type: "response", id: writes.filter(w => w.type === "request").at(-1).id, result });
+  return { channel, writes, receipts, ready, reply };
+}
+const item = (id, text = id) => ({ id, text, turnId: "turn", kind: "assistant" });
+test("initial history cannot overwrite a newer streaming item; echo matches client id only", async t => {
+  const f = fixture(t); f.ready(); f.channel.receive({ type: "item", item: item("last", "new live text") });
+  f.reply({ items: [item("first"), item("last", "stale")], cursor: null }); await turn();
+  assert.deepEqual(f.channel.state.rows.map(r => r.text), ["first", "new live text"]);
+  const id = f.channel.command("submit", { text: "hello", images: [] });
+  f.channel.receive({ type: "item", item: { ...item("echo", "hello"), clientId: id } });
+  assert.equal(f.channel.state.rows.filter(r => r.text === "hello").length, 1);
+});
+test("reconnect asks for receipts instead of repeating a write and bridges missing history pages", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item("old")], cursor: "older" }); await turn();
+  const id = f.channel.command("compact", {}); f.channel.close(); f.channel.open(raw => f.writes.push(JSON.parse(raw))); f.ready();
+  assert.equal(f.writes.filter(w => w.type === "command").length, 1);
+  assert.deepEqual(f.writes.find(w => w.type === "status").ids, [id]);
+  f.reply({ items: [item("newest")], cursor: "gap" }); await turn();
+  assert.equal(f.writes.at(-1).args.cursor, "gap");
+  f.reply({ items: [item("old"), item("middle")], cursor: "older" }); await turn();
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ["old", "middle", "newest"]);
+  f.channel.receive({ type: "receipt", id, state: "delivered" }); assert.equal(f.channel.commands.get(id).state, "delivered");
+});
+test("older pagination and canonical item completion retain order and content", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item("b")], cursor: "a" }); await turn();
+  const loading = f.channel.history(true); f.reply({ items: [item("a")], cursor: null }); await loading;
+  f.channel.receive({ type: "delta", id: "c", turnId: "turn", field: "text", kind: "assistant", text: "piece", length: 5 });
+  f.channel.receive({ type: "item", item: item("c", "complete") });
+  assert.deepEqual(f.channel.state.rows.map(r => r.text), ["a", "b", "complete"]);
+});
+test("a different thread clears stale history and interactions", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item("private")], cursor: null }); await turn();
+  f.channel.receive({ type: "interaction", interaction: { id: "old" } });
+  f.channel.receive({ type: "ready", state: { threadId: "other" }, models: [], commands: [], interactions: [] });
+  assert.equal(f.channel.state.rows.length, 0); assert.equal(f.channel.interactions.size, 0);
+  f.reply({ items: [], cursor: null }); await turn();
+});

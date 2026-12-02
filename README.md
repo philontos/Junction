@@ -44,7 +44,11 @@ npm run dev
 
 ## 任务工作区
 
-任务默认打开原始实时终端，保留 Agent 的菜单、快捷键、审批和输出。实时与阅读模式共用底部的本地输入框：打字、删除、光标移动和中文输入都在浏览器完成，提交后才异步发送整段文本。桌面 Enter 发送、Shift+Enter 换行；等待期间可以继续编辑下一条草稿。`/model` 仍由远端程序处理，空输入框的方向键、Enter 和快捷键行可以操作原始菜单。终端实例和已有画面在任务切换时保留，网络返回不会抢走输入框焦点。提交后的回显和选择生效仍有网络延迟；直接点击 xterm 输入也仍走原始按键链路。
+升级节点后的 Codex 任务使用统一会话界面：输入、滚动、框选、复制和菜单导航都由浏览器处理，消息、图片、执行和确认异步发送到任务所属设备。页面直接连接原有 Codex App Server 会话，不重启任务，也不把 JSONL 阅读投影当成完整交互协议。原始 JSONL 保持不变；历史按页读取，长工具输出可继续读取，未知内容类型保留详情。需 Codex 支持共享 App Server proxy 与分页接口，当前验证版本为 0.157.1。
+
+在同一输入框输入 `/` 可选择 `/model`、`/status`、`/compact`、`/review`、`/stop`、`/help`。模型目录来自当前 Codex；模型与推理强度选择用于下一轮，正在执行时提交的消息使用原生 steer，不偷偷重启或切换当前执行。`/status` 读取真实会话状态，尚未收到的用量明确标为无统计。审批、提问和简单 MCP 表单直接在会话内处理。未接入的指令或参数明确提示，不会误发给模型；复杂原生交互会标注尚未适配。断线只查询操作回执，不自动重放；未确认消息可恢复草稿。浏览器草稿、阅读位置保留在内存中，模型选择只保存于所属节点的任务目录。
+
+Claude、Pi、普通 shell、旧节点和 SSH 聚合视图保留原始终端。实时与阅读模式共用底部的本地输入框：打字、删除、光标移动和中文输入都在浏览器完成，提交后才异步发送整段文本。桌面 Enter 发送、Shift+Enter 换行；等待期间可以继续编辑下一条草稿。其 `/model` 仍由远端程序处理，空输入框的方向键、Enter 和快捷键行可以操作原始菜单。终端实例和已有画面在任务切换时保留，网络返回不会抢走输入框焦点。提交后的回显和选择生效仍有网络延迟；直接点击 xterm 输入也仍走原始按键链路。
 
 有 tmux 历史缓存时，实时终端的滚轮和手机纵向滑动由浏览器处理；鼠标框选、复制始终在本地完成，手机可长按后拖选。浏览缓存历史或选择文字时，画面保持稳定，新输出继续在后台接收。滚到底部、点击 `↓` 或发送命令即可回到实时画面。内容来自真实终端单元格和 tmux 历史，保留终端样式与软换行，不从 JSONL 拼接。较早的缓存内容滚到顶部时异步补载。部分全屏程序（包括当前 Codex）自行管理历史，tmux 历史为空；这时保留原程序的异步滚动，不会一直等待不存在的历史。遇到无法安全重放的终端属性时，从 tmux 重新读取真实纯文本单元格。
 
@@ -103,12 +107,13 @@ npm run test:context
 npm run test:interaction
 npm run test:terminal-browsing
 npm run test:terminal-regressions
+npm run test:agent-view
 npm run build
 ```
 
 构建产生 `dist/node.tar.gz`、`dist/junction.tar.gz`、SHA-256 和共同的源提交号。分别用于节点/云端网关与 Context 服务，无需把 Python 服务安装到每个节点。
 
-`test:interaction`、`test:terminal-browsing` 和 `test:terminal-regressions` 使用临时 Chrome 配置、模拟任务与内存数据验证弱网交互，不启动 Agent 或 tmux。需要 Chrome，可通过 `CHROME_BIN` 指定路径；`INTERACTION_LATENCY_MS=1500` 可模拟更高延迟。截图保存在 Git 忽略的 `.local/interaction-check/`。
+`test:interaction`、`test:terminal-browsing`、`test:terminal-regressions` 和 `test:agent-view` 使用临时 Chrome 配置、模拟任务与内存数据验证弱网交互，不启动 Agent 或 tmux。需要 Chrome，可通过 `CHROME_BIN` 指定路径；`INTERACTION_LATENCY_MS=1500` 可模拟更高延迟。截图保存在 Git 忽略的 `.local/interaction-check/`。
 
 - [部署与升级](deploy/README.md)
 - [架构与依赖方向](docs/architecture.md)

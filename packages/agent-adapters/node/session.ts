@@ -1,0 +1,45 @@
+// Provider-independent interaction contract. Execution and persistence remain
+// on the owning node; adapters never import the workbench database.
+export interface AgentItem {
+  id: string; turnId: string; kind: "user" | "assistant" | "thinking" | "tool" | "notice";
+  title?: string; text: string; detail?: string; status?: string; clientId?: string;
+  images?: Array<{ path?: string; url?: string }>;
+  questions?: Array<{ title: string; options?: string[] | null }>;
+  nativeType: string;
+}
+export interface AgentModel {
+  id: string; name: string; description: string; efforts: string[]; defaultEffort?: string;
+}
+export interface AgentInteraction {
+  id: string; kind: "approval" | "questions" | "form" | "unsupported";
+  title: string; detail: string; choices?: Array<{ id: string; label: string }>;
+  questions?: Array<{ id: string; text: string; secret?: boolean; options?: string[] }>;
+  schema?: Record<string, any>; url?: string;
+}
+export interface AgentState {
+  threadId: string; model: string; effort: string | null; status: string; turnId: string | null;
+}
+export type AgentEvent =
+  | { type: "item"; item: AgentItem }
+  | { type: "delta"; id: string; turnId: string; field: "text" | "detail"; text: string; kind: AgentItem["kind"] }
+  | { type: "state"; state: AgentState }
+  | { type: "interaction"; interaction: AgentInteraction }
+  | { type: "resolved"; id: string }
+  | { type: "notice"; message: string }
+  | { type: "offline"; message: string };
+export interface AgentSession {
+  readonly commands: Array<{ name: string; description: string; kind: string }>;
+  state: AgentState;
+  interactions: Map<string, AgentInteraction>;
+  open(): Promise<void>;
+  models(): Promise<AgentModel[]>;
+  history(cursor?: string | null): Promise<{ items: AgentItem[]; cursor: string | null }>;
+  item(id: string, turnId: string): Promise<AgentItem>;
+  submit(id: string, text: string, images: string[], selection?: { model: string; effort?: string | null }): Promise<void>;
+  interrupt(): Promise<void>;
+  compact(): Promise<void>;
+  status(): Promise<Record<string, unknown>>;
+  review(): Promise<void>;
+  answer(id: string, answer: unknown): Promise<void>;
+  close(): void;
+}

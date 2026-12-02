@@ -8,12 +8,14 @@ import { TerminalOutput } from '../../server/session/terminal-output.ts';
 import { TranscriptStream } from '../../server/session/transcript-stream.ts';
 import { TerminalHistory } from '../../server/session/terminal-history.ts';
 import { browserAssets } from '@junction/agent-adapters/browser';
-export async function fixture() {
+import { createAgentFixture } from './agent-fixture.mjs';
+export async function fixture({ unified = false } = {}) {
   const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [], uploads = [], terminalHistories = new Map();
   let failUpload = false;
-  const tasks = demoTasks.map(t => ({ ...t, agent: 'codex', waiting: false, claude_session: null }));
+  const tasks = demoTasks.map(t => ({ ...t, agent: 'codex', waiting: false, claude_session: null, ...(unified ? { interaction: 'junction-agent/1' } : {}) }));
   let dropNext = false, online = true, reads = 0, historyReads = 0, historyPages = 0, historyAcks = 0;
   const LATENCY = Number(process.env.INTERACTION_LATENCY_MS || 800);
+  const agent = createAgentFixture(tasks, LATENCY, writes);
   const history = session => {
     if (!native.has(session)) native.set(session, Array.from({ length: session.includes('48') ? 5000 : 200 }, (_, i) => ({ t: i % 5 === 0 ? 'user' : 'assistant', text: `Message ${i}: 本地滚动与输入验证。` + 'A bounded, incremental conversation. '.repeat(3) })));
     return native.get(session);
@@ -26,8 +28,9 @@ export async function fixture() {
   app.post('/api/tasks/:id/upload-image', express.raw({ type: 'image/*', limit: '25mb' }), (req, res) => {
     uploads.push({ task: Number(req.params.id), bytes: req.body.length });
     if (failUpload) { failUpload = false; res.status(500).json({ error: 'fixture upload failure' }); return; }
-    res.json({ ok: true, text: `Use this image as visual context: /fixture/${req.params.id}/image-${uploads.length}.png` });
+    res.json({ ok: true, text: `Use this image as visual context: /fixture/${req.params.id}/image-${uploads.length}.png`, attachment: `paste-fixture-${uploads.length}.png` });
   });
+  app.get('/api/tasks/:id/agent-image', (_req, res) => res.type('png').send(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBw0AAAAASUVORK5CYII=', 'base64')));
   app.get('/api/fleet', (_req,res) => res.json(fleet));
   app.get('/api/providers', (_req,res) => res.json(providers));
   app.get('/api/onboarding/status', (_req,res) => res.json(onboarding));
@@ -41,6 +44,8 @@ export async function fixture() {
   const connections = new Set();
   server.on('upgrade', (req,socket,head) => { if (!online) { socket.destroy(); return; } wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req)); });
   wss.on('connection', (ws,req) => {
+    const query = new URL(req.url, 'http://fixture').searchParams;
+    if (query.get('protocol') === 'junction-agent/1') { agent.connect(ws, query); return; }
     const session = new URL(req.url, 'http://fixture').searchParams.get('session');
     const send = frame => { const t=setTimeout(()=>{ if(ws.readyState===1) ws.send(JSON.stringify(frame)); },LATENCY/2); t.unref(); };
     let paused=false, remaining=0;
@@ -83,7 +88,7 @@ export async function fixture() {
     ws.on('close',()=>{stream.close();terminalHistory.close();connections.delete(connection);});
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  return {url:`http://127.0.0.1:${server.address().port}`, writes, tasks, uploads,
+  return {url:`http://127.0.0.1:${server.address().port}`, writes, tasks, uploads, agent,
     failUpload(){failUpload=true;},
     setHistory(id, options){const session=tasks.find(t=>t.id===id).session;terminalHistories.set(session,options);for(const c of connections)if(c.session===session)c.paint('');},
     get watches(){return [...connections].filter(c=>c.watching).length;},

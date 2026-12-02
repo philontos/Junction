@@ -1,0 +1,70 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { AgentEvent, AgentSession } from "@junction/agent-adapters/session";
+import { RpcError } from "@junction/agent-adapters/codex-rpc";
+import { AgentTaskSession } from "./agent-session.js";
+import { agentImage } from "./agent-image.js";
+
+async function fixture(t: any) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "junction-agent-session-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const calls: any[] = []; let emit: (e: AgentEvent) => void = () => {};
+  const adapter: AgentSession = { state: { threadId: "thread", model: "a", effort: "low", status: "idle", turnId: null },
+    commands: [{ name: "status", description: "status", kind: "status" }], interactions: new Map(), async open() {}, close() {},
+    async models() { return [{ id: "a", name: "A", description: "", efforts: ["low", "high"] }]; },
+    async history() { return { items: [], cursor: null }; }, async item() { throw new Error("missing"); }, async status() { return {}; },
+    async submit(...args) { calls.push(["submit", ...args]); }, async interrupt() { calls.push(["interrupt"]); }, async compact() {}, async review() {}, async answer() {} };
+  const task = { id: 1, session: "owned", created_at: "fixture", kind: "directory", cwd: directory, agent: "codex" } as any;
+  const runner = { kind: "local", dataDir: directory } as any;
+  const session = new AgentTaskSession(task, runner, "thread", onEvent => { emit = onEvent; return adapter; });
+  t.after(() => session.close()); await session.open();
+  const done = async (id: string) => {
+    for (let i = 0; i < 100; i++) { if (session.receipt(id).state !== "pending") return session.receipt(id); await new Promise(r => setTimeout(r, 5)); }
+    throw new Error("receipt timeout");
+  };
+  return { session, adapter, calls, emit, directory, task, runner, done };
+}
+test("duplicate command executes once, reconnect queries receipts and never replays unknown writes", async t => {
+  const f = await fixture(t), args = { text: "hello", images: [] };
+  f.session.execute("id", "submit", args, () => true); f.session.execute("id", "submit", args, () => true);
+  assert.equal((await f.done("id")).state, "delivered"); assert.equal(f.calls.length, 1);
+  assert.equal(f.session.execute("id", "submit", { text: "different", images: [] }, () => true).state, "failed");
+  f.adapter.submit = async () => { throw new RpcError("connection lost", true); };
+  f.session.execute("uncertain", "submit", args, () => true);
+  assert.equal((await f.done("uncertain")).state, "unknown"); assert.equal(f.session.receipt("missing").state, "unknown");
+});
+test("model choices are validated and persisted for this thread, without changing the running model", async t => {
+  const f = await fixture(t);
+  f.session.execute("bad", "model", { model: "unknown" }, () => true); assert.equal((await f.done("bad")).state, "failed");
+  f.session.execute("good", "model", { model: "a", effort: "high" }, () => true); assert.equal((await f.done("good")).state, "delivered");
+  assert.deepEqual(f.session.selection, { model: "a", effort: "high" }); assert.equal(f.adapter.state.effort, "low");
+  const saved = JSON.parse(await fs.readFile(path.join(f.directory, "tasks/1/agent-selection.json"), "utf8"));
+  assert.equal(saved.threadId, "thread");
+});
+test("closed browser cancels queued sends; stop bypasses a waiting submission", async t => {
+  const f = await fixture(t); let release!: () => void, alive = true;
+  f.adapter.submit = async () => new Promise<void>(resolve => { release = resolve; });
+  f.session.execute("wait", "submit", { text: "hello", images: [] }, () => true);
+  await new Promise(r => setTimeout(r, 0));
+  f.session.execute("queued", "submit", { text: "do not send", images: [] }, () => alive);
+  f.session.execute("stop", "interrupt", {}, () => true);
+  assert.equal((await f.done("stop")).state, "delivered"); alive = false; release();
+  assert.equal((await f.done("queued")).state, "failed");
+});
+test("previews are bounded, full details remain retrievable, attachments cannot select arbitrary paths", async t => {
+  const f = await fixture(t), events: any[] = []; f.session.listen(event => events.push(event));
+  const detail = "fixture".repeat(20000);
+  f.emit({ type: "item", item: { id: "tool", turnId: "t", nativeType: "commandExecution", kind: "tool", text: "cmd", detail } });
+  assert.equal(events[0].item.detail.length, 16000); assert.equal(events[0].item.detailLength, detail.length);
+  assert.equal((await f.session.detail("tool", "t", "detail", 64000)).text, detail.slice(64000, 128000));
+  f.session.execute("badimage", "submit", { text: "", images: ["../../private.png"] }, () => true);
+  assert.equal((await f.done("badimage")).state, "failed"); assert.equal(f.calls.length, 0);
+});
+test("image endpoint only returns recognized image bytes already present in a thread item", async () => {
+  const item = { id: "i", turnId: "t", kind: "user", nativeType: "userMessage", text: "", images: [{ url: "data:image/png;base64,iVBORw0KGgo=" }] } as const;
+  assert.equal((await agentImage({ ...item, images: [...item.images] }, 0)).mime, "image/png");
+  await assert.rejects(agentImage({ ...item, images: [{ url: "https://example.com/private" }] }, 0));
+});

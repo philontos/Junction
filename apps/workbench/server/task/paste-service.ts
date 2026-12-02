@@ -19,7 +19,7 @@ import {
 type DB = Database.Database;
 
 export type PasteImageResult =
-  | { ok: true; text?: string }
+  | { ok: true; text?: string; attachment?: string }
   | { ok: false; error: "badType" | "empty" | "notFound" | "noTarget" | "writeFailed"; message?: string };
 
 export async function pasteImageIntoOwnedTask(
@@ -71,5 +71,5 @@ export async function uploadImageIntoOwnedTask(
     `cd ${quote(base)} && p=$(git rev-parse --git-path info/exclude 2>/dev/null) && [ -n "$p" ] && ` +
       `{ grep -qxF ${quote(excludePattern)} "$p" 2>/dev/null || printf '%s\\n' ${quote(excludePattern)} >> "$p"; }`,
   ]).catch(() => {});
-  return { ok: true, text: pasteInputText(agent, dest) };
+  return { ok: true, text: pasteInputText(agent, dest), attachment: path.basename(dest) };
 }

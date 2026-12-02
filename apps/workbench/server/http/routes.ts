@@ -565,6 +565,7 @@ app.get("/api/tasks", async (_req, res) => {
       }
       return {
         ...t,
+        ...(t.agent === "codex" && t.kind !== "local" ? { interaction: "junction-agent/1" } : {}),
         preparation: taskPreparations.progress(t.id),
         handoff: reportSummary(readContinuationReport(db, t.id)),
         references: publicTaskReferences(db, t.id),
@@ -690,6 +691,20 @@ app.post("/api/tasks/:id/upload-image", express.raw({ type: "image/*", limit: "2
   const result = await uploadImageIntoOwnedTask(db, localRunner, NS, Number(req.params.id), req.headers["content-type"], req.body as Buffer);
   if (!result.ok) return sendPasteFailure(req, res, result);
   res.json(result);
+});
+
+app.get("/api/tasks/:id/agent-image", async (req, res) => {
+  const task = getTask.get(req.params.id) as Task | undefined;
+  if (!task || ["archived", "stopped", "cleaned", "creating", "error"].includes(task.status)) return res.status(404).json({ error: "任务不可用。" });
+  if (typeof req.query.item !== "string" || req.query.item.length > 256 || typeof req.query.turn !== "string"
+    || req.query.turn.length > 256 || !/^\d{1,2}$/.test(String(req.query.index))) return res.status(400).end();
+  try {
+    const { ownedAgentSession } = await import("../session/agent-runtime.js");
+    const { agentImage } = await import("../session/agent-image.js");
+    const session = await ownedAgentSession(task);
+    const result = await agentImage(await session.item(req.query.item, req.query.turn), Number(req.query.index));
+    res.set({ "cache-control": "no-store", "x-content-type-options": "nosniff", "content-type": result.mime }).send(result.data);
+  } catch { res.status(404).json({ error: "图片不可用。" }); }
 });
 
 function transcriptRequest(taskIdValue: string, req: Request): TranscriptReadRequest | null {
