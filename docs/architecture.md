@@ -20,6 +20,40 @@ Public contracts retain their existing versions: `junction.context/1`, optional 
 
 The merge contains both original Git histories. `git log --all` exposes their commits; `git log --follow -- <file>` tracks moved files. New development happens in Junction; the old Switchyard checkout is retained for rollback/reference and is not the ongoing source of release builds.
 
+## Local interaction and asynchronous execution
+
+The browser owns drafts, selection, view choice and scroll position. `task-view.js`
+coordinates the existing task column on desktop and mobile; `reading.js` owns
+per-task, memory-only transcript projections. `transcript-view.js` mounts a
+viewport plus overscan, with indexed variable row heights. Six recent readers
+are retained; closing a task releases its view and input state. No transcript or
+execution credential is persisted in browser storage.
+
+`terminal-channel.js` owns connection-independent command receipts and a bounded
+output queue, independently of DOM rendering. `/pty?protocol=junction-terminal/1`
+opts into a hello followed by framed output, commands, receipts and transcript
+pages. The existing gateway tunnel remains unchanged. A new browser recognizes
+an older node's raw first output and uses the legacy terminal/polling path; old
+browsers continue to receive raw PTY data from new nodes.
+
+The node serializes commands per execution target. IDs deduplicate submissions
+while receipts are retained (bounded, process-local, up to five minutes). A
+receipt means delivered to the terminal, not processed by the Agent. Pending
+operations that have not started are cancelled when their connection closes;
+partial failures are unknown. Reconnection queries receipts without replaying
+commands. After a restart or eviction, an unknown result stays unknown. Each
+tmux paste has a unique buffer. Neither terminal output nor a transcript match
+is treated as proof that a remote menu action succeeded.
+
+PTY flow control uses cumulative credit after xterm has parsed the output, with
+high/low watermarks; it does not wait for a round trip for every chunk or drop
+ANSI sequences. Transcript subscriptions allow one unacknowledged page and one
+read in flight. Terminal activity wakes the reader, with an idle fallback poll;
+hidden readers unsubscribe. Native JSONL is read through bounded asynchronous
+file windows, preserving complete UTF-8 lines and byte cursors. Provider parsing
+stays in `packages/agent-adapters`; original evidence is never rewritten by local
+echoes or transport state.
+
 ## Task workspaces and Context lifecycle
 
 The node allocates execution directories; Junction owns shared Context identities and revisions. Private node data and visible working files have separate roots, both independent of release installations:

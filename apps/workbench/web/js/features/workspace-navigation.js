@@ -38,6 +38,7 @@ export function initWorkspaceNavigation(hooks) {
       document.title = (view === 'contexts' ? 'Context' : I18N.t('workspace.home')) + ' · Junction';
       // No fade-to-empty animation on navigation. Only new data/cards fade in.
       if (view === 'workbench') window.dispatchEvent(new Event('resize'));
+      hooks.onView?.(view);
     }
     workLink.href = brand.href = href('workbench'); contextLink.href = href('contexts');
     if (view === 'contexts') void refresh();

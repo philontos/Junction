@@ -13,6 +13,7 @@ import { createCodexUserMarkerOverlay } from "./codex-terminal-markers.js";
 import { activateCanvasRenderer } from "./terminal-canvas.js";
 import { mountTerminalImeGuard } from "./terminal-ime.js";
 import { mountTerminalStartup } from "./terminal-startup.js";
+import { createTerminalChannel, TERMINAL_PROTOCOL } from "../core/terminal-channel.js";
 
 // taskId -> { id, pane, term, fit, ws, query, agent, title, attach,
 //             codeTarget, referenceTarget, resizeKey }
@@ -22,6 +23,18 @@ let openCodeView = null;
 const RETRY_MIN_MS = 500, RETRY_MAX_MS = 10000, CONNECT_TIMEOUT_MS = 10000;
 const STABLE_CONNECTION_MS = 10000;
 let openReference = null;
+let interactionHooks = {};
+export function setInteractionHooks(hooks) { interactionHooks = hooks; }
+export function interactionState(id) { return panes.get(id)?.channel.snapshot() || { connected: false, pending: 0 }; }
+export function watchTranscript(id, cursor, source, update, error) {
+  return panes.get(id)?.channel.watch(cursor, source, update, error) || null;
+}
+export function sendToPane(id, kind, text) {
+  const p = panes.get(id);
+  if (!p) return null;
+  ensureSocket(p);
+  return p.channel.command(kind, text);
+}
 
 const USER_TURN_RETRY_MS = 400;
 const USER_TURN_RETRY_LIMIT = 8;
@@ -113,20 +126,11 @@ export function setReferenceOpener(open) { openReference = open; }
 // quick-input bar (text line + control-key row); no-op if nothing's attached or
 // the socket isn't open. Returns whether the data was sent.
 export function sendToActive(data) {
-  const p = activeId != null ? panes.get(activeId) : null;
-  if (p) ensureSocket(p);
-  if (p && p.ws && p.ws.readyState === 1) { p.ws.send(data); return true; }
-  return false;
+  return !!sendToPane(activeId, "input", data);
 }
 
 export function submitToActive(text) {
-  const p = activeId != null ? panes.get(activeId) : null;
-  if (p) ensureSocket(p);
-  if (p && p.ws && p.ws.readyState === 1) {
-    p.ws.send("\x00submit:" + JSON.stringify({ text }));
-    return true;
-  }
-  return false;
+  return !!sendToPane(activeId, "submit", text);
 }
 
 export function reconnectActive() {
@@ -139,9 +143,8 @@ export function reconnectActive() {
 // Refit the visible pane synchronously (then repaint). Called after the mobile
 // view flips to terminal — the pane was display:none in list view and couldn't be
 // measured, so its column count is stale until we re-fit against the now-visible box.
-// Entering 实时 always lands on the newest output (the bottom is where prompts sit);
-// a scrollback position left over from a previous visit must not stick. Pure client-
-// side view move; no bytes reach the session, so it's safe under any running app.
+// Preserve the local scroll position when returning to a pane. Merely switching
+// views must not force the user back to the bottom of a long conversation.
 export function fitActiveNow() {
   const p = activeId != null ? panes.get(activeId) : null;
   if (p) {
@@ -149,7 +152,6 @@ export function fitActiveNow() {
     try {
       p.fit.fit();
       sendResize(p);
-      p.term.scrollToBottom();
       p.term.refresh(0, p.term.rows - 1);
       p.codexMarkers?.schedule();
     } catch {}
@@ -374,6 +376,20 @@ function createPane(id, query, agent) {
     userTurnPending: false, userTurnRetry: null,
     userTurnUnknowns: new Set(), userTurnRetries: 0,
   };
+  p.channel = createTerminalChannel({
+    output(data, done) {
+      p.term.write(data, () => {
+        if (!p.disposed) {
+          p.startup.inspect();
+          if (p.agent === "codex") p.codexMarkers?.schedule();
+        }
+        done();
+      });
+    },
+    change: status => interactionHooks.change?.(id, status),
+    receipt: result => interactionHooks.receipt?.(id, result),
+    broken: () => { closeSocket(p); retrySocket(p); },
+  });
   if (agent === "codex") p.codexMarkers = createCodexMarkers(p);
 
   // claude TUI 开了鼠标上报,普通拖拽会被转发给应用; Shift/Option 拖拽走本地选区,松手即复制
@@ -400,7 +416,7 @@ function createPane(id, query, agent) {
   // to xterm untouched.
   term.element.addEventListener("paste", (e) => onPasteImage(e, id), true);
   // keystrokes → this pane's own socket
-  term.onData(d => p.ws && p.ws.readyState === 1 && p.ws.send(d));
+  term.onData(d => p.channel.command("input", d));
 
   panes.set(id, p);
   return p;
@@ -417,6 +433,7 @@ function closeSocket(p) {
   const ws = p.ws;
   p.ws = null;
   if (!ws) return;
+  p.channel.close();
   ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
   try { ws.close(); } catch {}
 }
@@ -460,10 +477,9 @@ function ensureSocket(p) {
   if (p.ws && (p.ws.readyState === 0 || p.ws.readyState === 1)) return;   // CONNECTING/OPEN
   closeSocket(p);
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = p.ws = new WebSocket(`${proto}://${location.host}${nodePath(`/pty?${p.query}&lang=${I18N.lang}`)}`);
+  const ws = p.ws = new WebSocket(`${proto}://${location.host}${nodePath(`/pty?${p.query}&lang=${I18N.lang}&protocol=${encodeURIComponent(TERMINAL_PROTOCOL)}`)}`);
   p.startup.connecting();
   const isCurrent = () => p.ws === ws && panes.get(p.id) === p;
-  let firstOutput = true;
   let openedAt = null;
   p.resizeKey = "";       // a new pty needs one initial size even if dimensions match the old socket
   ws.onopen = () => {
@@ -471,6 +487,7 @@ function ensureSocket(p) {
     clearTimeout(p.connectTimer);
     p.connectTimer = null;
     openedAt = Date.now();
+    p.channel.open(data => { if (isCurrent() && ws.readyState === 1) ws.send(data); else throw new Error("disconnected"); });
     p.disconnectNotified = false;
     if (activeId === p.id) { try { p.fit.fit(); } catch {} }
     sendResize(p);
@@ -478,17 +495,7 @@ function ensureSocket(p) {
   };
   ws.onmessage = (e) => {
     if (!isCurrent() || typeof e.data !== "string" || !e.data) return;
-    const restoreView = firstOutput;
-    firstOutput = false;
-    p.term.write(e.data, () => {
-      if (!isCurrent()) return;
-      p.startup.inspect();
-      if (restoreView && activeId === p.id) {
-        p.term.scrollToBottom();
-        p.term.refresh(0, p.term.rows - 1);
-      }
-      if (p.agent === "codex") p.codexMarkers?.schedule();
-    });
+    p.channel.receive(e.data);
   };
   const disconnected = (event) => {
     if (!isCurrent()) return;
@@ -512,22 +519,20 @@ function ensureSocket(p) {
 // may have been display:none and unmeasurable), repaint, refresh the dock bar
 // and grab the keyboard.
 function showPane(p) {
+  activeId = p.id;
   if (onShow) onShow(p.id);   // mobile: flip to the terminal view BEFORE fitting, so the
                           // pane's box is visible (measurable) when p.fit.fit() runs
                           // — and hand over the id so the quick-input swaps to this task's draft
   hidePendingView();   // a real pane takes over the dock → drop any placeholder overlay
   for (const o of panes.values()) o.pane.style.display = o === p ? "block" : "none";
-  activeId = p.id;
   hideTermEmpty();
   applyBar(p);
   try { p.fit.fit(); } catch {}
-  try { p.term.scrollToBottom(); } catch {}              // attach lands at the newest output
   try { p.term.refresh(0, p.term.rows - 1); } catch {}   // canvas can blank while hidden
   try { p.codexMarkers?.schedule(); } catch {}
   sendResize(p);
-  // on mobile the keyboard is driven by the quick-input field, not the terminal —
-  // don't focus the (readOnly) xterm textarea, which would just fight for focus.
-  if (!document.body.classList.contains("mobile")) p.term.focus();
+  // task-view owns local composer focus on both desktop and mobile. Clicking
+  // the real terminal can still explicitly enter a full-screen remote program.
 }
 
 function applyBar(p) {
@@ -636,7 +641,6 @@ async function uploadPasteImage(taskId, blob) {
       throw new Error(j.error || res.statusText);
     }
     toast(I18N.t("toast.pasteOk"), "success");
-    panes.get(taskId)?.term.focus();
   } catch (err) {
     toast(I18N.t("toast.pasteFailed", { error: err.message }), "error", 6000);
   }
@@ -650,6 +654,7 @@ export function pasteImageUrl(taskId) {
   }
   return `/api/tasks/${taskId}/paste-image`;
 }
+export function pasteImageToTask(event, id) { return onPasteImage(event, id); }
 
 export function transcriptUrl(taskId) {
   if (typeof taskId === "string") {
@@ -827,6 +832,7 @@ export function disposePty(id) {
   try { p.codexMarkers?.dispose(); } catch {}
   try { p.term.dispose(); } catch {}
   p.pane.remove();
+  interactionHooks.dispose?.(id);
   if (activeId === id) { activeId = null; showTermEmpty(); }
 }
 

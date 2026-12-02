@@ -39,6 +39,8 @@ export interface Runner extends CommandRunner {
   exists(p: string): Promise<boolean>;
   /** Read a local text file; null if it is missing. */
   readText(p: string): Promise<string | null>;
+  /** Bounded async file I/O for live transcripts; optional for older runner doubles. */
+  readRange?(p: string, offset: number, length: number): Promise<{ bytes: Buffer; size: number } | null>;
   rmrf(p: string): Promise<void>;
   /** Atomically rename a local file or directory on the same filesystem. */
   rename?(source: string, dest: string): Promise<void>;
@@ -125,6 +127,16 @@ export class LocalRunner implements Runner {
   async mkdirp(dir: string) { fs.mkdirSync(dir, { recursive: true }); }
   async exists(p: string) { return fs.existsSync(p); }
   async readText(p: string) { try { return fs.readFileSync(p, "utf8"); } catch { return null; } }
+  async readRange(p: string, offset: number, length: number) {
+    const handle = await fs.promises.open(p, "r").catch(() => null);
+    if (!handle) return null;
+    try {
+      const { size } = await handle.stat();
+      const bytes = Buffer.alloc(Math.min(length, Math.max(0, size - offset)));
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
+      return { bytes: bytes.subarray(0, bytesRead), size };
+    } finally { await handle.close(); }
+  }
   async rmrf(p: string) { fs.rmSync(p, { recursive: true, force: true }); }
   async rename(source: string, dest: string) { fs.renameSync(source, dest); }
   async putDir(localSrc: string, dest: string) {

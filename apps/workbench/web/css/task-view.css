@@ -1,0 +1,179 @@
+/* Shared task interaction. Layout remains the existing task column; local
+   editing/reading and the real terminal are two views of the same session. */
+.term-status { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; max-width: 180px; }
+.term-status:empty { display: none; }
+.term-status[data-state="failed"], .term-status[data-state="unknown"] { color: var(--amber); }
+.termcol { min-height: 0; }
+#term-read { position: relative; }
+.read-session { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
+  padding: 18px 20px; scrollbar-gutter: stable; }
+.read-session[hidden] { display: none; }
+.rd-row { display: flow-root; padding-bottom: 10px; overflow-anchor: none; }
+.rd-delivery { color: var(--faint); font-size: 11px; padding-top: 4px; }
+/* Shared reading view =========================================
+   A native-scrolling chat rendering of the agent's session transcript, a peer of the
+   live terminal. The 阅读|实时 toggle picks which the .termcol overlay shows; the same
+   input bar drives both. Show/hide uses id-qualified selectors so it out-specifies the
+   desktop `#…{display:none}` hide above. Read is the default; .mode-live flips to live. */
+/* a shell has no transcript — no 阅读: hide the toggle (and the needs-you banner,
+   which is agent-only anyway) and the view stays pinned to 实时 (task-view.js) */
+body.task-open.no-read #term-mode, body.task-open.no-read #read-banner { display: none; }
+body.task-open #term-mode { display: inline-flex; flex: none; gap: 3px; padding: 3px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
+#term-mode button { flex: none; margin: 0; padding: 5px 14px; font-size: 13px; font-weight: 600;
+  border: none; border-radius: 6px; background: transparent; color: var(--muted); }
+#term-mode button.on { background: #d977571f; color: var(--accent-text); box-shadow: inset 0 0 0 1px #d9775566; }
+
+/* the reading pane fills the overlay in read mode; the live #term takes over in live mode */
+body.task-open:not(.mode-live) #term-read {
+  display: block; flex: 1; min-height: 0; overflow: hidden; padding: 0;
+}
+body.mode-live #term-read { display: none; }
+body.task-open:not(.mode-live) #term,
+body.task-open:not(.mode-live) #term-empty { display: none; }
+
+/* needs-you bridge banner */
+#read-banner.show { display: flex; align-items: center; gap: 9px; flex: none;
+  margin: 10px 12px 0; padding: 9px 12px; border-radius: 9px;
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); font-size: 13px; }
+body.mode-live #read-banner { display: none; }
+#read-banner b { color: var(--amber); }
+#read-banner button { margin: 0 0 0 auto; padding: 5px 12px; font-size: 12.5px; font-weight: 600;
+  border: none; border-radius: 6px; background: var(--amber); color: #1a1613; white-space: nowrap; }
+
+/* Compact jump-to-latest arrow (shown by reading.js when scrolled up). JS publishes
+   its visibility; anchoring it inside the composer makes multiline input and open
+   quick keys move it vertically without changing its fixed right edge. */
+#read-jump.show { display: inline-flex; align-items: center; justify-content: center; position: absolute;
+  right: 10px; bottom: calc(100% + var(--ti-keys-offset) + 17px); z-index: 5;
+  width: 34px; height: 34px; min-height: 0; padding: 0; font-size: 16px; font-weight: 600;
+  line-height: 1; border: none; border-radius: 50%;
+  background: var(--accent-strong); color: #fff; box-shadow: 0 4px 12px var(--shadow); }
+#read-jump::after { content: ""; position: absolute; inset: -5px; }
+.read-jump-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+body.mode-live #read-jump { display: none; }
+
+/* message stream */
+.rd-state { color: var(--faint); font-size: 13px; text-align: center; padding: 40px 16px; }
+.rd-role { font-size: 11px; letter-spacing: .5px; color: var(--faint); text-transform: uppercase;
+  margin: 20px 0 7px; display: flex; align-items: center; gap: 7px; }
+.rd-role:first-child { margin-top: 0; }
+.rd-role.user { color: var(--accent-text); }
+.rd-role .rd-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-bar); }
+.rd-msg.user { margin-bottom: 2px; }
+.rd-bubble { background: #d977571f; border: 1px solid #d9775733; border-radius: 12px; padding: 11px 13px; }
+.rd-text { line-height: 1.62; }
+.rd-p { white-space: pre-wrap; word-break: break-word; }
+.rd-text code, .rd-p code { background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 4px; padding: 1px 5px; font-family: Menlo, monospace; font-size: 12.5px; }
+pre.rd-code { background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
+  padding: 11px 13px; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 9px 0; }
+pre.rd-code code { display: block; font-family: Menlo, monospace; font-size: 12.5px; line-height: 1.55;
+  color: var(--text); white-space: pre; }
+.rd-blk { margin: 9px 0; border: 1px solid var(--border); border-radius: 9px;
+  background: color-mix(in srgb, var(--text) 2.5%, transparent); }
+.rd-blk > summary { list-style: none; cursor: pointer; padding: 9px 11px; font-size: 12.5px;
+  color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.rd-blk > summary::-webkit-details-marker { display: none; }
+.rd-blk[open] > summary { border-bottom: 1px solid var(--border); color: var(--text); }
+.rd-caret { color: var(--faint); font-size: 10px; transition: transform .15s ease; flex: none; }
+.rd-blk[open] .rd-caret { transform: rotate(90deg); }
+.rd-tname { font-family: Menlo, monospace; color: var(--text); flex: none; }
+.rd-targ { font-family: Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-tstatus { margin-left: auto; flex: none; }
+.rd-tstatus.ok { color: var(--green); }
+.rd-tstatus.bad { color: var(--red); }
+.rd-blkbody { padding: 10px 11px; }
+.rd-think { font-style: italic; color: var(--faint); line-height: 1.6; white-space: pre-wrap; }
+pre.rd-out { margin: 0; font-family: Menlo, monospace; font-size: 12px; line-height: 1.5;
+  color: var(--muted); white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow-y: auto; }
+
+/* --- quick-input bar (wired in task-view.js): auto-growing compose field + Send, with
+   a fixed-control-toggled special-key popover --- */
+body.task-open .term-input {
+  position: relative;   /* anchor the floating .ti-keys popover */
+  --ti-keys-offset: 0px;
+  z-index: 4; display: flex; flex: none; flex-direction: column;
+  padding: 7px 10px max(7px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border); background: var(--surface);
+}
+.term-input.keys-open { --ti-keys-offset: 61px; } /* 44px key + 16px padding + 1px border */
+/* quick keys: a popover floating just above the input row, shown while .keys-open
+   (fixed toggle, or auto-opened on a waiting permission prompt). Absolute so toggling
+   it never resizes the terminal (no refit churn). One row, keys share the width
+   evenly — every key is a 44px-tall thumb target, no precision needed. */
+.ti-keys {
+  display: none; position: absolute; left: 0; right: 0; bottom: 100%;
+  gap: 6px; padding: 8px 10px;
+  background: var(--surface); border-top: 1px solid var(--border);
+  box-shadow: 0 -6px 20px var(--shadow);
+  overscroll-behavior: contain;
+}
+.term-input.keys-open .ti-keys { display: flex; }
+.ti-key { flex: 1 1 0; min-width: 34px; height: 44px; margin: 0; padding: 0;
+  font-size: 15px; font-family: Menlo, monospace; background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 8px; color: var(--text); }
+.ti-key:active { transform: scale(.93); background: var(--surface-3); }
+/* the dock task is blocked on a permission prompt (mobile navigation adds .keys-urgent from
+   the same amber-light signal as the task cards): tint the answer digits amber */
+.term-input.keys-urgent .tk-num { border-color: #d9775799; background: #d977571f; color: var(--accent-text); }
+/* Send pins to the row's BOTTOM so it holds still as the field grows upward. */
+.ti-row { display: flex; gap: 8px; align-items: flex-end; }
+/* compose field: one row (44px) tall, auto-grows with content up to a cap (task-view.js
+   sets the height), then scrolls. Enter inserts a newline; Send fires it. */
+#ti-field { flex: 1; min-width: 0; margin: 0; font-size: 16px; line-height: 1.4;
+  min-height: 44px; height: 44px; max-height: 160px; padding: 10px 9px;
+  resize: none; overflow-y: auto; }
+#ti-send { flex: none; width: auto; height: 44px; margin: 0; padding: 0 18px; font-size: 14px; }
+
+/* Fixed special-key control: bottom-left, paired with Latest at bottom-right. */
+.ti-float {
+  display: inline-flex; position: absolute; z-index: 6;
+  left: 10px; bottom: calc(100% + var(--ti-keys-offset) + 10px);
+  width: 48px; height: 48px; min-height: 0; margin: 0; padding: 0;
+  align-items: center; justify-content: center;
+  color: var(--muted); background: color-mix(in srgb, var(--surface-2) 92%, transparent);
+  border: 1px solid var(--border-hover); border-radius: 50%;
+  box-shadow: 0 5px 18px var(--shadow);
+  opacity: .9; user-select: none; -webkit-user-select: none;
+  transition: transform .12s, opacity .12s, background .12s, border-color .12s, color .12s;
+}
+.ti-float:hover, .ti-float:active { opacity: 1; background: var(--surface-3); }
+.ti-float:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ti-float[aria-expanded="true"] { color: var(--accent-text); background: #d9775730; border-color: #d9775799; }
+/* Monochrome CSS keyboard icon — avoids platform-dependent emoji rendering. */
+.ti-float-icon { position: relative; display: block; width: 23px; height: 17px;
+  border: 1.7px solid currentColor; border-radius: 4px; pointer-events: none; }
+.ti-float-icon::before { content: ""; position: absolute; left: 3px; top: 3px;
+  width: 3px; height: 3px; border-radius: 1px; background: currentColor;
+  box-shadow: 5px 0 currentColor, 10px 0 currentColor, 15px 0 currentColor; }
+.ti-float-icon::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: 3px;
+  height: 2px; border-radius: 2px; background: currentColor; }
+
+body:not(.task-open) #term-input, body:not(.task-open) #term-mode,
+body:not(.task-open) #term-read, body:not(.task-open) #read-banner { display: none; }
+.ti-keys { overflow-x: auto; }
+#ti-recover { flex: none; margin: 0; font-size: 12px; }
+#ti-recover[hidden] { display: none; }
+@media (min-width: 761px) {
+  body.task-open .term-input { padding: 10px 12px; }
+  .ti-row { padding-left: 36px; }
+  #ti-field { font-size: 14px; min-height: 38px; height: 38px; padding: 8px 10px; }
+  #ti-send { height: 38px; font-size: 13px; padding: 0 14px; }
+  .ti-float { left: 12px; bottom: 13px; width: 30px; height: 30px; border: none;
+    box-shadow: none; background: transparent; border-radius: 6px; }
+  .ti-float-icon { width: 20px; height: 15px; }
+  .ti-key { height: 34px; font-size: 13px; }
+  .term-input.keys-open { --ti-keys-offset: 51px; }
+  .rd-text { font-size: 14px; }
+}
+@media (max-width: 760px) {
+  .read-session { padding: 14px 13px 20px; }
+  .termbar { gap: 6px; }
+  .termbar-spacer { display: none; }
+  #term-mode button { padding: 5px 9px; }
+  .term-status { max-width: 82px; font-size: 10px; }
+}

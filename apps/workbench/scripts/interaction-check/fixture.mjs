@@ -1,0 +1,72 @@
+import http from 'node:http';
+import path from 'node:path';
+import express from 'express';
+import { WebSocketServer } from 'ws';
+import { repos, hosts, tasks as demoTasks, fleet, providers, onboarding, terminalFrame } from '../readme-demo/data.mjs';
+import { TerminalCommands } from '../../server/session/terminal-commands.ts';
+import { TerminalOutput } from '../../server/session/terminal-output.ts';
+import { TranscriptStream } from '../../server/session/transcript-stream.ts';
+export async function fixture() {
+  const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [];
+  const tasks = demoTasks.map(t => ({ ...t, agent: 'codex', waiting: false, claude_session: null }));
+  let dropNext = false, online = true, reads = 0;
+  const LATENCY = Number(process.env.INTERACTION_LATENCY_MS || 800);
+  const history = session => {
+    if (!native.has(session)) native.set(session, Array.from({ length: session.includes('48') ? 5000 : 200 }, (_, i) => ({ t: i % 5 === 0 ? 'user' : 'assistant', text: `Message ${i}: 本地滚动与输入验证。` + 'A bounded, incremental conversation. '.repeat(3) })));
+    return native.get(session);
+  };
+  const snapshot = (session, cursor) => ({ source: session, agent: 'codex', entries: history(session).slice(cursor, cursor + 500), cursor: Math.min(cursor + 500, history(session).length), hasMore: cursor + 500 < history(session).length });
+  app.use('/api', (_req, _res, next) => setTimeout(next, LATENCY));
+  app.get('/api/repos', (_req,res) => res.json(repos));
+  app.get('/api/hosts', (_req,res) => res.json(hosts));
+  app.get('/api/tasks', (_req,res) => res.json(tasks));
+  app.get('/api/fleet', (_req,res) => res.json(fleet));
+  app.get('/api/providers', (_req,res) => res.json(providers));
+  app.get('/api/onboarding/status', (_req,res) => res.json(onboarding));
+  app.get('/api/tasks/:id/transcript', (req,res) => res.json(snapshot(tasks.find(t=>t.id===+req.params.id)?.session || 'fixture', Number(req.query.since || 0))));
+  app.get('/api/junction/status', (_req,res) => res.json({ connected: false }));
+  app.get('/api/junction/connection', (_req,res) => res.json({ configured: false }));
+  app.get('/api/junction/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));
+  app.use(express.static(path.resolve('apps/workbench/web')));
+  const server = http.createServer(app), wss = new WebSocketServer({ noServer: true });
+  const connections = new Set();
+  server.on('upgrade', (req,socket,head) => { if (!online) { socket.destroy(); return; } wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req)); });
+  wss.on('connection', (ws,req) => {
+    const session = new URL(req.url, 'http://fixture').searchParams.get('session');
+    const send = frame => { const t=setTimeout(()=>{ if(ws.readyState===1) ws.send(JSON.stringify(frame)); },LATENCY/2); t.unref(); };
+    let paused=false, remaining=0;
+    const flow = new TerminalOutput(send,()=>{paused=true;},()=>{paused=false; pump();});
+    const stream = new TranscriptStream(async cursor => { reads++; return snapshot(session,cursor); },send);
+    function pump() { while(remaining>0 && !paused){remaining--; flow.write('fixture output '.repeat(256)+'\r\n');} }
+    const connection = { session, watching: false, wake: () => stream.wake(), burst(){remaining=300; pump();} }; connections.add(connection);
+    send({type:'hello',protocol:'junction-terminal/1',transcript:true});
+    flow.write(terminalFrame(session));
+    ws.on('message',raw=> {
+      if(String(raw).startsWith('\x00resize:')) return;
+      const frame=JSON.parse(String(raw));
+      const timer=setTimeout(()=>{
+        if(ws.readyState!==1) return;
+        if(frame.type==='parsed') flow.acknowledge(frame.through);
+        if(frame.type==='watch') { connection.watching=true; stream.subscribe(frame.id,frame.cursor,frame.source); }
+        if(frame.type==='unwatch') { connection.watching=false; stream.unsubscribe(); }
+        if(frame.type==='read-ack') stream.acknowledge(frame.watch,frame.cursor,frame.source);
+        if(frame.type==='status') frame.ids.forEach(id=>send(ledger.status(session,id)));
+        if(frame.type==='command') ledger.submit(session, frame, async()=>{
+          writes.push({session,...frame});
+          if(frame.kind==='submit') {history(session).push({t:'user',text:frame.text});stream.wake();}
+        },()=>ws.readyState===1,result=>{
+          if(result.state==='delivered' && dropNext){dropNext=false;ws.terminate();} else send(result);
+        });
+      },LATENCY/2);timer.unref();
+    });
+    ws.on('close',()=>{stream.close();connections.delete(connection);});
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  return {url:`http://127.0.0.1:${server.address().port}`, writes, tasks,
+    get watches(){return [...connections].filter(c=>c.watching).length;},
+    get reads(){return reads;},
+    append(id,text){const session=tasks.find(t=>t.id===id).session;history(session).push({t:'assistant',text});for(const c of connections)if(c.session===session)c.wake();},
+    drop(){dropNext=true;}, burst(){for(const c of connections)c.burst();},
+    disconnect(){online=false;for(const ws of wss.clients)ws.terminate();}, reconnect(){online=true;},
+    close:async()=>{for(const ws of wss.clients)ws.terminate();wss.close();await new Promise(resolve=>server.close(resolve));}};
+}

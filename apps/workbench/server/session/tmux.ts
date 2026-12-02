@@ -1,6 +1,7 @@
 import type { CommandRunner } from "../fleet/runner.js";
 import { agentAdapter, type AgentKind, type LaunchOpts } from "../agents/index.js";
 import { readSessionRuntimes } from "./runtime.js";
+import { randomUUID } from "node:crypto";
 
 async function tmux(runner: CommandRunner, args: string[]): Promise<string> {
   return runner.exec("tmux", args);
@@ -217,8 +218,16 @@ export async function cancelCopyMode(runner: CommandRunner, session: string) {
  * No trailing newline, so it never auto-submits — the user adds text and Enters.
  */
 export async function pasteText(runner: CommandRunner, session: string, text: string) {
-  await tmux(runner, ["set-buffer", "-b", "tdsp-paste", "--", text]);
-  await tmux(runner, ["paste-buffer", "-t", session, "-b", "tdsp-paste", "-p", "-d"]);
+  // Buffers belong to the tmux server, not a task. Concurrent pastes must never
+  // overwrite each other (including image pastes outside the terminal channel).
+  const buffer = "tdsp-paste-" + randomUUID();
+  await runner.exec("tmux", ["set-buffer", "-b", buffer, "--", text], { timeoutMs: 15000 });
+  try {
+    await runner.exec("tmux", ["paste-buffer", "-t", session, "-b", buffer, "-p", "-d"], { timeoutMs: 15000 });
+  } catch (error) {
+    await runner.exec("tmux", ["delete-buffer", "-b", buffer], { timeoutMs: 5000 }).catch(() => {});
+    throw error;
+  }
 }
 
 /**
@@ -228,7 +237,7 @@ export async function pasteText(runner: CommandRunner, session: string, text: st
  */
 export async function pasteSubmit(runner: CommandRunner, session: string, text: string) {
   if (text) await pasteText(runner, session, text);
-  await tmux(runner, ["send-keys", "-t", session, "Enter"]);
+  await runner.exec("tmux", ["send-keys", "-t", session, "Enter"], { timeoutMs: 15000 });
 }
 
 /** List all dispatcher-owned tmux sessions (named task-<id>). */

@@ -17,6 +17,7 @@ import { Selects, csMount } from "./core/select.js";
 import { initTerm, showTermEmpty, applyTermTheme, setViewHooks, setCodeViewOpener, setReferenceOpener } from "./features/terminal.js";
 import { initMobile, isOn as isMobile, autoFollowing, enterTerminal, enterList, mobileBack, setMode, reflectKeysWaiting } from "./features/mobile.js";
 import { initReading, reflectWaiting } from "./features/reading.js";
+import { initTaskView, activateTaskView, deactivateTaskView, resumeTaskView, suspendTaskView } from "./features/task-view.js";
 import { state } from "./core/state.js";
 import { loadRepos, openRepoModal, closeRepoModal, addRepo, delRepo, openRepoDetails, openRepoDetailsKey, closeRepoDetails, repaintRepoDetails } from "./features/repos.js";
 import { loadHosts, selectHost, openHostModal, closeHostModal, addHost, delHost, toggleRepo, toggleArchived, toggleHostMenu, initHostMenuDismiss, loadFleet, bootstrapHost, connectNode, stopNodeTask, removeNodeWt, resumeNodeTask, deleteNodeTask, delNodeRepo, updateHost, updateSelf, openDiscoveryModal, closeDiscoveryModal, openManualHostModal, discoverNodes, connectDiscoveredAt } from "./features/hosts.js";
@@ -136,18 +137,21 @@ try { initTerm(); } catch (e) { console.error("terminal init failed:", e); }
 // before initMobile()/showTermEmpty() so the very first render already honors them.
 setViewHooks(
   (id) => {
+    const readable = canReadTarget(id, allTasks(), state.fleet);
+    activateTaskView(id, readable);
     if (!isMobile() || autoFollowing()) return;
     // Agent tasks are readable on their owning node. Remote panes additionally
     // require transcript-v1, so an older node opens safely in Live until updated.
-    enterTerminal(id, canReadTarget(id, allTasks(), state.fleet));
+    enterTerminal(id, readable);
     syncReadWaiting();   // a task already blocked on a prompt pops the key row now, not at the next poll
   },
-  () => { if (isMobile()) enterList(); },
+  () => { deactivateTaskView(); if (isMobile()) enterList(); },
 );
 // closeSheet: the pure DOM closer — the back gesture's popstate already popped the
 // sheet's entry, so the cancel variant (which pops it again) would double-pop.
 initMobile({ closeSheet: closeTaskModal });
-initReading({ onEmpty: () => setMode("live") });   // mobile reading view; empty transcript → 实时
+initReading();
+initTaskView();
 showTermEmpty();
 initHostMenuDismiss();   // close the machine ⚙ menu on any outside click
 initReorder();           // long-press drag-to-reorder of repo task cards (session-only)
@@ -178,7 +182,9 @@ Promise.all([loadRepos(initialRequest), loadHosts(initialRequest), loadTasks(ini
   void navigation.warm();
 }).catch(() => navigation.ready(t("workspace.failed")));
 refreshProviders().catch(() => {});
-const navigation = initWorkspaceNavigation({ allTasks, loadTasks, loadRepos, connect, loadFleet, connectNode });
+const navigation = initWorkspaceNavigation({ allTasks, loadTasks, loadRepos, connect, loadFleet, connectNode,
+  onView: view => view === "workbench" ? resumeTaskView() : suspendTaskView(),
+});
 // The shell and cached Context are usable immediately; task preparation stays
 // inside the workbench surface and cannot delay navigation to the library.
 window.PageLoad.ready();
