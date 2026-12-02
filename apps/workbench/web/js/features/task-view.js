@@ -1,11 +1,12 @@
-// The live TUI is the default. Both views share a browser-owned composer, so
-// editing a draft never waits for the terminal to echo individual keystrokes.
-// Receipts provide feedback only: they never navigate, focus, or redraw a TUI.
+// One browser-owned composer for structured sessions and legacy terminal views.
+// Draft editing never waits for a remote echo. Receipts report delivery without
+// replacing an in-progress draft or stealing focus.
 import { $ } from "../core/dom.js";
 import { readingTarget } from "../core/reading-target.js";
-import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, uploadDraftImage } from "./terminal.js";
+import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, uploadDraftImage, agentTarget } from "./terminal.js";
 import { createImageDrafts, clipboardImages } from "../core/image-drafts.js";
 import { openReading, closeReading, disposeReading, refreshReading, reflectReceipt } from "./reading.js";
+import { initAgentViews, openAgentView, closeAgentView, disposeAgentView, agentState, agentDraftChanged, agentKey, submitAgent } from "./agent-view.js";
 
 const tasks = new Map();
 let active = null, field, status, recovery, keyButtons = [];
@@ -15,7 +16,7 @@ const images = createImageDrafts({ upload: uploadDraftImage, change(id) {
   if (id === active && field) { paintImages(); grow(); paintStatus(); }
 } });
 const get = id => {
-  if (!tasks.has(id)) tasks.set(id, { draft: "", start: 0, end: 0, mode: "live", readable: false, recovery: new Map(), keys: new Map() });
+  if (!tasks.has(id)) tasks.set(id, { draft: "", start: 0, end: 0, mode: "live", readable: false, recovery: new Map(), keys: new Map(), sent: new Map() });
   return tasks.get(id);
 };
 
@@ -51,6 +52,13 @@ function paintImages() {
 function paintStatus() {
   if (!status || active === null) return;
   const state = get(active), transport = interactionState(active);
+  if (state.unified) {
+    const current = agentState(active), issue = state.recovery.values().next().value;
+    const label = current.error || (issue ? I18N.t("interaction." + issue.state) : !current.connected ? "连接中…" : current.pending ? "处理中…" : current.running ? "执行中" : "");
+    if (status.textContent !== label) status.textContent = label;
+    status.title = status.textContent; status.dataset.state = current.error || issue ? "failed" : "";
+    recovery.hidden = !issue; return;
+  }
   const issue = state.recovery.values().next().value;
   const code = issue?.state || transport.error || (!transport.connected ? "connecting" : transport.pending ? "pending" : "");
   const label = code ? I18N.t("interaction." + code) : "";
@@ -64,7 +72,7 @@ function paintStatus() {
 
 export function activateTaskView(id, readable) {
   capture(); active = id;
-  const state = get(id); state.readable = !!readable;
+  const state = get(id); state.readable = !!readable; state.unified = !!agentTarget(id);
   field.value = state.draft;
   field.setSelectionRange(state.start ?? field.value.length, state.end ?? field.value.length);
   paintImages(); grow();
@@ -75,17 +83,22 @@ export function activateTaskView(id, readable) {
 }
 
 export function deactivateTaskView() {
-  capture(); active = null; closeReading();
+  capture(); active = null; closeReading(); closeAgentView();
   document.body.classList.remove("task-open");
   document.body.classList.add("mode-live");
   if (status) status.textContent = "";
 }
 export function resumeTaskView() { if (active !== null) setTaskMode(get(active).mode); }
-export function suspendTaskView() { closeReading(); }
+export function suspendTaskView() { closeReading(); closeAgentView(); }
 
 export function setTaskMode(mode) {
   if (active === null) return;
   const state = get(active), live = mode === "live" || !state.readable;
+  if (state.unified) {
+    closeReading(); document.body.classList.remove("mode-live"); openAgentView(active, agentTarget(active));
+    if (!mobile()) field.focus({ preventScroll: true }); return;
+  }
+  closeAgentView();
   if (state.readable) state.mode = live ? "live" : "read";
   document.body.classList.toggle("mode-live", live);
   $("tm-read")?.classList.toggle("on", !live);
@@ -100,6 +113,16 @@ function submit(kind = "submit") {
   capture();
   const id = active, state = get(id);
   if (!images.ready(id)) { status.textContent = I18N.t(images.items(id).some(image => image.state === "failed") ? "image.failed" : "image.pending"); return; }
+  if (state.unified) {
+    if (!state.draft.trim() && !images.items(id).length) return;
+    const saved = images.snapshot(id), tokens = saved.map(image => image.attachment);
+    if (tokens.some(token => !token)) { status.textContent = "图片上传尚未完成，请重新添加图片。"; return; }
+    const result = submitAgent(id, state.draft, tokens);
+    if (!result) return;
+    if (result.id) state.sent.set(result.id, { text: state.draft, images: saved });
+    state.draft = ""; state.start = state.end = 0; images.clear(id); field.value = ""; grow();
+    field.focus({ preventScroll: true }); return;
+  }
   const text = [images.text(id), state.draft].filter(Boolean).join("\n");
   if (!text.trim()) return; // a second click must not send an unintended bare Enter
   if (!readingTarget(id) || !sendToPane(id, kind, text)) {
@@ -117,6 +140,7 @@ function submit(kind = "submit") {
 
 function sendKey(key) {
   if (active === null || !keys[key]) return;
+  if (get(active).unified) return;
   if (key === "tab" && field.value) { submit("complete"); return; }
   if (!sendToPane(active, "input", keys[key])) {
     status.textContent = I18N.t("interaction.unavailable"); status.dataset.state = "unavailable";
@@ -128,6 +152,26 @@ function sendKey(key) {
 
 export function initTaskView() {
   field = $("ti-field"); status = $("term-status"); recovery = $("ti-recover");
+  initAgentViews({
+    change(id) { if (id === active) paintStatus(); },
+    append(id, text) {
+      if (id === active) capture();
+      const state = get(id); state.draft = [state.draft, text].filter(Boolean).join("\n"); state.start = state.end = state.draft.length;
+      if (id === active) { field.value = state.draft; grow(); field.focus({ preventScroll: true }); }
+    },
+    edit(id, text) {
+      const state = get(id); state.draft = text; state.start = state.end = text.length;
+      if (id === active) { field.value = text; grow(); field.focus({ preventScroll: true }); }
+    },
+    receipt(id, result) {
+      const state = get(id), sent = state.sent.get(result.id);
+      if (result.operation === "submit") {
+        if (result.state === "delivered") { state.sent.delete(result.id); state.recovery.delete(result.id); }
+        else if (sent && ["failed", "unknown"].includes(result.state)) state.recovery.set(result.id, { ...sent, state: result.state });
+      }
+      if (id === active) paintStatus();
+    },
+  });
   keyButtons = [...document.querySelectorAll("#term-input .ti-key")];
   grow();
   setInteractionHooks({
@@ -146,9 +190,9 @@ export function initTaskView() {
       if (result.state === "delivered") refreshReading(id);
       if (id === active) paintStatus();
     },
-    dispose(id) { tasks.delete(id); images.clear(id); disposeReading(id); },
+    dispose(id) { disposeAgentView(id); tasks.delete(id); images.clear(id); disposeReading(id); },
   });
-  field.addEventListener("input", () => { capture(); grow(); });
+  field.addEventListener("input", () => { capture(); grow(); if (active !== null && get(active).unified) agentDraftChanged(field.value); });
   field.addEventListener("paste", event => {
     if (active === null) return;
     const files = clipboardImages(event);
@@ -158,6 +202,11 @@ export function initTaskView() {
   });
   field.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
+    if (active !== null && get(active).unified) {
+      if (agentKey(event)) return;
+      if (event.key === "Enter" && !event.shiftKey && (!mobile() || event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey && (!mobile() || event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       if (!field.value && !images.items(active).length && document.body.classList.contains("mode-live")) sendKey("enter");
@@ -177,8 +226,9 @@ export function initTaskView() {
     if (active === null) return;
     const state = get(active), item = state.recovery.entries().next().value;
     if (!item) return;
+    if (item[1].images?.length && !images.restore(active, item[1].images)) { status.textContent = I18N.t("image.limit"); return; }
     field.value = field.value ? field.value + "\n" + item[1].text : item[1].text;
-    state.recovery.delete(item[0]); capture(); grow(); paintStatus(); field.focus();
+    state.recovery.delete(item[0]); state.sent.delete(item[0]); capture(); grow(); paintStatus(); field.focus();
   });
   keyButtons.forEach(button => {
     button.addEventListener("pointerdown", event => { event.preventDefault(); sendKey(button.dataset.k); });

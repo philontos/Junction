@@ -28,12 +28,13 @@ let openReference = null;
 let interactionHooks = {};
 export function setInteractionHooks(hooks) { interactionHooks = hooks; }
 export function interactionState(id) { return panes.get(id)?.channel.snapshot() || { connected: false, pending: 0 }; }
+export function agentTarget(id) { const p = panes.get(id); return p?.unified ? { query: p.query, agent: p.agent } : null; }
 export function watchTranscript(id, cursor, source, update, error) {
   return panes.get(id)?.channel.watch(cursor, source, update, error) || null;
 }
 export function sendToPane(id, kind, text) {
   const p = panes.get(id);
-  if (!p) return null;
+  if (!p || p.unified) return null;
   ensureSocket(p);
   p.browse?.resume();
   return p.channel.command(kind, text);
@@ -370,7 +371,7 @@ function closeSocket(p) {
 }
 
 function canReconnect(p) {
-  return panes.get(p.id) === p && activeId === p.id
+  return !p.unified && panes.get(p.id) === p && activeId === p.id
     && document.visibilityState !== "hidden";
 }
 
@@ -594,7 +595,7 @@ export async function uploadDraftImage(taskId, blob, signal) {
     headers: { "content-type": blob.type || "image/png", "X-Lang": I18N.lang }, body: blob });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.ok || typeof data.text !== "string" || !data.text) throw new Error(data.error || response.statusText || "Image upload failed");
-  return data.text;
+  return data;
 }
 
 export function transcriptUrl(taskId) {
@@ -738,6 +739,7 @@ export function openPty(
   agent = "claude",
   codeTarget = null,
   referenceTarget = null,
+  interaction = null,
 ) {
   if (taskId == null) return;
   const normalizedAgent = typeof agent === "string" && /^[a-z][a-z0-9_-]*$/.test(agent) ? agent : "claude";
@@ -754,6 +756,8 @@ export function openPty(
   p.agent = normalizedAgent; p.title = title; p.attach = attach || ""; p.claude = claude || "";
   p.codeTarget = codeTarget;
   p.referenceTarget = referenceTarget;
+  p.unified = interaction === "junction-agent/1" && normalizedAgent === "codex" && Number.isInteger(taskId);
+  if (p.unified) { closeSocket(p); p.startup.hide(); resetUserTurns(p); }
   showPane(p);
   ensureSocket(p);
 }

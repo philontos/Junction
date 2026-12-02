@@ -25,6 +25,8 @@
     "postinstall": "node deploy/postinstall.mjs",
     "test:interaction": "node --import tsx apps/workbench/scripts/interaction-check/integration.mjs",
     "test:terminal-browsing": "node --import tsx apps/workbench/scripts/interaction-check/browsing.mjs",
-    "test:terminal-regressions": "node --import tsx apps/workbench/scripts/interaction-check/draft-fixes.mjs"
+    "test:terminal-regressions": "node --import tsx apps/workbench/scripts/interaction-check/draft-fixes.mjs",
+    "test:agent-view": "node --import tsx apps/workbench/scripts/interaction-check/unified.mjs",
+    "test:agent-native": "node --import tsx apps/workbench/scripts/interaction-check/native-agent.mjs"
   }
 }

@@ -1,0 +1,64 @@
+// Deterministic protocol peer. No model, user log, filesystem task or tmux runs.
+export function createAgentFixture(tasks, latency, writes) {
+  const sessions = new Map(), clients = new Map(); let drop = false;
+  const models = ["model-a", "model-b"].map(id => ({ id, name: id, description: "Fixture model", efforts: ["low", "high"], defaultEffort: "low" }));
+  const commands = ["model", "status", "compact", "review", "stop", "help"].map(name => ({ name, description: name + " fixture", kind: name === "stop" ? "interrupt" : name }));
+  function session(id) {
+    if (!sessions.has(id)) sessions.set(id, {
+      state: { threadId: "thread-" + id, model: "model-a", effort: "low", status: "idle", turnId: null },
+      items: Array.from({ length: 5000 }, (_, i) => ({ id: "item-" + i, turnId: "turn-" + i,
+        kind: i % 5 ? "assistant" : "user", nativeType: "fixture", text: `Message ${i}: 本地输入、滚动、框选和菜单。` + "Browser-owned interaction. ".repeat(8) })),
+      interactions: new Map(), receipts: new Map(), selection: null,
+    });
+    return sessions.get(id);
+  }
+  const preview = item => ({ ...item, text: item.text.slice(0, 16000), textLength: item.text.length,
+    detail: item.detail?.slice(0, 16000), detailLength: item.detail?.length || 0 });
+  function broadcast(id, frame) { for (const client of clients.get(id) || []) client.send(frame); }
+  return {
+    connect(ws, query) {
+      const id = tasks.find(t => t.session === query.get("session"))?.id, s = session(id);
+      const send = frame => { const timer = setTimeout(() => { if (ws.readyState === 1) ws.send(JSON.stringify(frame)); }, latency / 2); timer.unref(); };
+      const client = { ws, send }; if (!clients.has(id)) clients.set(id, new Set()); clients.get(id).add(client);
+      send({ type: "hello", protocol: "junction-agent/1" });
+      send({ type: "ready", state: s.state, models, commands, selection: s.selection, interactions: [...s.interactions.values()] });
+      ws.on("close", () => clients.get(id).delete(client));
+      ws.on("message", raw => {
+        const frame = JSON.parse(String(raw));
+        const timer = setTimeout(() => {
+          if (ws.readyState !== 1) return;
+          if (frame.type === "status") for (const operation of frame.ids) send(s.receipts.get(operation) || { type: "receipt", id: operation, state: "unknown" });
+          if (frame.type === "request") {
+            let result;
+            if (frame.operation === "history") {
+              const end = frame.args.cursor == null ? s.items.length : Number(frame.args.cursor), start = Math.max(0, end - 48);
+              result = { items: s.items.slice(start, end).map(preview), cursor: start ? String(start) : null };
+            } else if (frame.operation === "status") result = { ...s.state, agent: "Codex", cwd: "/fixture/task-" + id, nextModel: s.selection, usage: null };
+            else if (frame.operation === "detail") {
+              const item = s.items.find(item => item.id === frame.args.id), text = item?.[frame.args.field] || "";
+              result = { text: text.slice(frame.args.offset, frame.args.offset + 64000), total: text.length, offset: frame.args.offset };
+            }
+            send({ type: "response", id: frame.id, result });
+          }
+          if (frame.type === "command") {
+            if (s.receipts.has(frame.id)) { send(s.receipts.get(frame.id)); return; }
+            writes.push({ session: query.get("session"), ...frame });
+            const receipt = { type: "receipt", id: frame.id, state: "delivered" }; s.receipts.set(frame.id, receipt);
+            if (frame.operation === "submit") {
+              const item = { id: "echo-" + frame.id, turnId: "latest", kind: "user", nativeType: "userMessage", clientId: frame.id,
+                text: frame.args.text, images: frame.args.images.map(() => ({})) };
+              s.items.push(item); broadcast(id, { type: "item", item: preview(item) });
+            } else if (frame.operation === "model") { s.selection = frame.args; broadcast(id, { type: "selection", selection: s.selection, models }); }
+            else if (frame.operation === "answer") { s.interactions.delete(frame.args.id); broadcast(id, { type: "resolved", id: frame.args.id }); }
+            else if (frame.operation === "interrupt") { s.state.status = "idle"; broadcast(id, { type: "state", state: s.state }); }
+            if (drop) { drop = false; ws.terminate(); } else send(receipt);
+          }
+        }, latency / 2); timer.unref();
+      });
+    },
+    item(id, item) { session(id).items.push(item); broadcast(id, { type: "item", item: preview(item) }); },
+    interaction(id, interaction) { session(id).interactions.set(interaction.id, interaction); broadcast(id, { type: "interaction", interaction }); },
+    active(id) { const s = session(id); s.state.status = "active"; s.state.turnId = "latest"; broadcast(id, { type: "state", state: s.state }); },
+    drop() { drop = true; },
+  };
+}

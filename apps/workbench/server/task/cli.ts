@@ -141,6 +141,7 @@ export interface TaskLive {
 // the same dependency-injection seam aggregateNodes uses for its ssh fetch.
 export type TaskLiveness = (tasks: Task[]) => Promise<Map<number, TaskLive>>;
 export interface NodeTask {
+  interaction?: string;
   handoff?: ReturnType<typeof reportSummary>;
   id: number;
   repo_id: number;
@@ -223,6 +224,7 @@ function taskForList(task: Task, live?: Partial<TaskLive>, references?: unknown,
     kind: task.kind,
     cwd: task.cwd,
     agent: task.agent,
+    ...(task.agent === "codex" && task.kind !== "local" ? { interaction: "junction-agent/1" } : {}),
     references: referencesForList(references),
     ...(handoff && ["preparing", "started", "failed"].includes(handoff.launch) && ["repo", "directory"].includes(handoff.mode)
       ? { handoff: { launch: handoff.launch, mode: handoff.mode, issues: Number.isSafeInteger(handoff.issues) && handoff.issues >= 0 ? handoff.issues : 0 } } : {}),

@@ -5,6 +5,8 @@ import { HeightIndex } from "../core/height-index.js";
 export function createTranscriptView(viewport, renderRow, followChanged) {
   let rows = [], index = new HeightIndex(), following = true, scheduled = null, disposed = false;
   let restoreOffset = null;
+  let deferredUpdate = null;
+  const selecting = () => { const selection = window.getSelection?.(); return selection && !selection.isCollapsed && viewport.contains(selection.anchorNode); };
   const mounted = new Map();
   const top = document.createElement("div"), body = document.createElement("div"), bottom = document.createElement("div");
   top.setAttribute("aria-hidden", "true"); bottom.setAttribute("aria-hidden", "true");
@@ -30,6 +32,9 @@ export function createTranscriptView(viewport, renderRow, followChanged) {
   }
   function paint() {
     if (disposed || !viewport.clientHeight) return;
+    // Do not replace nodes underneath a native text selection while output is
+    // streaming. Selection and copying remain browser operations.
+    if (selecting()) return;
     const offset = following ? Math.max(0, index.total - viewport.clientHeight) : restoreOffset ?? viewport.scrollTop;
     const first = Math.max(0, index.at(offset) - 6);
     const last = Math.min(rows.length, index.at(offset + viewport.clientHeight) + 7);
@@ -55,8 +60,28 @@ export function createTranscriptView(viewport, renderRow, followChanged) {
     following = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 44;
     followChanged(following); schedule();
   }, { passive: true });
-  return {
+  const selectionChanged = () => {
+    if (selecting()) return;
+    if (deferredUpdate) { const args = deferredUpdate; deferredUpdate = null; view.update(...args); }
+    schedule();
+  };
+  document.addEventListener("selectionchange", selectionChanged);
+  const view = {
     update(next, reset = false) {
+      if (selecting()) { deferredUpdate = [next, reset]; return; }
+      // Agent history arrives newest-first in pages. Reindex a prepended page
+      // while retaining measured heights and the visible row's pixel offset.
+      if (!reset && rows.length && next.length > rows.length && next[0] !== rows[0]) {
+        const shift = next.indexOf(rows[0]);
+        if (shift > 0) {
+          const previous = index.values, replacement = new HeightIndex(); replacement.grow(next.length);
+          previous.forEach((height, i) => replacement.set(i + shift, height));
+          if (!following) restoreOffset = viewport.scrollTop + replacement.offset(shift);
+          index = replacement;
+          for (const item of mounted.values()) { observer.unobserve(item.node); item.node.remove(); }
+          mounted.clear();
+        }
+      }
       rows = next;
       if (reset) { following = true; restoreOffset = null; }
       if (reset || rows.length < index.values.length) {
@@ -68,6 +93,7 @@ export function createTranscriptView(viewport, renderRow, followChanged) {
     },
     show() { schedule(); followChanged(following); },
     latest() { following = true; followChanged(true); schedule(); },
-    dispose() { disposed = true; if (scheduled !== null) cancelAnimationFrame(scheduled); observer.disconnect(); resize.disconnect(); },
+    dispose() { disposed = true; if (scheduled !== null) cancelAnimationFrame(scheduled); observer.disconnect(); resize.disconnect(); document.removeEventListener("selectionchange", selectionChanged); },
   };
+  return view;
 }

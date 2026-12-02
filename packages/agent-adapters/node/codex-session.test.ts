@@ -1,0 +1,81 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { CodexSession } from "./codex-session.js";
+import { codexItem } from "./codex-items.js";
+
+async function fixture(t: any, cwdOverride?: string) {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "junction-codex-adapter-"));
+  t.after(() => fs.rm(cwd, { recursive: true, force: true }));
+  const calls: Array<{ method: string; params: any }> = [], sent: any[] = [], events: any[] = [];
+  let receive: (message: any) => void = () => {}, turns: any[] = [];
+  const session = new CodexSession("owned", cwd, event => events.push(event), onReceive => {
+    receive = onReceive;
+    return { close() {}, send(message) { sent.push(message); }, async request(method, params: any) {
+      calls.push({ method, params });
+      if (method === "thread/read") return { thread: { id: "owned", cwd: cwdOverride || cwd, status: { type: "idle" } } };
+      if (method === "thread/resume") return { model: "a", reasoningEffort: "low", thread: { status: { type: "idle" } } };
+      if (method === "thread/turns/list") return { data: turns };
+      if (method === "turn/start") return { turn: { id: "active-turn" } };
+      if (method === "model/list") return { data: [{ model: "a", displayName: "A", supportedReasoningEfforts: [{ reasoningEffort: "high" }] }] };
+      if (method === "thread/items/list") return { data: [{ turnId: "one", item: { id: "first", type: "agentMessage", text: "first" } },
+        { turnId: "one", item: { id: "second", type: "agentMessage", text: "second" } }], nextCursor: "next" };
+      return {};
+    } };
+  });
+  t.after(() => session.close());
+  return { session, calls, sent, events, receive, setTurns(value: any[]) { turns = value; } };
+}
+test("joins the exact existing thread without configuration overrides, history preserves cursor", async t => {
+  const f = await fixture(t); await f.session.open();
+  assert.deepEqual(f.calls.find(c => c.method === "thread/resume")?.params, { threadId: "owned", excludeTurns: true });
+  assert.ok(f.calls.findIndex(c => c.method === "thread/read") < f.calls.findIndex(c => c.method === "thread/resume"));
+  assert.ok(f.session.commands.some(c => c.name === "status"));
+  assert.deepEqual((await f.session.history()).items.map(i => i.text), ["second", "first"]);
+  assert.equal((await f.session.history()).cursor, "next");
+});
+test("wrong task cwd fails before attaching", async t => {
+  const f = await fixture(t, os.tmpdir()); await assert.rejects(f.session.open(), /不匹配/);
+  assert.ok(!f.calls.some(c => c.method === "thread/resume"));
+});
+test("fresh turn applies selected model; active turn uses guarded steering and keeps images", async t => {
+  const f = await fixture(t); await f.session.open();
+  await f.session.submit("first", "hello", ["/fixture/paste.png"], { model: "b", effort: "high" });
+  const start = f.calls.find(c => c.method === "turn/start")!;
+  assert.equal(start.params.model, "b"); assert.deepEqual(start.params.input[1], { type: "localImage", path: "/fixture/paste.png" });
+  await f.session.submit("second", "follow-up", [], { model: "c" });
+  const steer = f.calls.find(c => c.method === "turn/steer")!;
+  assert.equal(steer.params.expectedTurnId, "active-turn"); assert.equal(steer.params.model, undefined);
+  await assert.rejects(f.session.compact(), /执行结束/);
+  await f.session.interrupt(); assert.equal(f.calls.at(-1)?.method, "turn/interrupt");
+});
+test("only owned approvals are exposed; answers validate choice and cannot broaden permissions", async t => {
+  const f = await fixture(t); await f.session.open();
+  f.receive({ id: 1, method: "item/commandExecution/requestApproval", params: { threadId: "other", command: "secret" } });
+  assert.equal(f.session.interactions.size, 0);
+  f.receive({ id: 2, method: "item/permissions/requestApproval", params: { threadId: "owned", permissions: { network: null, fileSystem: { write: ["/fixture"] } } } });
+  await assert.rejects(f.session.answer("2", { choice: "acceptForSession" }));
+  await f.session.answer("2", { choice: "accept", permissions: { network: true } });
+  assert.deepEqual(f.sent.at(-1), { id: 2, result: { permissions: { fileSystem: { write: ["/fixture"] } }, scope: "turn" } });
+  await assert.rejects(f.session.answer("2", { choice: "accept" }), /已处理/);
+  f.receive({ method: "serverRequest/resolved", params: { threadId: "owned", requestId: 2 } }); assert.equal(f.session.interactions.size, 0);
+});
+test("questions and status use actual protocol values; missing usage stays unknown", async t => {
+  const f = await fixture(t); await f.session.open();
+  f.receive({ id: "q", method: "item/tool/requestUserInput", params: { threadId: "owned", questions: [{ id: "q1", question: "Which?", options: [{ label: "one" }] }] } });
+  await assert.rejects(f.session.answer("q", { answers: {} }));
+  await f.session.answer("q", { answers: { q1: "custom answer" } });
+  assert.deepEqual(f.sent.at(-1).result, { answers: { q1: { answers: ["custom answer"] } } });
+  assert.equal((await f.session.status()).usage, null);
+  f.receive({ method: "thread/tokenUsage/updated", params: { threadId: "owned", tokenUsage: { total: { totalTokens: 123 } } } });
+  assert.deepEqual((await f.session.status()).usage, { total: { totalTokens: 123 } });
+});
+test("normalization preserves long tool results and unknown items instead of silently discarding them", () => {
+  const output = "真实输出".repeat(40000);
+  const tool = codexItem({ id: "tool", type: "commandExecution", command: "fixture command", aggregatedOutput: output }, "turn");
+  assert.equal(tool.detail, output); assert.equal(tool.text, "fixture command");
+  const unknown = { id: "unknown", type: "futureKind", content: { important: "data" } };
+  assert.deepEqual(JSON.parse(codexItem(unknown, "turn").detail!), unknown);
+});

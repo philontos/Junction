@@ -9,9 +9,11 @@ export function createImageDrafts({ upload, change = () => {}, createURL = file 
     const timeout = setTimeout(() => image.controller.abort(), 60000);
     change(id);
     try {
-      const text = await upload(id, image.file, image.controller.signal);
+      const result = await upload(id, image.file, image.controller.signal);
       if (!present(id, image)) return;
-      image.text = text; image.state = "ready";
+      image.text = typeof result === "string" ? result : result.text;
+      image.attachment = typeof result === "object" ? result.attachment : undefined;
+      image.state = "ready";
     } catch (error) {
       if (!present(id, image)) return;
       image.error = error.message; image.state = "failed";
@@ -25,6 +27,12 @@ export function createImageDrafts({ upload, change = () => {}, createURL = file 
   }
   return {
     items,
+    snapshot: id => items(id).map(({ file, text, attachment }) => ({ file, text, attachment })),
+    restore(id, saved) {
+      if (items(id).length + saved.length > 8) return false;
+      drafts.set(id, items(id).concat(saved.map(item => ({ ...item, url: createURL(item.file), state: "ready", error: "" }))));
+      change(id); return true;
+    },
     add(id, files) {
       const old = items(id), bytes = old.reduce((n, image) => n + image.file.size, 0);
       if (old.length + files.length > 8 || files.reduce((n, file) => n + file.size, bytes) > 25 * 1024 * 1024) return false;

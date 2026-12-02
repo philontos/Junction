@@ -1,0 +1,170 @@
+import { nodePath } from "../core/dom.js";
+
+export const element = (tag, className = "", text = "") => {
+  const node = document.createElement(tag); node.className = className; node.textContent = text; return node;
+};
+export function button(text, action, className = "sec") {
+  const node = element("button", className, text); node.type = "button"; node.addEventListener("click", action); return node;
+}
+export const deliveryLabel = state => ({ pending: "发送中…", delivered: "已送达", failed: "未发送", unknown: "结果待确认" }[state] || "");
+export const runLabel = state => ({ active: "执行中", idle: "就绪", systemError: "执行异常", notLoaded: "未加载", connecting: "连接中" }[state] || state || "—");
+
+function textBlock(text, code = false) {
+  const node = element(code ? "pre" : "div", code ? "rd-out rd-blkbody" : "rd-text ag-text");
+  if (code) { node.textContent = text; return node; }
+  // No HTML from providers enters the page. Fences are enough to keep code
+  // readable without reparsing the entire transcript on each streaming token.
+  String(text || "").split("```").forEach((part, index) => {
+    node.append(element(index % 2 ? "pre" : "span", index % 2 ? "rd-code" : "rd-p",
+      index % 2 ? part.replace(/^[a-zA-Z0-9_+-]*\n/, "") : part));
+  });
+  return node;
+}
+function contentField(s, row, field, code) {
+  const section = element("div"), text = row[field] || "", output = textBlock(text, code);
+  section.append(output);
+  if ((row[field + "Length"] || 0) > text.length) {
+    const more = button(`继续读取（已显示 ${text.length.toLocaleString()} 字符）`, async () => {
+      more.disabled = true; more.textContent = "读取中…";
+      try {
+        // Read the current item afresh. A completed tool result may replace the
+        // streaming aggregate; don't combine offsets from two different copies.
+        const result = await s.channel.request("detail", { id: row.id, turnId: row.turnId, field, offset: 0 });
+        row[field] = result.text; row[field + "Length"] = result.total; row.version++;
+        let offset = result.text.length;
+        output.replaceWith(textBlock(result.text, code));
+        const next = button("继续读取", async () => {
+          next.disabled = true;
+          try {
+            const page = await s.channel.request("detail", { id: row.id, turnId: row.turnId, field, offset });
+            row[field] += page.text; row[field + "Length"] = page.total; row.version++;
+            section.insertBefore(textBlock(page.text, code), next); offset += page.text.length;
+            next.textContent = offset < page.total ? `继续读取（${offset.toLocaleString()} / ${page.total.toLocaleString()}）` : "已显示全部内容";
+            if (offset >= page.total) next.remove();
+          } catch (error) { next.textContent = error.message + " · 重试"; }
+          finally { next.disabled = false; }
+        });
+        more.replaceWith(next); if (offset >= result.total) next.remove();
+      } catch (error) { more.textContent = error.message + " · 重试"; more.disabled = false; }
+    });
+    section.append(more);
+  }
+  return section;
+}
+
+export function renderAgentRow(s, row) {
+  const node = element("article", "rd-row ag-row"); node.dataset.item = row.id;
+  if (row.kind === "user" || row.kind === "assistant") {
+    node.append(element("div", "rd-role " + row.kind, row.kind === "user" ? "你" : row.title || s.target.agent));
+    const content = contentField(s, row, "text", false);
+    if (row.kind === "user") content.className = "rd-bubble";
+    node.append(content);
+    for (const question of row.questions || []) {
+      const prompt = element("div", "ag-question"); prompt.append(element("strong", "", question.title));
+      const options = element("div", "ag-options");
+      for (const option of question.options || []) options.append(button(option, () => s.appendDraft(`${question.title}\n${option}`)));
+      prompt.append(options, element("div", "rd-delivery", "在输入框回答；选择选项会填入草稿。")); node.append(prompt);
+    }
+    if (row.detail) {
+      const details = element("details", "rd-blk"); details.append(element("summary", "", "补充内容"), contentField(s, row, "detail", true)); node.append(details);
+    }
+  } else {
+    const details = element("details", "rd-blk"); details.open = !!row.open;
+    const summary = element("summary");
+    summary.append(element("span", "rd-caret", "▶"), element("span", "rd-tname", row.title || row.nativeType || "输出"),
+      element("span", "rd-targ", (row.kind === "tool" ? row.text : "").slice(0, 120)),
+      element("span", "rd-tstatus", row.status === "inProgress" ? "执行中" : row.status === "failed" ? "失败" : ""));
+    details.append(summary); let filled = false;
+    const fill = () => {
+      if (filled || !details.open) return; filled = true;
+      details.append(contentField(s, row, "text", true));
+      if (row.detail || row.detailLength) details.append(contentField(s, row, "detail", true));
+    };
+    fill(); details.addEventListener("toggle", () => { row.open = details.open; fill(); }); node.append(details);
+  }
+  for (let i = 0; i < (row.images?.length || 0); i++) {
+    const query = new URLSearchParams({ item: row.id, turn: row.turnId, index: String(i) });
+    const url = nodePath(`/api/tasks/${s.id}/agent-image?${query}`), link = element("a", "ag-image");
+    link.href = url; link.target = "_blank"; link.rel = "noopener";
+    const image = element("img"); image.src = url; image.loading = "lazy"; image.alt = "会话图片";
+    image.addEventListener("error", () => { link.replaceWith(element("span", "rd-delivery", "图片未保留或无法读取")); });
+    link.append(image); node.append(link);
+  }
+  if (row.local) {
+    const command = s.channel.commands.get(row.commandId);
+    if (command?.args.images?.length) node.append(element("div", "rd-delivery", `${command.args.images.length} 张图片`));
+    node.append(element("div", "rd-delivery", deliveryLabel(command?.state)));
+  }
+  return node;
+}
+
+// Interactive forms live outside the virtualized history: streaming output,
+// scrolling and receipt updates must never recreate a field under the user's cursor.
+export function interactionForm(s, interaction) {
+  const card = element("form", "ag-interaction"); card.dataset.interaction = interaction.id;
+  card.append(element("strong", "", interaction.title));
+  if (interaction.detail) {
+    const detail = element("details", "rd-blk"); detail.append(element("summary", "", "查看详情"), textBlock(interaction.detail, true)); card.append(detail);
+  }
+  const fields = new Map(), controls = [];
+  function addField(key, title, spec = {}) {
+    const label = element("label", "ag-label", title);
+    let input;
+    if (spec.type === "boolean") { input = element("input"); input.type = "checkbox"; }
+    else if (spec.enum) {
+      input = element("select"); input.append(element("option", "", "请选择"));
+      for (const value of spec.enum) { const option = element("option", "", String(value)); option.value = String(value); input.append(option); }
+    } else { input = element("input"); input.type = spec.secret ? "password" : ["integer", "number"].includes(spec.type) ? "number" : "text"; }
+    if (spec.options) {
+      const options = element("div", "ag-options");
+      for (const option of spec.options) options.append(button(option, () => { input.value = option; input.focus(); }));
+      label.append(options);
+    }
+    input.autocomplete = "off"; input.required = !!spec.required; label.append(input); card.append(label);
+    fields.set(key, { input, spec }); controls.push(input);
+  }
+  for (const q of interaction.questions || []) addField(q.id, q.text, { secret: q.secret, options: q.options, required: true });
+  for (const [key, spec] of Object.entries(interaction.schema?.properties || {})) addField(key, spec.title || key,
+    { ...spec, required: interaction.schema.required?.includes(key) });
+  if (interaction.url) {
+    try {
+      const url = new URL(interaction.url);
+      if (["https:", "http:"].includes(url.protocol)) { const link = element("a", "", "打开授权页面"); link.href = url.href; link.target = "_blank"; link.rel = "noopener noreferrer"; card.append(link); }
+    } catch { /* invalid provider URL is not actionable */ }
+  }
+  const feedback = element("div", "rd-delivery"), actions = element("div", "ag-options");
+  function answer(choice) {
+    if (choice === "accept" && !card.reportValidity()) return;
+    const value = interaction.kind === "questions" ? { answers: {} } : { choice, content: {} };
+    for (const [key, { input, spec }] of fields) {
+      const v = spec.type === "boolean" ? input.checked : ["number", "integer"].includes(spec.type) && input.value !== "" ? Number(input.value) : input.value;
+      (value.answers || value.content)[key] = v;
+    }
+    const id = s.channel.command("answer", { id: interaction.id, answer: value });
+    if (id) { card.dataset.command = id; feedback.textContent = "提交中…"; controls.forEach(control => control.disabled = true); }
+  }
+  for (const choice of interaction.choices || (interaction.kind === "questions" ? [{ id: "accept", label: "提交回答" }] : [])) {
+    const control = button(choice.label, () => answer(choice.id)); controls.push(control); actions.append(control);
+  }
+  if (interaction.kind === "unsupported") feedback.textContent = "此原生交互还未适配；可以停止本轮执行，不能在这里代为确认。";
+  card.addEventListener("submit", event => { event.preventDefault(); answer("accept"); });
+  card.append(actions, feedback);
+  return { node: card, update() {
+    const command = s.channel.commands.get(card.dataset.command);
+    if (!command) return;
+    feedback.textContent = command.error || (command.state === "delivered" ? "已提交，等待确认…" : deliveryLabel(command.state));
+    if (command.state === "failed") controls.forEach(control => control.disabled = false);
+  } };
+}
+
+export function statusContent(data) {
+  const node = element("dl", "ag-status-grid");
+  const values = [
+    ["Agent", data.agent], ["状态", runLabel(data.status)], ["当前模型", data.model], ["推理强度", data.effort],
+    ["下一轮模型", data.nextModel ? `${data.nextModel.model} · ${data.nextModel.effort || "默认"}` : "沿用当前模型"],
+    ["工作目录", data.cwd], ["会话", data.threadId],
+    ["Token 用量", data.usage ? JSON.stringify(data.usage, null, 2) : "尚无用量统计"],
+  ];
+  for (const [label, value] of values) node.append(element("dt", "", label), element("dd", "", String(value ?? "—")));
+  return node;
+}

@@ -22,7 +22,15 @@ The merge contains both original Git histories. `git log --all` exposes their co
 
 ## Local interaction and asynchronous execution
 
-The original live TUI is the default on desktop and mobile. Both views share a
+Codex tasks on upgraded nodes use the structured `junction-agent/1` protocol:
+browser-owned conversation, command menus and forms, backed by the existing
+owner-local App Server thread. Provider logic stays in the adapter package;
+node ownership/receipts and browser presentation are separate. See
+[Agent interaction](agent-interaction.md) for capabilities, limits and validation.
+No hidden PTY is attached for this path, and no task is restarted when it opens.
+
+Other providers, shells and older/SSH nodes retain the original live TUI.
+Their live and reading views share a
 local composer: typing, deletion, selection, cursor movement and IME composition
 stay in the browser, and only submission or completion sends the draft remotely.
 Task activation focuses the desktop composer; PTY output and receipts never

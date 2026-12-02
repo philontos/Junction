@@ -20,6 +20,9 @@ import { TerminalOutput } from "../session/terminal-output.js";
 import { TranscriptStream } from "../session/transcript-stream.js";
 import { readTranscript } from "../session/transcript.js";
 import { TerminalHistory, captureTerminalHistory } from "../session/terminal-history.js";
+import { AGENT_PROTOCOL } from "../session/agent-session.js";
+import { ownedAgentSession } from "../session/agent-runtime.js";
+import { attachAgentSocket } from "./agent-ws.js";
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 const commands = new TerminalCommands();
@@ -40,6 +43,15 @@ wss.on("connection", async (ws, req) => {
   // spawns the client locally; the shell/tmux/files all live ON that machine.
   if (!session || !SESSION_RE.test(session)) { ws.close(1008, "invalid target"); return; }
   const task = listOwnedTasks(db).find((candidate) => candidate.session === session) as Task | undefined;
+  if (url.searchParams.get("protocol") === AGENT_PROTOCOL) {
+    if (!task) { ws.close(1008, "unknown target"); return; }
+    attachAgentSocket(ws, task, ownedAgentSession, () => {
+      const current = getOwnedTask(db, task.id);
+      return !!current && current.session === task.session && current.created_at === task.created_at
+        && !["archived", "stopped", "cleaned", "creating", "error"].includes(current.status);
+    });
+    return;
+  }
   // A fleet session lives on another node and isn't in THIS node's db. The
   // client (rendering it under that node) passes ?host=<id>, so we can still
   // ssh-attach to it. The host must be a known remote — never trust the hint to
