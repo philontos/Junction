@@ -6,10 +6,11 @@ const INPUT_LIMIT = 256 * 1024, OUTPUT_LIMIT = 512 * 1024;
 // getRandomValues also works on an HTTP LAN node; randomUUID requires HTTPS.
 const commandId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 
-export function createTerminalChannel({ output, change = () => {}, receipt = () => {}, broken = () => {},
+export function createTerminalChannel({ output, change = () => {}, receipt = () => {}, broken = () => {}, history = () => {},
   uuid = commandId, now = Date.now }) {
   let send = null, mode = "closed", generation = 0, streamCapable = false;
   let timer = null, renderTimer = null, writing = false, queued = [], size = 0, through = 0;
+  let historyCapable = false, historyWatching = false;
   let lastError = null, rejectedOffline = false, watcher = null, watchId = 0;
   const commands = new Map();
   const emit = () => change(snapshot());
@@ -76,6 +77,9 @@ export function createTerminalChannel({ output, change = () => {}, receipt = () 
     if (mode === "opening") {
       if (value?.type === "hello" && value.protocol === TERMINAL_PROTOCOL) {
         mode = "framed"; streamCapable = value.transcript === true;
+        historyCapable = value.history === true;
+        history({ type: "terminal-history-ready", available: historyCapable });
+        if (historyCapable && historyWatching) frame({ type: "history-watch", enabled: true });
         rejectedOffline = false;
         const ids = [...commands.values()].filter(c => c.state === "unknown" || c.state === "pending").map(c => c.id);
         query(ids);
@@ -86,7 +90,8 @@ export function createTerminalChannel({ output, change = () => {}, receipt = () 
       emit();
     }
     if (mode === "legacy") { enqueue(data); return; }
-    if (value?.type === "output") enqueue(value.data, value.through);
+    if (historyCapable && ["terminal-history", "terminal-history-page", "terminal-history-error"].includes(value?.type)) history(value);
+    else if (value?.type === "output") enqueue(value.data, value.through);
     else if (value?.type === "receipt") {
       const c = commands.get(value.id);
       if (!c || !["pending", "delivered", "failed", "unknown"].includes(value.state)) return;
@@ -131,9 +136,16 @@ export function createTerminalChannel({ output, change = () => {}, receipt = () 
   }
   return {
     snapshot, receive, command,
-    open(write) { generation++; resetOutput(); send = write; mode = "opening"; streamCapable = false; emit(); },
+    historyWatch(enabled) {
+      historyWatching = enabled;
+      if (mode === "framed" && historyCapable) frame({ type: "history-watch", enabled });
+    },
+    historyAck(id) { return mode === "framed" && historyCapable && frame({ type: "history-ack", id }); },
+    historyPage(id, before) { return mode === "framed" && historyCapable && frame({ type: "history-page", id, before }); },
+    open(write) { generation++; resetOutput(); send = write; mode = "opening"; streamCapable = false; historyCapable = false; emit(); },
     close() {
       generation++; resetOutput(); clearTimeout(timer); timer = null; send = null; mode = "closed";
+      historyCapable = false; history({ type: "terminal-history-offline" });
       const watch = watcher; watcher = null; watch?.error("disconnected");
       for (const c of commands.values()) if (c.state === "pending") notify(c, "unknown");
       emit();

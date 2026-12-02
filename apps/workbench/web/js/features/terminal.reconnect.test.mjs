@@ -11,6 +11,7 @@ function eventTarget() {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(listener);
     },
+    removeEventListener(type, listener) { listeners.set(type, (listeners.get(type) || []).filter(item => item !== listener)); },
     emit(type, event = {}) { for (const listener of listeners.get(type) || []) listener(event); },
   };
 }
@@ -18,12 +19,12 @@ function eventTarget() {
 function element() {
   const classes = new Set();
   return {
-    ...eventTarget(), style: {}, dataset: {},
+    ...eventTarget(), style: {}, dataset: {}, get ownerDocument() { return globalThis.document; },
     classList: {
       add: name => classes.add(name), remove: name => classes.delete(name),
       contains: name => classes.has(name),
     },
-    appendChild() {}, remove() {}, setAttribute() {}, removeAttribute() {},
+    appendChild() {}, append() {}, remove() {}, setAttribute() {}, removeAttribute() {},
     querySelector: () => null,
   };
 }
@@ -48,6 +49,8 @@ beforeEach(t => {
     location: { protocol: "https:", host: "switchyard.test" },
     I18N: { lang: "en", t: key => key },
     requestAnimationFrame: fn => fn(),
+    cancelAnimationFrame() {},
+    IntersectionObserver: class { observe() {} disconnect() {} },
     FitAddon: { FitAddon: class { fit() {} } },
     CanvasAddon: { CanvasAddon: class {} },
     Terminal: class {
@@ -61,6 +64,7 @@ beforeEach(t => {
       open() {}
       attachCustomKeyEventHandler() {}
       onData(listener) { this.input = listener; }
+      onResize() { return { dispose() {} }; }
       write(data, done) { this.output.push(data); done?.(); }
       scrollToBottom() { this.scrolls++; }
       refresh() {}

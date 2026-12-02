@@ -14,6 +14,7 @@ import { activateCanvasRenderer } from "./terminal-canvas.js";
 import { mountTerminalImeGuard } from "./terminal-ime.js";
 import { mountTerminalStartup } from "./terminal-startup.js";
 import { createTerminalMenu } from "./terminal-menu.js";
+import { createTerminalBrowse } from "./terminal-browse.js";
 import { createTerminalChannel, TERMINAL_PROTOCOL } from "../core/terminal-channel.js";
 
 // taskId -> { id, pane, term, fit, ws, query, agent, title, attach,
@@ -34,6 +35,7 @@ export function sendToPane(id, kind, text) {
   const p = panes.get(id);
   if (!p) return null;
   ensureSocket(p);
+  p.browse?.resume();
   return p.channel.command(kind, text);
 }
 
@@ -171,7 +173,7 @@ function termTheme() { return TERM_THEMES[(window.Theme && Theme.theme) || "dark
 
 // Re-skin every live pane on a theme switch (xterm 5.x: assign options.theme).
 export function applyTermTheme() {
-  for (const p of panes.values()) { try { p.term.options.theme = termTheme(); p.menu?.refresh(); } catch {} }
+  for (const p of panes.values()) { try { p.term.options.theme = termTheme(); p.menu?.refresh(); p.browse?.refresh(); } catch {} }
 }
 
 // Re-fit the visible pane (background panes can't be measured while display:none,
@@ -245,77 +247,6 @@ function sendResize(p) {
   p.ws.send("\x00resize:" + key);
 }
 
-// Mobile: let a one-finger vertical drag over the terminal SCROLL it. xterm only
-// touch-scrolls while the app hasn't enabled mouse reporting; a TUI like claude turns
-// mouse reporting ON, so otherwise every drag is forwarded to the app as a mouse drag
-// and the buffer never moves — you can't read back. We translate the drag into `wheel`
-// events dispatched onto xterm, whose wheel path does the right thing in every mode:
-// forwards a wheel escape to a mouse-mode app (claude scrolls its own view), sends
-// arrow keys to a non-wheel alt-screen app, or scrolls the scrollback in a plain shell.
-// getLinesScrolled accumulates the pixel deltas into whole rows, so per-move dispatch
-// is smooth, not jumpy. preventDefault stops iOS from raising the synthetic mouse
-// events (no stray clicks/selection) and from rubber-banding the page. We dispatch on
-// .xterm-screen so the event bubbles up to xterm's listener wherever it sits.
-//
-// The move handler runs in the CAPTURE phase and stopPropagation()s, so xterm's own
-// touchmove (a descendant listener) never fires — otherwise, in a plain shell where
-// xterm DOES touch-scroll the viewport, its scroll would stack on top of ours and the
-// buffer would fly twice as fast. touchstart is left to propagate so a plain tap still
-// reaches xterm (selection); only a drag is claimed for scrolling.
-//
-// NOT every touch is ours. The browser's own navigation swipe (iOS edge swipe-right =
-// back, our exit gesture) begins at the screen bezel and shows up here as a mostly-
-// horizontal move with a little vertical jitter — the old code preventDefault()ed that
-// jitter and killed the gesture, which is why swipe-back worked in 阅读 (plain scroll
-// area, nobody intercepts) but not in 实时. Two rules restore it:
-//   · a touch STARTING within EDGE px of either screen edge is the browser's — we never
-//     claim it (no preventDefault/emit), only stopPropagation so xterm's plain-shell
-//     touchmove can't preventDefault it either;
-//   · a mid-screen touch stays UNDECIDED until it moves ~12px, then direction-locks:
-//     vertical → ours (scroll bridge), horizontal → left alone like an edge touch.
-//
-// 实时 is the INTERACTION surface — 阅读 is where you read — so the bridge is tuned
-// for taps first, scrolling second: a wide direction-lock slop keeps a jittery tap a
-// tap (it reaches xterm as a tap, e.g. onto a prompt) instead of becoming a one-row
-// scroll. Once locked, drag maps 1:1 into wheel pixels. Halving the delta made
-// Codex's live screen feel sticky because many small touch moves never crossed
-// xterm/tmux's row threshold, so visible movement arrived in uneven bursts.
-export function mountTouchScroll(pane) {
-  const sink = pane.querySelector(".xterm-screen") || pane;
-  const emit = (dy) => sink.dispatchEvent(new WheelEvent("wheel", { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true }));
-  const EDGE = 28;                           // px: bezel-origin touches belong to the browser's nav swipe
-  const LOCK = 12;                           // px of travel before a mid-screen touch direction-locks
-  const DAMP = 1.0;                          // drag->wheel ratio: close to native scroll distance
-  // gesture ownership: 0 idle · 1 undecided · 2 ours (vertical scroll) · 3 browser's
-  let mode = 0;
-  let startX = 0, startY = 0, lastY = 0;
-  pane.addEventListener("touchstart", (e) => {
-    if (e.touches.length !== 1) { mode = 0; return; }   // a pinch isn't a scroll
-    const t = e.touches[0];
-    startX = t.clientX; startY = t.clientY; lastY = t.clientY;
-    mode = (t.clientX < EDGE || t.clientX > window.innerWidth - EDGE) ? 3 : 1;
-  }, { passive: true });
-  pane.addEventListener("touchmove", (e) => {
-    if (!mode || e.touches.length !== 1) return;
-    if (mode === 3) { e.stopPropagation(); return; }    // browser's — shield it from xterm, never preventDefault
-    const t = e.touches[0];
-    if (mode === 1) {                                   // undecided: wait for clear intent, then lock
-      const dx = t.clientX - startX, dyT = t.clientY - startY;
-      if (Math.abs(dx) < LOCK && Math.abs(dyT) < LOCK) { e.stopPropagation(); return; }
-      mode = Math.abs(dyT) >= Math.abs(dx) ? 2 : 3;
-      if (mode === 3) { e.stopPropagation(); return; }
-    }
-    const y = t.clientY, dy = lastY - y;     // finger up → dy>0 → scroll toward newer content
-    lastY = y;
-    if (!dy) return;
-    e.preventDefault();
-    e.stopPropagation();                     // keep xterm's own touch-scroll from double-driving
-    emit(dy * DAMP);
-  }, { passive: false, capture: true });
-  pane.addEventListener("touchcancel", () => { mode = 0; }, { passive: true });
-  pane.addEventListener("touchend", () => { mode = 0; }, { passive: true });
-}
-
 // Build a fresh terminal pane for a task: its own xterm + FitAddon + copy/paste
 // /keystroke wiring, mounted (hidden) into the #term stack. The socket is opened
 // separately by ensureSocket(); show happens via showPane().
@@ -347,16 +278,11 @@ function createPane(id, query, agent) {
     console.warn("xterm canvas renderer unavailable; using DOM renderer");
   }
 
-  // mobile: all input goes through the on-screen quick-input bar, so make xterm's
-  // hidden helper textarea readOnly + inputmode=none. Tapping the terminal then
-  // scrolls/selects the buffer without raising the iOS soft keyboard (a readOnly
-  // field doesn't trigger it) — no double-keyboard, no layout jump. And a one-finger
-  // drag scrolls (mountTouchScroll) — xterm's own touch-scroll is dead here because
-  // claude keeps mouse reporting on.
+  // Mobile editing uses the local composer; terminal browsing must not raise
+  // a second keyboard. Mouse and touch browsing are owned by terminal-browse.
   if (document.body.classList.contains("mobile")) {
     const ta = pane.querySelector(".xterm-helper-textarea");
     if (ta) { ta.readOnly = true; ta.setAttribute("inputmode", "none"); }
-    mountTouchScroll(pane);
   }
 
   const textarea = pane.querySelector(".xterm-helper-textarea");
@@ -391,8 +317,10 @@ function createPane(id, query, agent) {
     },
     change: status => { if (!status.connected) p.menu.disconnect(); interactionHooks.change?.(id, status); },
     receipt: result => { p.menu.receipt(result); interactionHooks.receipt?.(id, result); },
+    history: frame => p.browse?.receive(frame),
     broken: () => { closeSocket(p); retrySocket(p); },
   });
+  p.browse = createTerminalBrowse(term, pane, p.channel, () => interactionHooks.focus?.(id));
   if (agent === "codex") p.codexMarkers = createCodexMarkers(p);
 
   // claude TUI 开了鼠标上报,普通拖拽会被转发给应用; Shift/Option 拖拽走本地选区,松手即复制
@@ -534,6 +462,7 @@ function showPane(p) {
   try { p.term.refresh(0, p.term.rows - 1); } catch {}   // canvas can blank while hidden
   try { p.codexMarkers?.schedule(); } catch {}
   p.menu.refresh();
+  p.browse.refresh();
   sendResize(p);
 }
 
@@ -831,6 +760,7 @@ export function disposePty(id) {
   closeSocket(p);
   p.startup.dispose();
   p.menu.dispose();
+  p.browse.dispose();
   try { p.imeGuard?.dispose(); } catch {}
   try { p.codexMarkers?.dispose(); } catch {}
   try { p.term.dispose(); } catch {}
