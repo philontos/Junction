@@ -19,6 +19,7 @@ import { TerminalCommands } from "../session/terminal-commands.js";
 import { TerminalOutput } from "../session/terminal-output.js";
 import { TranscriptStream } from "../session/transcript-stream.js";
 import { readTranscript } from "../session/transcript.js";
+import { TerminalHistory, captureTerminalHistory } from "../session/terminal-history.js";
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 const commands = new TerminalCommands();
@@ -79,12 +80,13 @@ wss.on("connection", async (ws, req) => {
   // stays at its 120x32 bootstrap size until the browser is resized again.
   const scope = `${host?.id ?? "local"}:${session}:${task?.created_at ?? ""}`;
   const output = new TerminalOutput(send, () => term.pause(), () => term.resume());
+  const history = framed ? new TerminalHistory(() => captureTerminalHistory(cancelRunner, session), send) : null;
   const transcript = framed && task && task.kind !== "local" ? new TranscriptStream(async (cursor, source) => {
     const current = getOwnedTask(db, task.id);
     if (!current || current.session !== session) throw new Error("task changed");
     return readTranscript(localRunner, current, cursor, source);
   }, send) : null;
-  if (framed) send({ type: "hello", protocol: TERMINAL_PROTOCOL, transcript: !!transcript });
+  if (framed) send({ type: "hello", protocol: TERMINAL_PROTOCOL, transcript: !!transcript, history: !!history });
   term.onData((data) => {
     if (ws.readyState !== ws.OPEN) return;
     if (framed) output.write(data);
@@ -93,6 +95,7 @@ wss.on("connection", async (ws, req) => {
       else ws.send(data);
     }
     transcript?.wake();
+    history?.wake();
   });
   term.onExit(() => {
     if (ws.readyState === ws.OPEN) ws.close();
@@ -124,6 +127,12 @@ wss.on("connection", async (ws, req) => {
         }, () => ws.readyState === ws.OPEN, send);
       } else if (frame?.type === "status" && Array.isArray(frame.ids) && frame.ids.length <= 64) {
         for (const id of frame.ids) if (typeof id === "string" && id.length <= 80) send(commands.status(scope, id));
+      } else if (frame?.type === "history-watch" && typeof frame.enabled === "boolean") {
+        history?.watch(frame.enabled);
+      } else if (frame?.type === "history-ack" && typeof frame.id === "string" && frame.id.length <= 80) {
+        history?.acknowledge(frame.id);
+      } else if (frame?.type === "history-page" && typeof frame.id === "string" && frame.id.length <= 80 && Number.isSafeInteger(frame.before)) {
+        history?.page(frame.id, frame.before);
       } else if (frame?.type === "watch" && Number.isSafeInteger(frame.id) && Number.isSafeInteger(frame.cursor)
         && frame.cursor >= 0 && (frame.source === null || (typeof frame.source === "string" && frame.source.length <= 4096))) {
         transcript?.subscribe(frame.id, frame.cursor, frame.source);
@@ -143,6 +152,7 @@ wss.on("connection", async (ws, req) => {
 
   ws.on("close", () => {
     transcript?.close();
+    history?.close();
     // detach (don't kill the tmux session) by sending the tmux detach key isn't
     // reliable here; killing the attach client process is enough.
     term.kill();

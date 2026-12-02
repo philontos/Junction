@@ -105,6 +105,7 @@ export function initTaskView() {
   keyButtons = [...document.querySelectorAll("#term-input .ti-key")];
   grow();
   setInteractionHooks({
+    focus(id) { if (id === active) field.focus({ preventScroll: true }); },
     change(id) { if (id === active) paintStatus(); },
     receipt(id, result) {
       const state = get(id);

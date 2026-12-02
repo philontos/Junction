@@ -30,9 +30,29 @@ steal its focus or overwrite a draft, including while an earlier submit is pendi
 `task-view.js` shows pending transport feedback without interpreting slash commands,
 confirming application state, or replacing the remote menu. A mobile quick key
 stays marked only while its write is pending. Disconnected raw keys are rejected
-visibly, never queued for later replay. Direct xterm input, application scrolling,
-menu changes and the submitted text's terminal echo still incur a round trip;
+visibly, never queued for later replay. Direct xterm input, remote application
+navigation, menu changes and the submitted text's terminal echo still incur a round trip;
 composer editing and browser task switching do not.
+
+`terminal-browse.js` owns local wheel/touch scrolling, drag selection and copying.
+It freezes received xterm cells for selection or an immutable tmux history snapshot
+for browsing in a disposable, input-disabled xterm with the same appearance.
+The authoritative terminal keeps parsing live output underneath. New output and
+asynchronous older pages preserve the viewport and selection. Returning to the
+bottom, using the small live button or sending a command restores the live view.
+Single clicks still reach the original terminal; drag and scroll emit no input.
+
+The additive `history` capability uses `terminal-history.ts` on the executing node
+and `terminal-history-state.js` in the browser. Read-only `capture-pane -e -J`
+preserves real cells, colors and soft wraps, independently of JSONL and provider
+adapters. Only visible subscribers capture, on output and at most once per second.
+Each capture is bounded to 8,192 history rows plus the screen and 4 MiB; pages are
+at most 256 logical lines and 256 KiB. Head updates reuse exact matching rows when
+smaller than a full page. One acknowledged and one offered snapshot bound server
+memory; withholding the next acknowledgment pins older pages during browsing.
+Prepending pages uses their actual rendered height to retain the reading anchor.
+Disconnect retains cached rows but invalidates further pages from that connection.
+No local action invents missing output or enters the remote application's copy mode.
 
 Codex's complete model/effort pickers additionally support a temporary local
 selection preview. Provider recognition and cell styling live in the public,

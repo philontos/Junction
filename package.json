@@ -23,6 +23,7 @@
     "test:context": ".venv/bin/python -m pytest services/junction/tests/test_parsers.py services/junction/tests/test_pi.py services/junction/tests/test_fidelity.py",
     "build": "node deploy/build.mjs",
     "postinstall": "node deploy/postinstall.mjs",
-    "test:interaction": "node --import tsx apps/workbench/scripts/interaction-check/integration.mjs"
+    "test:interaction": "node --import tsx apps/workbench/scripts/interaction-check/integration.mjs",
+    "test:terminal-browsing": "node --import tsx apps/workbench/scripts/interaction-check/browsing.mjs"
   }
 }

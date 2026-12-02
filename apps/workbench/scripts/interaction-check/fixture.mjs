@@ -6,11 +6,12 @@ import { repos, hosts, tasks as demoTasks, fleet, providers, onboarding, termina
 import { TerminalCommands } from '../../server/session/terminal-commands.ts';
 import { TerminalOutput } from '../../server/session/terminal-output.ts';
 import { TranscriptStream } from '../../server/session/transcript-stream.ts';
+import { TerminalHistory } from '../../server/session/terminal-history.ts';
 import { browserAssets } from '@junction/agent-adapters/browser';
 export async function fixture() {
   const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [];
   const tasks = demoTasks.map(t => ({ ...t, agent: 'codex', waiting: false, claude_session: null }));
-  let dropNext = false, online = true, reads = 0;
+  let dropNext = false, online = true, reads = 0, historyReads = 0, historyPages = 0, historyAcks = 0;
   const LATENCY = Number(process.env.INTERACTION_LATENCY_MS || 800);
   const history = session => {
     if (!native.has(session)) native.set(session, Array.from({ length: session.includes('48') ? 5000 : 200 }, (_, i) => ({ t: i % 5 === 0 ? 'user' : 'assistant', text: `Message ${i}: 本地滚动与输入验证。` + 'A bounded, incremental conversation. '.repeat(3) })));
@@ -40,11 +41,18 @@ export async function fixture() {
     const flow = new TerminalOutput(send,()=>{paused=true;},()=>{paused=false; pump();});
     const stream = new TranscriptStream(async cursor => { reads++; return snapshot(session,cursor); },send);
     function pump() { while(remaining>0 && !paused){remaining--; flow.write('fixture output '.repeat(256)+'\r\n');} }
-    const connection = { session, cols: 120, watching: false, wake: () => stream.wake(), paint: data => flow.write(data), burst(){remaining=300; pump();} }; connections.add(connection);
-    send({type:'hello',protocol:'junction-terminal/1',transcript:true});
+    let historyVersion = 0;
+    const terminalHistory = new TerminalHistory(async () => {
+      historyReads++;
+      return { cols: connection.cols, rows: connection.rows, history: 1950, alternate: false, truncated: false, digest: `${connection.cols}:${historyVersion}`,
+        lines: Array.from({ length: 2000 }, (_, i) => `\x1b[0m\x1b[${i % 2 ? '38;2;211;155;92' : '36'}mTerminal ${String(i).padStart(4,'0')} 中文😀`) };
+    },send);
+    const connection = { session, cols: 120, rows: 32, watching: false, historyWatching: false,
+      wake: () => stream.wake(), paint: data => { flow.write(data); historyVersion++; terminalHistory.wake(); }, burst(){remaining=300; pump();} }; connections.add(connection);
+    send({type:'hello',protocol:'junction-terminal/1',transcript:true,history:true});
     flow.write(terminalFrame(session));
     ws.on('message',raw=> {
-      if(String(raw).startsWith('\x00resize:')) { connection.cols=Number(String(raw).slice(8).split('x')[0]); return; }
+      if(String(raw).startsWith('\x00resize:')) { [connection.cols,connection.rows]=String(raw).slice(8).split('x').map(Number); return; }
       const frame=JSON.parse(String(raw));
       const timer=setTimeout(()=>{
         if(ws.readyState!==1) return;
@@ -52,6 +60,9 @@ export async function fixture() {
         if(frame.type==='watch') { connection.watching=true; stream.subscribe(frame.id,frame.cursor,frame.source); }
         if(frame.type==='unwatch') { connection.watching=false; stream.unsubscribe(); }
         if(frame.type==='read-ack') stream.acknowledge(frame.watch,frame.cursor,frame.source);
+        if(frame.type==='history-watch') { connection.historyWatching=frame.enabled; terminalHistory.watch(frame.enabled); }
+        if(frame.type==='history-ack') { historyAcks++; terminalHistory.acknowledge(frame.id); }
+        if(frame.type==='history-page') { historyPages++; terminalHistory.page(frame.id,frame.before); }
         if(frame.type==='status') frame.ids.forEach(id=>send(ledger.status(session,id)));
         if(frame.type==='command') ledger.submit(session, frame, async()=>{
           writes.push({session,...frame});
@@ -61,12 +72,15 @@ export async function fixture() {
         });
       },LATENCY/2);timer.unref();
     });
-    ws.on('close',()=>{stream.close();connections.delete(connection);});
+    ws.on('close',()=>{stream.close();terminalHistory.close();connections.delete(connection);});
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   return {url:`http://127.0.0.1:${server.address().port}`, writes, tasks,
     get watches(){return [...connections].filter(c=>c.watching).length;},
     get reads(){return reads;},
+    get historyReads(){return historyReads;}, get historyPages(){return historyPages;},
+    get historyAcks(){return historyAcks;},
+    get historyWatches(){return [...connections].filter(c=>c.historyWatching).length;},
     append(id,text){const session=tasks.find(t=>t.id===id).session;history(session).push({t:'assistant',text});for(const c of connections)if(c.session===session)c.wake();},
     paint(id,data){const session=tasks.find(t=>t.id===id).session;for(const c of connections)if(c.session===session)c.paint(data);},
     menu(id,selected=0,title='Select Model and Effort') {
