@@ -65,6 +65,32 @@ test("a socket lost before its close event cannot throw from submission or parse
   channel.close();
 });
 
+test("offline raw keys fail visibly and are never replayed after reconnection", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture();
+  f.channel.close();
+  assert.equal(f.channel.command("input", "\r"), null);
+  assert.equal(f.states.at(-1).error, "unavailable");
+  f.open();
+  assert.equal(f.states.at(-1).error, null);
+  assert.equal(f.sent.filter(frame => frame.type === "command").length, 0);
+  f.channel.close();
+});
+
+test("rejecting an offline key does not erase an earlier ambiguous delivery", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture();
+  const id = f.channel.command("input", "\r");
+  f.channel.close();
+  f.channel.command("input", "another key");
+  assert.equal(f.channel.snapshot().error, "unavailable");
+  f.open();
+  f.receive({ type: "receipt", id, state: "unknown" });
+  assert.equal(f.channel.snapshot().error, "unknown");
+  assert.equal(f.sent.filter(frame => frame.type === "command").length, 1);
+  f.channel.close();
+});
+
 test("output is coalesced and credit is sent only after parsing, with stale callbacks fenced", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const writes = []; let parsed;

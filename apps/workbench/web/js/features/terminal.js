@@ -26,6 +26,10 @@ let openReference = null;
 let interactionHooks = {};
 export function setInteractionHooks(hooks) { interactionHooks = hooks; }
 export function interactionState(id) { return panes.get(id)?.channel.snapshot() || { connected: false, pending: 0 }; }
+export function focusActiveTerminal() {
+  const p = panes.get(activeId);
+  if (p && p.pane.style.display !== "none" && !document.body.classList.contains("mobile")) p.term.focus();
+}
 export function watchTranscript(id, cursor, source, update, error) {
   return panes.get(id)?.channel.watch(cursor, source, update, error) || null;
 }
@@ -531,8 +535,9 @@ function showPane(p) {
   try { p.term.refresh(0, p.term.rows - 1); } catch {}   // canvas can blank while hidden
   try { p.codexMarkers?.schedule(); } catch {}
   sendResize(p);
-  // task-view owns local composer focus on both desktop and mobile. Clicking
-  // the real terminal can still explicitly enter a full-screen remote program.
+  // The pane was hidden when onShow selected its view. Focus only after it is
+  // visible, and only on desktop: mobile keeps its explicit keyboard controls.
+  if (document.body.classList.contains("mode-live")) focusActiveTerminal();
 }
 
 function applyBar(p) {

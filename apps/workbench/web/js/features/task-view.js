@@ -1,17 +1,17 @@
-// Shared desktop/mobile task interaction. Drafts and selection belong to the
-// selected task, while transport receipts belong to the task they were SENT to.
-// Network callbacks never focus, navigate, or overwrite an in-progress draft.
+// The live TUI is the default. Desktop keys go directly to xterm; the local
+// composer remains available on mobile and in the optional reading view.
+// Receipts provide feedback only: they never navigate, focus, or redraw a TUI.
 import { $ } from "../core/dom.js";
 import { readingTarget } from "../core/reading-target.js";
-import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, pasteImageToTask } from "./terminal.js";
+import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, focusActiveTerminal, pasteImageToTask } from "./terminal.js";
 import { openReading, closeReading, disposeReading, refreshReading, reflectReceipt } from "./reading.js";
 
 const tasks = new Map();
-let active = null, field, status, recovery;
+let active = null, field, status, recovery, keyButtons = [];
 const mobile = () => window.matchMedia("(max-width: 760px)").matches;
 const keys = { 1: "1", 2: "2", 3: "3", tab: "\t", up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", int: "\x03" };
 const get = id => {
-  if (!tasks.has(id)) tasks.set(id, { draft: "", start: 0, end: 0, mode: "read", readable: false, recovery: new Map() });
+  if (!tasks.has(id)) tasks.set(id, { draft: "", start: 0, end: 0, mode: "live", readable: false, recovery: new Map(), keys: new Map() });
   return tasks.get(id);
 };
 
@@ -32,8 +32,11 @@ function paintStatus() {
   const code = issue?.state || transport.error || (!transport.connected ? "connecting" : transport.pending ? "pending" : "");
   const label = code ? I18N.t("interaction." + code) : "";
   if (status.textContent !== label) status.textContent = label;
+  status.title = label;
   status.dataset.state = code;
   recovery.hidden = !issue;
+  const pendingKeys = new Set(state.keys.values());
+  for (const button of keyButtons) button.classList.toggle("is-pending", pendingKeys.has(button.dataset.k));
 }
 
 export function activateTaskView(id, readable) {
@@ -46,7 +49,6 @@ export function activateTaskView(id, readable) {
   document.body.classList.toggle("no-read", !readable);
   setTaskMode(readable ? state.mode : "live");
   paintStatus();
-  if (!mobile()) field.focus({ preventScroll: true });
 }
 
 export function deactivateTaskView() {
@@ -65,8 +67,8 @@ export function setTaskMode(mode) {
   document.body.classList.toggle("mode-live", live);
   $("tm-read")?.classList.toggle("on", !live);
   $("tm-live")?.classList.toggle("on", live);
-  if (live) { closeReading(); requestAnimationFrame(fitActiveNow); }
-  else openReading(active);
+  if (live) { closeReading(); requestAnimationFrame(fitActiveNow); focusActiveTerminal(); }
+  else { openReading(active); if (!mobile()) field.focus({ preventScroll: true }); }
 }
 
 function submit(kind = "submit") {
@@ -83,14 +85,14 @@ function submit(kind = "submit") {
   field.value = ""; grow();
   if (kind === "complete") setTaskMode("live");
   refreshReading(id);
-  field.focus({ preventScroll: true });
+  if (mobile() || get(id).mode === "read") field.focus({ preventScroll: true });
 }
 
 function sendKey(key) {
   if (active === null || !keys[key]) return;
   if (key === "tab" && field.value) { submit("complete"); return; }
   if (!sendToPane(active, "input", keys[key])) {
-    status.textContent = I18N.t("interaction.notSent"); status.dataset.state = "failed";
+    status.textContent = I18N.t("interaction.unavailable"); status.dataset.state = "unavailable";
   }
   // Menus/completion are rendered by the remote program. Show the real view,
   // with immediate pending feedback; never predict what a permission choice did.
@@ -99,11 +101,15 @@ function sendKey(key) {
 
 export function initTaskView() {
   field = $("ti-field"); status = $("term-status"); recovery = $("ti-recover");
+  keyButtons = [...document.querySelectorAll("#term-input .ti-key")];
   grow();
   setInteractionHooks({
     change(id) { if (id === active) paintStatus(); },
     receipt(id, result) {
       const state = get(id);
+      const key = result.kind === "input" && Object.keys(keys).find(key => keys[key] === result.text);
+      if (key && result.state === "pending") state.keys.set(result.id, key);
+      else state.keys.delete(result.id);
       if (result.kind !== "input" && result.text) {
         if (result.state === "failed" || result.state === "unknown") state.recovery.set(result.id, result);
         else if (result.state === "delivered") state.recovery.delete(result.id);
@@ -140,7 +146,7 @@ export function initTaskView() {
     field.value = field.value ? field.value + "\n" + item[1].text : item[1].text;
     state.recovery.delete(item[0]); capture(); grow(); paintStatus(); field.focus();
   });
-  document.querySelectorAll("#term-input .ti-key").forEach(button => {
+  keyButtons.forEach(button => {
     button.addEventListener("pointerdown", event => { event.preventDefault(); sendKey(button.dataset.k); });
     button.addEventListener("click", event => { if (event.detail === 0) sendKey(button.dataset.k); });
   });

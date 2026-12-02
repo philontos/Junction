@@ -10,12 +10,12 @@ export function createTerminalChannel({ output, change = () => {}, receipt = () 
   uuid = commandId, now = Date.now }) {
   let send = null, mode = "closed", generation = 0, streamCapable = false;
   let timer = null, renderTimer = null, writing = false, queued = [], size = 0, through = 0;
-  let lastError = null, watcher = null, watchId = 0;
+  let lastError = null, rejectedOffline = false, watcher = null, watchId = 0;
   const commands = new Map();
   const emit = () => change(snapshot());
   function snapshot() {
     return { connected: mode === "framed" || mode === "legacy", legacy: mode === "legacy",
-      pending: [...commands.values()].filter(c => c.state === "pending").length, error: lastError };
+      pending: [...commands.values()].filter(c => c.state === "pending").length, error: rejectedOffline ? "unavailable" : lastError };
   }
   const frame = value => {
     if (!send) return false;
@@ -76,11 +76,14 @@ export function createTerminalChannel({ output, change = () => {}, receipt = () 
     if (mode === "opening") {
       if (value?.type === "hello" && value.protocol === TERMINAL_PROTOCOL) {
         mode = "framed"; streamCapable = value.transcript === true;
+        rejectedOffline = false;
         const ids = [...commands.values()].filter(c => c.state === "unknown" || c.state === "pending").map(c => c.id);
         query(ids);
         startWatch(); emit(); return;
       }
-      mode = "legacy"; emit();
+      mode = "legacy";
+      rejectedOffline = false;
+      emit();
     }
     if (mode === "legacy") { enqueue(data); return; }
     if (value?.type === "output") enqueue(value.data, value.through);
@@ -102,7 +105,7 @@ export function createTerminalChannel({ output, change = () => {}, receipt = () 
     } else if (value?.type === "transcript-error" && watcher?.id === value.watch) watcher.error();
   }
   function command(kind, text) {
-    if (!snapshot().connected) return null;
+    if (!snapshot().connected) { rejectedOffline = true; emit(); return null; }
     const bytes = typeof text === "string" ? new TextEncoder().encode(text).length : Infinity;
     const pending = [...commands.values()].filter(c => c.state === "pending");
     if (bytes > INPUT_LIMIT || pending.length >= 256 || pending.reduce((sum, c) => sum + c.bytes, bytes) > 1024 * 1024) {
