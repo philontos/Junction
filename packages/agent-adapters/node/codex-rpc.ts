@@ -15,9 +15,10 @@ export class CodexRpc {
   private child;
   private ws: WebSocket;
   private ready: Promise<void>;
+  private rejectReady: (error: Error) => void = () => {};
   private closed = false;
   constructor(private receive: (message: any) => void, private offline: () => void,
-    options: { binary?: string; socket?: string; env?: NodeJS.ProcessEnv; cwd?: string } = {}) {
+    options: { binary?: string; socket?: string; env?: NodeJS.ProcessEnv; cwd?: string; connectTimeoutMs?: number } = {}) {
     this.child = spawn(options.binary || "codex", ["app-server", "proxy", ...(options.socket ? ["--sock", options.socket] : [])], {
       env: options.env || process.env, cwd: options.cwd, stdio: ["pipe", "pipe", "pipe"],
     });
@@ -27,10 +28,15 @@ export class CodexRpc {
       maxPayload: 64 * 1024 * 1024, handshakeTimeout: 10000,
     });
     this.ready = new Promise((resolve, reject) => {
+      this.rejectReady = reject;
       this.ws.once("open", resolve);
       this.ws.once("error", () => reject(new RpcError("无法连接 Codex 会话服务，请确认 Codex 正在运行且支持 App Server。")));
       this.ws.once("close", () => reject(new RpcError("Codex 会话服务已断开。")));
     });
+    // A proxy can accept stdin without ever upgrading (e.g. an older daemon).
+    // Bound readiness as well as requests; ws's timeout alone misses that case.
+    const connecting = setTimeout(() => this.close(), options.connectTimeoutMs ?? 10000);
+    void this.ready.then(() => clearTimeout(connecting), () => clearTimeout(connecting));
     // A failure can precede the first request; always consume that rejection.
     void this.ready.catch(() => {});
     this.ws.on("message", raw => {
@@ -69,6 +75,7 @@ export class CodexRpc {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.rejectReady(new RpcError("Codex 会话服务连接失败，请稍后重试。"));
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer); pending.reject(new RpcError("连接中断，操作结果尚未确认。", true));
     }

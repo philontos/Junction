@@ -3,8 +3,8 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import type { AgentEvent, AgentItem, AgentModel, AgentSession } from "@junction/agent-adapters/session";
 import { CodexSession } from "@junction/agent-adapters/codex-session";
-import { RpcError } from "@junction/agent-adapters/codex-rpc";
-import { codexAdapter } from "@junction/agent-adapters/codex";
+import { CodexRpc, RpcError } from "@junction/agent-adapters/codex-rpc";
+import { readCodexBinding } from "@junction/agent-adapters/codex-binding";
 import type { Runner } from "../fleet/runner.js";
 import type { Task } from "../core/db.js";
 import { taskCwd } from "../task/workspace.js";
@@ -34,7 +34,7 @@ export class AgentTaskSession {
   get retained() { return this.listeners.size > 0 || [...this.records.values()].some(r => r.receipt.state === "pending"); }
   private settingsFile: string;
   constructor(readonly task: Task, private runner: Runner, threadId: string,
-    factory: (emit: (event: AgentEvent) => void) => AgentSession = emit => new CodexSession(threadId, taskCwd(task), emit)) {
+    factory: (emit: (event: AgentEvent) => void) => AgentSession) {
     this.settingsFile = path.join(runner.dataDir, "tasks", String(task.id), "agent-selection.json");
     this.adapter = factory(event => this.event(event));
   }
@@ -167,9 +167,11 @@ export function createAgentSessions(runner: Runner) {
     if (existing) { const session = await existing; if (session.online) return session; session.close(); sessions.delete(key); }
     if (sessions.size >= 32) throw new Error("打开的会话过多，请关闭不用的任务后重试。");
     const opening = (async () => {
-      const threadId = await codexAdapter.directoryResumeId!(runner, task);
-      if (!threadId || !/^[\w-]{1,128}$/.test(threadId)) throw Object.assign(new Error("Codex 正在准备会话，请稍后重试。"), { retryable: true });
-      const session = new AgentTaskSession(task, runner, threadId);
+      const binding = await readCodexBinding(runner.dataDir, task.session, taskCwd(task));
+      if (!binding) throw new Error("此旧任务仍使用原终端；新建或恢复任务后可使用统一交互。");
+      const threadId = binding.threadId;
+      const session = new AgentTaskSession(task, runner, threadId, emit => new CodexSession(threadId, taskCwd(task), emit,
+        (receive, offline) => new CodexRpc(receive, offline, binding)));
       try { await session.open(); return session; } catch (error) { session.close(); throw error; }
     })();
     sessions.set(key, opening);

@@ -78,6 +78,16 @@ test("taskListPayload enriches each task with alive/waiting/hasWorktree from the
   assert.equal(payload.tasks[0].hasWorktree, true);
 });
 
+test("only explicitly bound Codex tasks advertise structured interaction", async () => {
+  const db = seed();
+  db.prepare("UPDATE tasks SET agent='codex'").run();
+  assert.equal((await taskListPayload(db, noLive)).tasks[0].interaction, undefined);
+  const payload = await taskListPayload(db, async tasks => new Map(tasks.map(task => [task.id,
+    { alive: true, waiting: false, hasWorktree: true, interaction: "junction-agent/1" as const }])));
+  assert.equal(payload.tasks[0].interaction, "junction-agent/1");
+  db.close();
+});
+
 test("taskListPayload preserves process exit evidence for a remote controller", async () => {
   const db = seed();
   const payload = await taskListPayload(db, async tasks => new Map(tasks.map(task => [task.id, {
