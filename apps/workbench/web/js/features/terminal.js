@@ -13,6 +13,7 @@ import { createCodexUserMarkerOverlay } from "./codex-terminal-markers.js";
 import { activateCanvasRenderer } from "./terminal-canvas.js";
 import { mountTerminalImeGuard } from "./terminal-ime.js";
 import { mountTerminalStartup } from "./terminal-startup.js";
+import { createTerminalMenu } from "./terminal-menu.js";
 import { createTerminalChannel, TERMINAL_PROTOCOL } from "../core/terminal-channel.js";
 
 // taskId -> { id, pane, term, fit, ws, query, agent, title, attach,
@@ -170,7 +171,7 @@ function termTheme() { return TERM_THEMES[(window.Theme && Theme.theme) || "dark
 
 // Re-skin every live pane on a theme switch (xterm 5.x: assign options.theme).
 export function applyTermTheme() {
-  for (const p of panes.values()) { try { p.term.options.theme = termTheme(); } catch {} }
+  for (const p of panes.values()) { try { p.term.options.theme = termTheme(); p.menu?.refresh(); } catch {} }
 }
 
 // Re-fit the visible pane (background panes can't be measured while display:none,
@@ -376,18 +377,20 @@ function createPane(id, query, agent) {
     userTurnPending: false, userTurnRetry: null,
     userTurnUnknowns: new Set(), userTurnRetries: 0,
   };
+  p.menu = createTerminalMenu(term, () => p.agent);
   p.channel = createTerminalChannel({
     output(data, done) {
       p.term.write(data, () => {
         if (!p.disposed) {
+          p.menu.refresh();
           p.startup.inspect();
           if (p.agent === "codex") p.codexMarkers?.schedule();
         }
         done();
       });
     },
-    change: status => interactionHooks.change?.(id, status),
-    receipt: result => interactionHooks.receipt?.(id, result),
+    change: status => { if (!status.connected) p.menu.disconnect(); interactionHooks.change?.(id, status); },
+    receipt: result => { p.menu.receipt(result); interactionHooks.receipt?.(id, result); },
     broken: () => { closeSocket(p); retrySocket(p); },
   });
   if (agent === "codex") p.codexMarkers = createCodexMarkers(p);
@@ -530,6 +533,7 @@ function showPane(p) {
   try { p.fit.fit(); } catch {}
   try { p.term.refresh(0, p.term.rows - 1); } catch {}   // canvas can blank while hidden
   try { p.codexMarkers?.schedule(); } catch {}
+  p.menu.refresh();
   sendResize(p);
 }
 
@@ -826,6 +830,7 @@ export function disposePty(id) {
   clearUserTurnRetry(p);
   closeSocket(p);
   p.startup.dispose();
+  p.menu.dispose();
   try { p.imeGuard?.dispose(); } catch {}
   try { p.codexMarkers?.dispose(); } catch {}
   try { p.term.dispose(); } catch {}

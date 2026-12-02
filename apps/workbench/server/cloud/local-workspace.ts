@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { browserAssets } from '@junction/agent-adapters/browser';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -141,6 +142,7 @@ export function createLocalWorkspace(config: Config) {
   });
   app.use('/vendor/highlight', express.static(path.dirname(createRequire(import.meta.url).resolve('@highlightjs/cdn-assets/package.json'))));
   app.use(express.static(path.join(config.root, 'web'), { index: false, dotfiles: 'deny' }));
+  app.use('/packages/agent-adapters/node/browser', express.static(browserAssets, { dotfiles: 'deny' }));
   server.on('upgrade', (req, socket, head) => {
     if (!hostAllowed(req) || req.headers.origin !== localOrigin() || !session(req) || new URL(req.url || '/', localOrigin()).pathname !== '/pty') {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;

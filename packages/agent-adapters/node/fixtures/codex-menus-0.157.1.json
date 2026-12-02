@@ -1,0 +1,602 @@
+{
+  "source": "Codex 0.157.1, isolated temporary CODEX_HOME, loopback-only fixture provider, no model requests. Menu rows only.",
+  "cols": 100,
+  "frames": {
+    "model": [
+      [
+        [
+          "  ",
+          0
+        ],
+        [
+          "Select Model and Effort",
+          1
+        ],
+        [
+          "                                                                           ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "› 1. GPT-6-Astra (current)  ",
+          5
+        ],
+        [
+          "Frontier intelligence for the most demanding work.",
+          4
+        ],
+        [
+          "                      ",
+          5
+        ]
+      ],
+      [
+        [
+          "  2. GPT-6-Sol              ",
+          0
+        ],
+        [
+          "Workhorse model for coding and everyday work.",
+          2
+        ],
+        [
+          "                           ",
+          0
+        ]
+      ],
+      [
+        [
+          "  3. GPT-6-Luna             ",
+          0
+        ],
+        [
+          "Fast and affordable model for easier tasks.",
+          2
+        ],
+        [
+          "                             ",
+          0
+        ]
+      ],
+      [
+        [
+          "  4. GPT-5.6-Sol            ",
+          0
+        ],
+        [
+          "Older coding model for complex work.",
+          2
+        ],
+        [
+          "                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  5. GPT-5.6-Terra          ",
+          0
+        ],
+        [
+          "Older balanced model for straightforward work.",
+          2
+        ],
+        [
+          "                          ",
+          0
+        ]
+      ],
+      [
+        [
+          "  6. GPT-5.6-Luna           ",
+          0
+        ],
+        [
+          "Older fast and efficient model.",
+          2
+        ],
+        [
+          "                                         ",
+          0
+        ]
+      ],
+      [
+        [
+          "  7. GPT-5.5                ",
+          0
+        ],
+        [
+          "Legacy coding model.",
+          2
+        ],
+        [
+          "                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  ",
+          0
+        ],
+        [
+          "enter",
+          1
+        ],
+        [
+          " select · ",
+          2
+        ],
+        [
+          "esc",
+          1
+        ],
+        [
+          " back                                                                           ",
+          2
+        ]
+      ]
+    ],
+    "model-down": [
+      [
+        [
+          "  ",
+          0
+        ],
+        [
+          "Select Model and Effort",
+          1
+        ],
+        [
+          "                                                                           ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  1. GPT-6-Astra (current)  ",
+          0
+        ],
+        [
+          "Frontier intelligence for the most demanding work.",
+          2
+        ],
+        [
+          "                      ",
+          0
+        ]
+      ],
+      [
+        [
+          "› 2. GPT-6-Sol              ",
+          5
+        ],
+        [
+          "Workhorse model for coding and everyday work.",
+          4
+        ],
+        [
+          "                           ",
+          5
+        ]
+      ],
+      [
+        [
+          "  3. GPT-6-Luna             ",
+          0
+        ],
+        [
+          "Fast and affordable model for easier tasks.",
+          2
+        ],
+        [
+          "                             ",
+          0
+        ]
+      ],
+      [
+        [
+          "  4. GPT-5.6-Sol            ",
+          0
+        ],
+        [
+          "Older coding model for complex work.",
+          2
+        ],
+        [
+          "                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  5. GPT-5.6-Terra          ",
+          0
+        ],
+        [
+          "Older balanced model for straightforward work.",
+          2
+        ],
+        [
+          "                          ",
+          0
+        ]
+      ],
+      [
+        [
+          "  6. GPT-5.6-Luna           ",
+          0
+        ],
+        [
+          "Older fast and efficient model.",
+          2
+        ],
+        [
+          "                                         ",
+          0
+        ]
+      ],
+      [
+        [
+          "  7. GPT-5.5                ",
+          0
+        ],
+        [
+          "Legacy coding model.",
+          2
+        ],
+        [
+          "                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  ",
+          0
+        ],
+        [
+          "enter",
+          1
+        ],
+        [
+          " select · ",
+          2
+        ],
+        [
+          "esc",
+          1
+        ],
+        [
+          " back                                                                           ",
+          2
+        ]
+      ]
+    ],
+    "model-down2": [
+      [
+        [
+          "  ",
+          0
+        ],
+        [
+          "Select Model and Effort",
+          1
+        ],
+        [
+          "                                                                           ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  1. GPT-6-Astra (current)  ",
+          0
+        ],
+        [
+          "Frontier intelligence for the most demanding work.",
+          2
+        ],
+        [
+          "                      ",
+          0
+        ]
+      ],
+      [
+        [
+          "  2. GPT-6-Sol              ",
+          0
+        ],
+        [
+          "Workhorse model for coding and everyday work.",
+          2
+        ],
+        [
+          "                           ",
+          0
+        ]
+      ],
+      [
+        [
+          "› 3. GPT-6-Luna             ",
+          5
+        ],
+        [
+          "Fast and affordable model for easier tasks.",
+          4
+        ],
+        [
+          "                             ",
+          5
+        ]
+      ],
+      [
+        [
+          "  4. GPT-5.6-Sol            ",
+          0
+        ],
+        [
+          "Older coding model for complex work.",
+          2
+        ],
+        [
+          "                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  5. GPT-5.6-Terra          ",
+          0
+        ],
+        [
+          "Older balanced model for straightforward work.",
+          2
+        ],
+        [
+          "                          ",
+          0
+        ]
+      ],
+      [
+        [
+          "  6. GPT-5.6-Luna           ",
+          0
+        ],
+        [
+          "Older fast and efficient model.",
+          2
+        ],
+        [
+          "                                         ",
+          0
+        ]
+      ],
+      [
+        [
+          "  7. GPT-5.5                ",
+          0
+        ],
+        [
+          "Legacy coding model.",
+          2
+        ],
+        [
+          "                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  ",
+          0
+        ],
+        [
+          "enter",
+          1
+        ],
+        [
+          " select · ",
+          2
+        ],
+        [
+          "esc",
+          1
+        ],
+        [
+          " back                                                                           ",
+          2
+        ]
+      ]
+    ],
+    "effort": [
+      [
+        [
+          "  ",
+          0
+        ],
+        [
+          "Select Reasoning Level for GPT-6-Luna",
+          1
+        ],
+        [
+          "                                                             ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  1. Low               ",
+          0
+        ],
+        [
+          "Fast responses with lighter reasoning",
+          2
+        ],
+        [
+          "                                        ",
+          0
+        ]
+      ],
+      [
+        [
+          "› 2. Medium (default)  ",
+          5
+        ],
+        [
+          "Balances speed and reasoning depth for everyday tasks",
+          4
+        ],
+        [
+          "                        ",
+          5
+        ]
+      ],
+      [
+        [
+          "  3. High              ",
+          0
+        ],
+        [
+          "Greater reasoning depth for complex problems",
+          2
+        ],
+        [
+          "                                 ",
+          0
+        ]
+      ],
+      [
+        [
+          "  4. Extra high        ",
+          0
+        ],
+        [
+          "Extra high reasoning depth for complex problems",
+          2
+        ],
+        [
+          "                              ",
+          0
+        ]
+      ],
+      [
+        [
+          "  5. More reasoning…   ",
+          0
+        ],
+        [
+          "Max consumes usage limits faster",
+          2
+        ],
+        [
+          "                                             ",
+          0
+        ]
+      ],
+      [
+        [
+          "                                                                                                    ",
+          0
+        ]
+      ],
+      [
+        [
+          "  ",
+          0
+        ],
+        [
+          "enter",
+          1
+        ],
+        [
+          " default · ",
+          2
+        ],
+        [
+          "s",
+          1
+        ],
+        [
+          " session · ",
+          2
+        ],
+        [
+          "esc",
+          1
+        ],
+        [
+          " back                                                              ",
+          2
+        ]
+      ]
+    ]
+  }
+}

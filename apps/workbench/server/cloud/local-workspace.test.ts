@@ -38,6 +38,12 @@ test('local workbench: cloud ownership, one-use login, direct HTTP/PTY, offline 
   const localPort = await listenLocalWorkspace(local.server, path.join(dir, 'local-port')); t.after(() => local.close());
   assert.equal(fs.readFileSync(path.join(dir, 'local-port'), 'utf8'), String(localPort));
   const localUrl = 'http://127.0.0.1:' + localPort;
+  for (const origin of [cloud, localUrl]) {
+    const module = await fetch(origin + '/packages/agent-adapters/node/browser/terminal-menu.js');
+    assert.equal(module.status, 200, 'both web entry points serve the public presentation adapter');
+    assert.match(await module.text(), /export function readTerminalMenu/);
+    assert.equal((await fetch(origin + '/packages/agent-adapters/node/codex.ts')).status, 404, 'Node adapter internals are not static assets');
+  }
   const loopback = Object.entries(os.networkInterfaces()).find(([, addresses]) => addresses?.some(a => a.family === 'IPv4' && a.address === '127.0.0.1'))?.[0];
   const tunnel = startNodeTunnel(cloud, device.device_token, backendPort, () => {}, local.issue, local.origin(), loopback); t.after(() => tunnel.close());
   await until(() => gateway.broker.localOrigin(device.device_id) === localUrl);

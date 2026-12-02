@@ -6,6 +6,7 @@ import { repos, hosts, tasks as demoTasks, fleet, providers, onboarding, termina
 import { TerminalCommands } from '../../server/session/terminal-commands.ts';
 import { TerminalOutput } from '../../server/session/terminal-output.ts';
 import { TranscriptStream } from '../../server/session/transcript-stream.ts';
+import { browserAssets } from '@junction/agent-adapters/browser';
 export async function fixture() {
   const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [];
   const tasks = demoTasks.map(t => ({ ...t, agent: 'codex', waiting: false, claude_session: null }));
@@ -28,6 +29,7 @@ export async function fixture() {
   app.get('/api/junction/connection', (_req,res) => res.json({ configured: false }));
   app.get('/api/junction/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));
   app.use(express.static(path.resolve('apps/workbench/web')));
+  app.use('/packages/agent-adapters/node/browser', express.static(browserAssets));
   const server = http.createServer(app), wss = new WebSocketServer({ noServer: true });
   const connections = new Set();
   server.on('upgrade', (req,socket,head) => { if (!online) { socket.destroy(); return; } wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req)); });
@@ -38,11 +40,11 @@ export async function fixture() {
     const flow = new TerminalOutput(send,()=>{paused=true;},()=>{paused=false; pump();});
     const stream = new TranscriptStream(async cursor => { reads++; return snapshot(session,cursor); },send);
     function pump() { while(remaining>0 && !paused){remaining--; flow.write('fixture output '.repeat(256)+'\r\n');} }
-    const connection = { session, watching: false, wake: () => stream.wake(), paint: data => flow.write(data), burst(){remaining=300; pump();} }; connections.add(connection);
+    const connection = { session, cols: 120, watching: false, wake: () => stream.wake(), paint: data => flow.write(data), burst(){remaining=300; pump();} }; connections.add(connection);
     send({type:'hello',protocol:'junction-terminal/1',transcript:true});
     flow.write(terminalFrame(session));
     ws.on('message',raw=> {
-      if(String(raw).startsWith('\x00resize:')) return;
+      if(String(raw).startsWith('\x00resize:')) { connection.cols=Number(String(raw).slice(8).split('x')[0]); return; }
       const frame=JSON.parse(String(raw));
       const timer=setTimeout(()=>{
         if(ws.readyState!==1) return;
@@ -67,6 +69,16 @@ export async function fixture() {
     get reads(){return reads;},
     append(id,text){const session=tasks.find(t=>t.id===id).session;history(session).push({t:'assistant',text});for(const c of connections)if(c.session===session)c.wake();},
     paint(id,data){const session=tasks.find(t=>t.id===id).session;for(const c of connections)if(c.session===session)c.paint(data);},
+    menu(id,selected=0,title='Select Model and Effort') {
+      const session=tasks.find(t=>t.id===id).session;
+      for(const c of connections)if(c.session===session) {
+        const rows=['Model A (current)','Model B','Model C'].map((label,i)=>{
+          const row=`${i===selected?'›':' '} ${i+1}. ${label}`;
+          return i===selected?'\x1b[1;7m'+row.padEnd(c.cols-2)+'\x1b[0m':row;
+        });
+        c.paint('\x1b[2J\x1b[H  \x1b[1m'+title+'\x1b[0m\r\n\r\n'+rows.join('\r\n')+'\r\n\r\n  enter select · esc back');
+      }
+    },
     drop(){dropNext=true;}, burst(){for(const c of connections)c.burst();},
     disconnect(){online=false;for(const ws of wss.clients)ws.terminate();}, reconnect(){online=true;},
     close:async()=>{for(const ws of wss.clients)ws.terminate();wss.close();await new Promise(resolve=>server.close(resolve));}};
