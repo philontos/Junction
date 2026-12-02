@@ -40,7 +40,21 @@ for browsing in a disposable, input-disabled xterm with the same appearance.
 The authoritative terminal keeps parsing live output underneath. New output and
 asynchronous older pages preserve the viewport and selection. Returning to the
 bottom, using the small live button or sending a command restores the live view.
-Single clicks still reach the original terminal; drag and scroll emit no input.
+Single clicks still reach the original terminal; selection and cached scrolling
+emit no input. An alternate-screen application may own its entire history, with
+zero tmux scrollback. In that case wheel/touch gestures retain xterm's native
+asynchronous application scrolling. Empty history is a completed result, never a
+loading state. Capture errors also finish the initial loading state. Unsupported
+capture attributes trigger a fresh plain-cell capture instead of rejecting all
+history or replaying unknown control sequences.
+
+`image-drafts.js` owns per-task local image previews, bounded uploads, cancellation
+and retry. `/upload-image` stores an image on its owning node and returns the
+provider adapter's input text without touching a PTY. Submission combines ready
+image references and text into one existing receipted command. Removing an image
+or closing the task releases its object URL and ignores late upload results.
+Legacy direct-terminal `/paste-image` remains separate; older nodes lacking the
+draft endpoint fail explicitly and never fall back to injecting a draft remotely.
 
 The additive `history` capability uses `terminal-history.ts` on the executing node
 and `terminal-history-state.js` in the browser. Read-only `capture-pane -e -J`

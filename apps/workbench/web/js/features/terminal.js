@@ -587,6 +587,16 @@ export function pasteImageUrl(taskId) {
 }
 export function pasteImageToTask(event, id) { return onPasteImage(event, id); }
 
+export async function uploadDraftImage(taskId, blob, signal) {
+  const target = pasteImageUrl(taskId)?.replace(/paste-image$/, "upload-image");
+  if (!target) throw new Error("invalid task id");
+  const response = await fetch(nodePath(target), { method: "POST", signal,
+    headers: { "content-type": blob.type || "image/png", "X-Lang": I18N.lang }, body: blob });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.ok || typeof data.text !== "string" || !data.text) throw new Error(data.error || response.statusText || "Image upload failed");
+  return data.text;
+}
+
 export function transcriptUrl(taskId) {
   if (typeof taskId === "string") {
     const m = /^n(\d+):(\d+)$/.exec(taskId);

@@ -369,6 +369,7 @@ export interface CliDeps {
   cleanup: (id: number) => Promise<LifecycleResult>;
   deleteTask: (id: number) => Promise<LifecycleResult>;
   pasteImage: (id: number, mime: string, bytes: Buffer) => Promise<PasteImageResult>;
+  uploadImage: (id: number, mime: string, bytes: Buffer) => Promise<PasteImageResult>;
   readStdin: () => Promise<Buffer>;
   // Typed, read-only repository/worktree inspection for remote controllers.
   inspectCode: (request: CodeInspectRequest) => Promise<CodeInspectResult>;
@@ -921,6 +922,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       deps.out(JSON.stringify(r));
       return r.ok ? 0 : 1;
     }
+    case "upload-image":
     case "paste-image": {
       const id = Number(argv[1]);
       const mime = String(argv[2] || "");
@@ -928,7 +930,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
         deps.out(JSON.stringify({ ok: false, error: "paste-image requires a task id and MIME type" }));
         return 1;
       }
-      const r = await deps.pasteImage(id, mime, await deps.readStdin());
+      const r = await (cmd === "upload-image" ? deps.uploadImage : deps.pasteImage)(id, mime, await deps.readStdin());
       deps.out(JSON.stringify(r));
       return r.ok ? 0 : 1;
     }

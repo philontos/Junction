@@ -9,7 +9,8 @@ import { TranscriptStream } from '../../server/session/transcript-stream.ts';
 import { TerminalHistory } from '../../server/session/terminal-history.ts';
 import { browserAssets } from '@junction/agent-adapters/browser';
 export async function fixture() {
-  const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [];
+  const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [], uploads = [], terminalHistories = new Map();
+  let failUpload = false;
   const tasks = demoTasks.map(t => ({ ...t, agent: 'codex', waiting: false, claude_session: null }));
   let dropNext = false, online = true, reads = 0, historyReads = 0, historyPages = 0, historyAcks = 0;
   const LATENCY = Number(process.env.INTERACTION_LATENCY_MS || 800);
@@ -18,10 +19,15 @@ export async function fixture() {
     return native.get(session);
   };
   const snapshot = (session, cursor) => ({ source: session, agent: 'codex', entries: history(session).slice(cursor, cursor + 500), cursor: Math.min(cursor + 500, history(session).length), hasMore: cursor + 500 < history(session).length });
-  app.use('/api', (_req, _res, next) => setTimeout(next, LATENCY));
+  app.use('/api', (req, res, next) => setTimeout(() => { if (!req.aborted && !res.destroyed) next(); }, LATENCY));
   app.get('/api/repos', (_req,res) => res.json(repos));
   app.get('/api/hosts', (_req,res) => res.json(hosts));
   app.get('/api/tasks', (_req,res) => res.json(tasks));
+  app.post('/api/tasks/:id/upload-image', express.raw({ type: 'image/*', limit: '25mb' }), (req, res) => {
+    uploads.push({ task: Number(req.params.id), bytes: req.body.length });
+    if (failUpload) { failUpload = false; res.status(500).json({ error: 'fixture upload failure' }); return; }
+    res.json({ ok: true, text: `Use this image as visual context: /fixture/${req.params.id}/image-${uploads.length}.png` });
+  });
   app.get('/api/fleet', (_req,res) => res.json(fleet));
   app.get('/api/providers', (_req,res) => res.json(providers));
   app.get('/api/onboarding/status', (_req,res) => res.json(onboarding));
@@ -44,8 +50,10 @@ export async function fixture() {
     let historyVersion = 0;
     const terminalHistory = new TerminalHistory(async () => {
       historyReads++;
+      const options = terminalHistories.get(session) || {};
+      if (options.fail) throw new Error('fixture capture unavailable');
       return { cols: connection.cols, rows: connection.rows, history: 1950, alternate: false, truncated: false, digest: `${connection.cols}:${historyVersion}`,
-        lines: Array.from({ length: 2000 }, (_, i) => `\x1b[0m\x1b[${i % 2 ? '38;2;211;155;92' : '36'}mTerminal ${String(i).padStart(4,'0')} 中文😀`) };
+        lines: Array.from({ length: options.history === 0 ? connection.rows : 2000 }, (_, i) => `\x1b[0m\x1b[${i % 2 ? '38;2;211;155;92' : '36'}mTerminal ${String(i).padStart(4,'0')} 中文😀`), ...options };
     },send);
     const connection = { session, cols: 120, rows: 32, watching: false, historyWatching: false,
       wake: () => stream.wake(), paint: data => { flow.write(data); historyVersion++; terminalHistory.wake(); }, burst(){remaining=300; pump();} }; connections.add(connection);
@@ -75,7 +83,9 @@ export async function fixture() {
     ws.on('close',()=>{stream.close();terminalHistory.close();connections.delete(connection);});
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  return {url:`http://127.0.0.1:${server.address().port}`, writes, tasks,
+  return {url:`http://127.0.0.1:${server.address().port}`, writes, tasks, uploads,
+    failUpload(){failUpload=true;},
+    setHistory(id, options){const session=tasks.find(t=>t.id===id).session;terminalHistories.set(session,options);for(const c of connections)if(c.session===session)c.paint('');},
     get watches(){return [...connections].filter(c=>c.watching).length;},
     get reads(){return reads;},
     get historyReads(){return historyReads;}, get historyPages(){return historyPages;},

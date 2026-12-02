@@ -289,6 +289,7 @@ function fakeDeps(db: Database.Database) {
         return { ok: true as const };
       },
       pasteImage: async () => ({ ok: true as const }),
+      uploadImage: async () => ({ ok: true as const, text: "fixture image" }),
       readStdin: async () => Buffer.from("image"),
       install: (profile?: string) => {
         installCalls.push(profile);
@@ -419,6 +420,13 @@ function fakeDeps(db: Database.Database) {
     },
   };
 }
+
+test("runCli upload-image uses storage without invoking the legacy terminal paste", async () => {
+  const f = fakeDeps(seed());
+  f.deps.pasteImage = async () => { throw new Error("must not type into a terminal"); };
+  assert.equal(await runCli(["upload-image", "7", "image/png"], f.deps), 0);
+  assert.equal(JSON.parse(f.out).text, "fixture image");
+});
 
 test("runCli list --json prints the versioned task envelope and exits 0", async () => {
   const db = seed();

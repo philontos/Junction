@@ -61,7 +61,7 @@ import {
   localHostId,
 } from "../core/ownership.js";
 import { branchesForOwnedRepo, deleteOwnedRepo, fetchOwnedRepo, registerOwnedRepo, type OwnedRepoEnv } from "../repo/owned.js";
-import { pasteImageIntoOwnedTask } from "../task/paste-service.js";
+import { pasteImageIntoOwnedTask, uploadImageIntoOwnedTask } from "../task/paste-service.js";
 import { parseNodeJson, runNodeCommand } from "../fleet/nodeclient.js";
 import { insertCheckedProvider, providerSummaries, providersForList } from "../provider/providers.js";
 import {
@@ -686,6 +686,12 @@ app.post("/api/tasks/:id/paste-image", express.raw({ type: "image/*", limit: "25
   res.json(result);
 });
 
+app.post("/api/tasks/:id/upload-image", express.raw({ type: "image/*", limit: "25mb" }), async (req, res) => {
+  const result = await uploadImageIntoOwnedTask(db, localRunner, NS, Number(req.params.id), req.headers["content-type"], req.body as Buffer);
+  if (!result.ok) return sendPasteFailure(req, res, result);
+  res.json(result);
+});
+
 function transcriptRequest(taskIdValue: string, req: Request): TranscriptReadRequest | null {
   const request = {
     taskId: Number(taskIdValue),
@@ -1140,6 +1146,17 @@ app.post("/api/nodes/:hostId/tasks/:taskId/paste-image", express.raw({ type: "im
     req.body as Buffer,
   );
   if (!result) return sendMissingNodeCommand(req, res, "paste-image", out);
+  if (!result.ok) return sendPasteFailure(req, res, result);
+  res.json(result);
+});
+
+app.post("/api/nodes/:hostId/tasks/:taskId/upload-image", express.raw({ type: "image/*", limit: "25mb" }), async (req, res) => {
+  const host = remoteHost(req, res);
+  if (!host) return;
+  const taskId = Number(req.params.taskId);
+  if (!Number.isInteger(taskId)) return res.status(400).json({ error: "invalid task id" });
+  const { out, result } = await runNodeJson(host, ["upload-image", String(taskId), String(req.headers["content-type"] || "")], req.body as Buffer);
+  if (!result) return sendMissingNodeCommand(req, res, "upload-image", out);
   if (!result.ok) return sendPasteFailure(req, res, result);
   res.json(result);
 });
