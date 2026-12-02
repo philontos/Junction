@@ -22,7 +22,7 @@ The merge contains both original Git histories. `git log --all` exposes their co
 
 ## Local interaction and asynchronous execution
 
-Codex tasks on upgraded nodes use the structured `junction-agent/1` protocol:
+New Codex tasks on upgraded nodes use the structured `junction-agent/1` protocol:
 browser-owned conversation, command menus and forms, backed by the existing
 owner-local App Server thread. Provider logic stays in the adapter package;
 node ownership/receipts and browser presentation are separate. See

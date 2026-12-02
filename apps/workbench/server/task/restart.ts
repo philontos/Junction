@@ -27,8 +27,10 @@ export async function restartTaskSession(db: Database.Database, runner: Runner, 
   const options = { agent, model: task.agent_model, env: providerEnv(provider),
     prompt: resume ? null : task.prompt, restartExited: true };
   if (task.kind === "directory") return startDirectorySession(runner, task, options, resume);
+  const sessionId = agent === "codex" && resume ? await agentAdapter(agent).directoryResumeId?.(runner, task) : undefined;
   await startSession(runner, task.session, task.worktree_path, options.prompt, {
     ...options, continue: resume,
+    ...(sessionId ? { sessionId } : {}),
     addDirs: externalReferenceWorktreePaths(db, task),
     workspaceInstructions: TASK_WORKSPACE_INSTRUCTIONS,
     kimiAgentFile: kimiWorkspaceAgentPath(task.worktree_path),

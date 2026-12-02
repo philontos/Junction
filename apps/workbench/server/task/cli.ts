@@ -130,6 +130,7 @@ function repoForList(repo: Repo | NodeRepo): NodeRepo {
 // them about itself (it's the sole authority for its tmux server + worktrees). This
 // is what lets a remote card light its breathing dot exactly like a local one.
 export interface TaskLive {
+  interaction?: "junction-agent/1";
   alive: boolean;        // a process is alive in its tmux session
   runtime?: SessionRuntime;
   hasWorktree: boolean;  // its worktree is still on disk
@@ -141,7 +142,7 @@ export interface TaskLive {
 // the same dependency-injection seam aggregateNodes uses for its ssh fetch.
 export type TaskLiveness = (tasks: Task[]) => Promise<Map<number, TaskLive>>;
 export interface NodeTask {
-  interaction?: string;
+  interaction?: "junction-agent/1";
   handoff?: ReturnType<typeof reportSummary>;
   id: number;
   repo_id: number;
@@ -224,7 +225,7 @@ function taskForList(task: Task, live?: Partial<TaskLive>, references?: unknown,
     kind: task.kind,
     cwd: task.cwd,
     agent: task.agent,
-    ...(task.agent === "codex" && task.kind !== "local" ? { interaction: "junction-agent/1" } : {}),
+    ...(task.agent === "codex" && task.kind !== "local" && live?.interaction === "junction-agent/1" ? { interaction: live.interaction } : {}),
     references: referencesForList(references),
     ...(handoff && ["preparing", "started", "failed"].includes(handoff.launch) && ["repo", "directory"].includes(handoff.mode)
       ? { handoff: { launch: handoff.launch, mode: handoff.mode, issues: Number.isSafeInteger(handoff.issues) && handoff.issues >= 0 ? handoff.issues : 0 } } : {}),

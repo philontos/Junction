@@ -1,5 +1,5 @@
 import type { CommandRunner } from "../fleet/runner.js";
-import { agentAdapter, type AgentKind, type LaunchOpts } from "../agents/index.js";
+import { agentAdapter, AGENT_KINDS, type AgentKind, type LaunchOpts } from "../agents/index.js";
 import { readSessionRuntimes } from "./runtime.js";
 import { randomUUID } from "node:crypto";
 
@@ -114,10 +114,6 @@ export async function startSession(
     ...opts, prompt, resume: opts?.continue,
     addDirs: await sessionAddDirs(runner, cwd, agent, opts?.addDirs),
   };
-  const prepared = await adapter.prepareLaunch?.({ runner, session, cwd, opts: launchOpts });
-  const finalOpts = { ...launchOpts, ...prepared };
-  const launch = adapter.launch(finalOpts);
-  if (finalOpts.binary) launch[0] = finalOpts.binary;
   let target: string[] = ["new-session", "-d", "-s", session];
   if (opts?.restartExited) {
     const snapshot = await readSessionRuntimes(runner);
@@ -132,9 +128,18 @@ export async function startSession(
       target = ["respawn-pane", "-t", pane];
     }
   }
+  const prepared = await adapter.prepareLaunch?.({ runner, session, cwd, opts: launchOpts });
+  const finalOpts = { ...launchOpts, ...prepared };
+  const launch = adapter.launch(finalOpts);
+  if (finalOpts.binary) launch[0] = finalOpts.binary;
   const cmd = [...target, "-c", cwd, ...pre, ...launch];
-  await tmux(runner, cmd);
-  await ensureSessionOptions(runner, session);
+  try {
+    await tmux(runner, cmd);
+    await ensureSessionOptions(runner, session);
+  } catch (error) {
+    await adapter.stopSession?.(runner, session).catch(() => {});
+    throw error;
+  }
   if (adapter.initialPrompt === "afterReady" && !opts?.continue && prompt?.trim()) {
     // tmux reports a detached session before Kimi has switched the pane into TUI
     // input mode. Text sent in that window is merely echoed by the terminal and
@@ -191,11 +196,12 @@ export async function hasSession(runner: CommandRunner, session: string): Promis
   return runtime.state === "running";
 }
 
-export async function killSession(runner: CommandRunner, session: string) {
+export async function killSession(runner: CommandRunner & { dataDir?: string }, session: string) {
   // An empty target makes tmux kill the CURRENT/most-recent session — so a task
   // whose session was never set (a failed dispatch stores "") would, on cleanup,
   // tear down whatever session you're actively using. Never let "" reach tmux.
   if (!session || !session.trim()) return;
+  for (const agent of AGENT_KINDS) await agentAdapter(agent).stopSession?.(runner, session);
   // "=" forces an exact-match target; without it tmux prefix-matches, so killing
   // "tdsp-1" could also catch "tdsp-12".
   await tmux(runner, ["kill-session", "-t", "=" + session]).catch(() => {});

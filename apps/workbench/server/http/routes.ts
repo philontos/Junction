@@ -565,7 +565,6 @@ app.get("/api/tasks", async (_req, res) => {
       }
       return {
         ...t,
-        ...(t.agent === "codex" && t.kind !== "local" ? { interaction: "junction-agent/1" } : {}),
         preparation: taskPreparations.progress(t.id),
         handoff: reportSummary(readContinuationReport(db, t.id)),
         references: publicTaskReferences(db, t.id),

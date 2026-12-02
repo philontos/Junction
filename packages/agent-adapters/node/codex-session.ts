@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { CodexRpc } from "./codex-rpc.js";
 import { codexItem } from "./codex-items.js";
+import { initializeCodex } from "./codex-binding.js";
 import type { AgentEvent, AgentInteraction, AgentItem, AgentModel, AgentSession, AgentState } from "./session.js";
 
 type Rpc = Pick<CodexRpc, "request" | "send" | "close">;
@@ -44,16 +45,14 @@ export class CodexSession implements AgentSession {
   private usage: unknown = null;
   private turnRevision = 0;
   constructor(private threadId: string, private cwd: string, private emit: (event: AgentEvent) => void,
-    factory: (receive: (message: any) => void, offline: () => void) => Rpc = (receive, offline) => new CodexRpc(receive, offline)) {
+    factory: (receive: (message: any) => void, offline: () => void) => Rpc) {
     this.state = { threadId, model: "", effort: null, status: "connecting", turnId: null };
     this.rpc = factory(message => this.receive(message), () => {
       if (!this.stopped) this.emit({ type: "offline", message: "Codex 连接已断开，正在重新连接。" });
     });
   }
   async open() {
-    await this.rpc.request("initialize", { clientInfo: { name: "junction", title: "Junction", version: "1" },
-      capabilities: { experimentalApi: true, requestAttestation: false } });
-    this.rpc.send({ method: "initialized", params: {} });
+    await initializeCodex(this.rpc);
     const metadata = await this.rpc.request("thread/read", { threadId: this.threadId });
     const [expected, observed] = await Promise.all([fs.realpath(this.cwd), fs.realpath(metadata.thread.cwd)]);
     if (metadata.thread.id !== this.threadId || expected !== observed) throw new Error("Codex 会话与此任务的工作目录不匹配。");

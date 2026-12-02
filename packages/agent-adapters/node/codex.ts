@@ -5,6 +5,7 @@ import type { Runner } from "./types.js";
 import { taskCwd, taskMarker } from "./workspace.js";
 import type { AgentAdapter, Entry, LaunchOpts } from "./types.js";
 import { hasText, addDirArgs, toolArg, toolDetail, cap, oneLine, OUT_CAP, matchesTask, sh, ere } from "./shared.js";
+import { prepareCodexLaunch, readCodexBinding, stopCodexSession } from "./codex-binding.js";
 
 export function parseCodexLine(o: any): Entry[] {
   // Only response_item lines carry the canonical transcript; event_msg mirrors them and
@@ -103,6 +104,10 @@ async function locateCodex(
 
 
 function launch(opts: LaunchOpts): string[] {
+    // The prepared server-side thread owns its settings. Remote resume rejects
+    // CLI permission overrides; passing them also risks changing an old thread.
+    if (opts.remoteAddress && opts.sessionId) return ["codex", "--remote", opts.remoteAddress, "resume", opts.sessionId,
+      ...(!opts.resume && hasText(opts.prompt) ? [opts.prompt] : [])];
     const instructions = hasText(opts.workspaceInstructions)
       ? ["-c", `developer_instructions=${JSON.stringify(opts.workspaceInstructions)}`]
       : [];
@@ -121,11 +126,17 @@ function launch(opts: LaunchOpts): string[] {
 export const codexAdapter: AgentAdapter = {
   id: "codex", name: "Codex", version: 1, nativeFormat: "codex-rollout.jsonl", writableGitDirs: true,
   launch, parseLine: parseCodexLine, parseUserLine: parseCodexUserLine, userOnlyMode: "codex-user-message-v1",
+  prepareLaunch: prepareCodexLaunch, stopSession: stopCodexSession,
   async locate({ runner, task, refresh, archive }) {
+    const binding = runner.kind === "local" ? await readCodexBinding(runner.dataDir, task.session, taskCwd(task)) : null;
+    if (binding) return binding.nativePath && await runner.exists(binding.nativePath)
+      ? { file: binding.nativePath, source: `codex:${path.basename(binding.nativePath)}` } : null;
     const file = await locateCodex(runner, os.homedir(), taskCwd(task), task.id, refresh || archive, task.kind === "directory" ? taskMarker(task) : undefined);
     return file ? { file, source: `codex:${path.basename(file)}` } : null;
   },
   async directoryResumeId(runner, task) {
+    const binding = runner.kind === "local" ? await readCodexBinding(runner.dataDir, task.session, taskCwd(task)) : null;
+    if (binding) return binding.threadId;
     const located = await codexAdapter.locate({ runner, task, refresh: true });
     if (!located) return null;
     const handle = await fs.open(located.file, "r");
