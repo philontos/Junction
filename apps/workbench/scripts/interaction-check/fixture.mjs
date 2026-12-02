@@ -38,7 +38,7 @@ export async function fixture() {
     const flow = new TerminalOutput(send,()=>{paused=true;},()=>{paused=false; pump();});
     const stream = new TranscriptStream(async cursor => { reads++; return snapshot(session,cursor); },send);
     function pump() { while(remaining>0 && !paused){remaining--; flow.write('fixture output '.repeat(256)+'\r\n');} }
-    const connection = { session, watching: false, wake: () => stream.wake(), burst(){remaining=300; pump();} }; connections.add(connection);
+    const connection = { session, watching: false, wake: () => stream.wake(), paint: data => flow.write(data), burst(){remaining=300; pump();} }; connections.add(connection);
     send({type:'hello',protocol:'junction-terminal/1',transcript:true});
     flow.write(terminalFrame(session));
     ws.on('message',raw=> {
@@ -66,6 +66,7 @@ export async function fixture() {
     get watches(){return [...connections].filter(c=>c.watching).length;},
     get reads(){return reads;},
     append(id,text){const session=tasks.find(t=>t.id===id).session;history(session).push({t:'assistant',text});for(const c of connections)if(c.session===session)c.wake();},
+    paint(id,data){const session=tasks.find(t=>t.id===id).session;for(const c of connections)if(c.session===session)c.paint(data);},
     drop(){dropNext=true;}, burst(){for(const c of connections)c.burst();},
     disconnect(){online=false;for(const ws of wss.clients)ws.terminate();}, reconnect(){online=true;},
     close:async()=>{for(const ws of wss.clients)ws.terminate();wss.close();await new Promise(resolve=>server.close(resolve));}};

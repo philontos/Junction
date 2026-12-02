@@ -22,8 +22,16 @@ The merge contains both original Git histories. `git log --all` exposes their co
 
 ## Local interaction and asynchronous execution
 
-The browser owns drafts, selection, view choice and scroll position. `task-view.js`
-coordinates the existing task column on desktop and mobile; `reading.js` owns
+The original live TUI is the default on desktop and mobile. Desktop input goes
+directly through xterm; mobile and the optional reading view use a local composer.
+`task-view.js` shows pending transport feedback without interpreting slash commands,
+predicting application state, or replacing the remote menu. A mobile quick key
+stays marked only while its write is pending. Disconnected raw keys are rejected
+visibly, never queued for later replay. The terminal's input echo and application
+scrolling can still incur a round trip; browser task switching does not.
+
+The browser owns composer drafts, selection, view choice and reading scroll
+position. `task-view.js` coordinates the task column; `reading.js` owns
 per-task, memory-only transcript projections. `transcript-view.js` mounts a
 viewport plus overscan, with indexed variable row heights. Six recent readers
 are retained; closing a task releases its view and input state. No transcript or

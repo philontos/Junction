@@ -43,8 +43,8 @@
       <!-- Shared local reading / live terminal toggle. Reading shows the agent
            conversation as a native-scrolling chat; 实时 is the live terminal. -->
       <div id="term-mode" class="term-mode">
-        <button id="tm-read" type="button" class="on" onclick="setReadMode('read')" data-i18n="read.tabRead"></button>
-        <button id="tm-live" type="button" onclick="setReadMode('live')" data-i18n="read.tabLive"></button>
+        <button id="tm-read" type="button" onclick="setReadMode('read')" data-i18n="read.tabRead"></button>
+        <button id="tm-live" type="button" class="on" onclick="setReadMode('live')" data-i18n="read.tabLive"></button>
       </div>
       <span id="term-title" data-i18n="term.notConnected"></span>
       <span id="term-status" class="term-status" role="status" aria-live="polite"></span>
@@ -67,7 +67,7 @@
     <div id="term-read" class="term-read"></div>
     <div id="term"></div>
     <div id="term-empty" class="term-empty"><div class="te-ic">🖥</div><div data-i18n="term.empty"></div></div>
-    <!-- Shared local composer. A whole line is
+    <!-- Mobile / optional reading composer. Desktop Live uses xterm directly. A whole line is
          buffered in the field (IME-friendly) and sent on 发送/Enter; the key row
          sends single keystrokes a soft keyboard can't deliver raw: 1/2/3 answer
          claude's numbered permission prompts (a bare digit selects AND confirms),
