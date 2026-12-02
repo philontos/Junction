@@ -8,6 +8,7 @@ import { ROOT, WEB_DIR } from "../core/paths.js";
 import { registerRoutes } from "./routes.js";
 import { registerJunctionRoutes } from "../junction/routes.js";
 import { permitsNodeRequest } from "./nodeguard.js";
+import { browserAssets } from "@junction/agent-adapters/browser";
 
 export function createApp() {
   const app = express();
@@ -21,6 +22,7 @@ export function createApp() {
   // known grammar on demand; code preview never depends on a public CDN.
   app.use("/vendor/highlight", express.static(path.dirname(createRequire(import.meta.url).resolve('@highlightjs/cdn-assets/package.json'))));
   app.use(express.static(WEB_DIR));
+  app.use("/packages/agent-adapters/node/browser", express.static(browserAssets, { dotfiles: "deny" }));
   registerRoutes(app);
   registerJunctionRoutes(app);
   return app;

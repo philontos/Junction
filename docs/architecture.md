@@ -28,11 +28,28 @@ stay in the browser, and only submission or completion sends the draft remotely.
 Task activation focuses the desktop composer; PTY output and receipts never
 steal its focus or overwrite a draft, including while an earlier submit is pending.
 `task-view.js` shows pending transport feedback without interpreting slash commands,
-predicting application state, or replacing the remote menu. A mobile quick key
+confirming application state, or replacing the remote menu. A mobile quick key
 stays marked only while its write is pending. Disconnected raw keys are rejected
 visibly, never queued for later replay. Direct xterm input, application scrolling,
 menu changes and the submitted text's terminal echo still incur a round trip;
 composer editing and browser task switching do not.
+
+Codex's complete model/effort pickers additionally support a temporary local
+selection preview. Provider recognition and cell styling live in the public,
+dependency-free `packages/agent-adapters/node/browser` modules, exposed under a
+narrow static route by all web entry points. They recognize terminal cells,
+never parse JSONL or fetch a separate model catalog. Unknown, unstyled, clipped
+or scrolled-back screens fall back to native behavior.
+
+`terminal-menu-state.js` owns the projected index and outstanding receipt IDs.
+It retains the newest local selection across intermediate remote screens;
+delivery alone cannot confirm a rendered selection. Matching remote output and
+delivery retire the projection. A changed menu, disconnect, failure, resize or
+10-second expiry discards it. `terminal-menu.js` paints only those picker rows
+using an input-disabled xterm with the original font/theme. Its queued paint is
+bounded to the latest frame, it has no socket/history, and it is disposed when
+the preview ends. The authoritative xterm buffer and ordered input bytes remain
+unchanged. Confirmation and model changes are always remote operations.
 
 The browser owns composer drafts, selection, view choice and reading scroll
 position. `task-view.js` coordinates the task column; `reading.js` owns

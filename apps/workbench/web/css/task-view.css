@@ -5,6 +5,9 @@
 .term-status[data-state="failed"], .term-status[data-state="unknown"],
 .term-status[data-state="unavailable"] { color: var(--amber); }
 .termcol { min-height: 0; }
+.terminal-menu-preview { position: absolute; left: 0; z-index: 4; overflow: hidden; pointer-events: none; }
+.terminal-menu-preview .xterm-viewport { display: none; }
+.terminal-menu-preview .xterm { padding: 0; }
 #term-read { position: relative; }
 .read-session { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
   padding: 18px 20px; scrollbar-gutter: stable; }

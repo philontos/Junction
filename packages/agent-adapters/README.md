@@ -1,8 +1,9 @@
 # Agent adapters
 
-One toolkit, two runtimes:
+One toolkit with separate runtime boundaries:
 
 - `node/`: launch arguments, exact native session lookup, reading-view records and image paste behavior. Workbench supplies a minimal task and command runner; adapters do not import its database.
+- `node/browser/`: dependency-free, public terminal presentation adapters. Codex model/effort menu recognition and selection styling are separate from the workbench's rendering and asynchronous receipt state. Native 0.157.1 fixtures were captured with an isolated home and a loopback-only provider, without model requests or private logs.
 - `python/`: portable context models, byte-level provenance and versioned JSONL normalization. Junction stores raw bytes separately from the normalized projection.
 
 Node reading views may truncate tool output for display; Python normalization preserves available archive information. These are intentionally distinct contracts, not two competing definitions of persisted Context.

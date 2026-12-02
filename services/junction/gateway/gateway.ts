@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { browserAssets } from '@junction/agent-adapters/browser';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
@@ -210,6 +211,7 @@ export function createGateway(config: GatewayConfig) {
   });
   app.use('/vendor/highlight',express.static(path.dirname(createRequire(import.meta.url).resolve('@highlightjs/cdn-assets/package.json'))));
   app.use(express.static(path.join(config.root,'web'),{index:false,dotfiles:'deny'}));
+  app.use('/packages/agent-adapters/node/browser',express.static(browserAssets,{dotfiles:'deny'}));
   app.use((_req,res) => res.status(404).json({error:'页面不存在。'}));
   app.use((error:any,_req:express.Request,res:express.Response,_next:express.NextFunction) => {
     if(error?.type==='entity.too.large'){res.status(413).json({error:'请求过大。'});return;}
