@@ -26,10 +26,6 @@ let openReference = null;
 let interactionHooks = {};
 export function setInteractionHooks(hooks) { interactionHooks = hooks; }
 export function interactionState(id) { return panes.get(id)?.channel.snapshot() || { connected: false, pending: 0 }; }
-export function focusActiveTerminal() {
-  const p = panes.get(activeId);
-  if (p && p.pane.style.display !== "none" && !document.body.classList.contains("mobile")) p.term.focus();
-}
 export function watchTranscript(id, cursor, source, update, error) {
   return panes.get(id)?.channel.watch(cursor, source, update, error) || null;
 }
@@ -520,8 +516,8 @@ function ensureSocket(p) {
 }
 
 // Make a pane the visible one: hide every other pane, show this one, refit (it
-// may have been display:none and unmeasurable), repaint, refresh the dock bar
-// and grab the keyboard.
+// may have been display:none and unmeasurable), repaint, and refresh the dock bar.
+// task-view owns composer focus; showing a terminal must not steal it.
 function showPane(p) {
   activeId = p.id;
   if (onShow) onShow(p.id);   // mobile: flip to the terminal view BEFORE fitting, so the
@@ -535,9 +531,6 @@ function showPane(p) {
   try { p.term.refresh(0, p.term.rows - 1); } catch {}   // canvas can blank while hidden
   try { p.codexMarkers?.schedule(); } catch {}
   sendResize(p);
-  // The pane was hidden when onShow selected its view. Focus only after it is
-  // visible, and only on desktop: mobile keeps its explicit keyboard controls.
-  if (document.body.classList.contains("mode-live")) focusActiveTerminal();
 }
 
 function applyBar(p) {
