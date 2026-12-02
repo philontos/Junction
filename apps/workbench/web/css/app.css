@@ -507,6 +507,13 @@ button.danger:hover { background: #f8514914; border-color: #f85149aa; }
 #task-modal [hidden] { display: none !important; }
 #t-workspace { width: 100%; margin-bottom: 12px; }
 #t-workspace-hint { margin: -4px 0 12px; }
+.branch-error { margin: 4px 0 12px; padding: 9px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; }
+.branch-error[hidden] { display: none; }
+.branch-error p { margin: 0 0 8px; color: var(--red-text); }
+.branch-error details { margin-top: 8px; color: var(--muted); }
+.branch-error summary { cursor: pointer; }
+.branch-error pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; font-size: 11px; }
+.tm-ref-row > .branch-error { grid-column: 1 / -1; margin: 0; }
 .tm-ref-sec { margin: 1px 0 9px; padding: 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); }
 .tm-ref-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .tm-ref-head .tm-lbl { flex: 1; margin: 0; }

@@ -1,4 +1,6 @@
 // Shared by ordinary tasks and Context continuations on the selected node.
+import { loadBranchesWithDeadline, renderBranchError } from "./branches.js";
+
 export function createReferencePicker({ root, catalog: referenceCatalog, supported: referencesSupported = () => true, loadBranches }) {
   const t = key => I18N.t(key);
   let taskReferences = [], referenceSeq = 0;
@@ -74,12 +76,11 @@ export function createReferencePicker({ root, catalog: referenceCatalog, support
 
       const branchSelect = document.createElement("select");
       branchSelect.setAttribute("aria-label", t("task.referenceBranch"));
-      if (reference.loading) {
-        branchSelect.append(option("", t("task.referenceLoading"), true));
+      if (reference.loading || reference.error) {
+        branchSelect.append(option("", t(reference.loading ? "task.referenceLoading" : "task.branchesUnavailable"), true));
         branchSelect.disabled = true;
       } else {
-        const branches = reference.branches.length ? reference.branches : [reference.branch].filter(Boolean);
-        for (const branch of branches) branchSelect.append(option(branch, branch, branch === reference.branch));
+        for (const branch of reference.branches) branchSelect.append(option(branch, branch, branch === reference.branch));
         branchSelect.addEventListener("change", () => { reference.branch = branchSelect.value; });
       }
 
@@ -109,6 +110,12 @@ export function createReferencePicker({ root, catalog: referenceCatalog, support
       });
 
       row.append(repoSelect, branchSelect, alias, remove);
+      if (reference.error) {
+        const feedback = document.createElement("div");
+        feedback.className = "branch-error";
+        renderBranchError(feedback, reference.error, () => loadReferenceBranches(reference));
+        row.append(feedback);
+      }
       list.append(row);
     }
   }
@@ -116,20 +123,23 @@ export function createReferencePicker({ root, catalog: referenceCatalog, support
   async function loadReferenceBranches(reference) {
     reference.controller?.abort();
     const controller = reference.controller = new AbortController();
+    const preferred = reference.branch;
+    reference.branch = "";
+    reference.branches = [];
+    reference.error = null;
     reference.loading = true;
     renderTaskReferences();
     const repo = referenceCatalog().find(candidate => Number(candidate.id) === reference.repoId);
     try {
-      const branches = await loadBranches(reference.repoId, controller.signal);
-      if (controller.signal.aborted) return;
+      const branches = await loadBranchesWithDeadline(signal => loadBranches(reference.repoId, signal), controller.signal);
+      if (controller.signal.aborted || reference.controller !== controller) return;
       reference.branches = branches;
-      reference.branch = branches.includes(reference.branch)
-        ? reference.branch
-        : (branches.includes(repo?.default_branch) ? repo.default_branch : branches[0] || repo?.default_branch || "");
+      reference.branch = branches.includes(preferred)
+        ? preferred
+        : (branches.includes(repo?.default_branch) ? repo.default_branch : branches[0]);
     } catch (error) {
-      if (error.name === "AbortError") return;
-      reference.branches = [repo?.default_branch || reference.branch || "main"];
-      reference.branch = reference.branches[0];
+      if (controller.signal.aborted || reference.controller !== controller) return;
+      reference.error = error;
     } finally {
       if (reference.controller === controller) {
         reference.loading = false;
@@ -160,7 +170,7 @@ export function createReferencePicker({ root, catalog: referenceCatalog, support
 
 
   function referencePayload() {
-    if (taskReferences.some(reference => reference.loading || !reference.branch || !String(reference.alias).trim())) return null;
+    if (taskReferences.some(reference => reference.loading || reference.error || !reference.branch || !String(reference.alias).trim())) return null;
     return taskReferences.map(reference => ({
       repo_id: reference.repoId,
       ref: reference.branch,

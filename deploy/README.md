@@ -25,6 +25,21 @@ python3.12 -m venv .venv
 
 在源码根目录构建 Context Docker 镜像：`docker build -f services/junction/Dockerfile .`。Compose 文件位于 `deploy/junction`，启动时显式指定部署机器上的环境文件。
 
+## 分支连接故障
+
+分支查询、拉取和工作区准备都在所选执行设备上使用该仓库的 Git 配置。浏览器能打开 GitHub、或普通终端的 `ssh -T` 成功，并不代表 Junction 的仓库镜像使用相同的连接路径。
+
+在执行设备上，用实际镜像目录检查配置来源并复现只读查询：
+
+```sh
+git -C /path/to/mirror.git config --show-origin --get core.sshCommand
+git -C /path/to/mirror.git ls-remote --symref origin HEAD 'refs/heads/*'
+```
+
+`connect to host … port 22: Operation timed out` 表示 SSH 连接尚未建立，应先检查网络路径。特别留意 `core.sshCommand` 中的 `-B`、`-b`，以及 SSH 配置里的 `BindInterface`、`BindAddress`：之前固定的网卡或地址，在网络或 VPN 切换后可能不再可达。系统 HTTP/HTTPS 代理也不会自动成为 SSH 代理。确认正确路径后，仅调整确有问题的配置；Junction 会保留已有的路由、代理和身份设置。
+
+`Permission denied (publickey)` 则需要检查执行设备的 SSH 身份与仓库权限。处理后在原表单点击“重新获取分支”，无需重新填写任务，也无需删除或重新添加仓库。展开“错误详情”可以查看具体失败原因。
+
 ## 配置与敏感信息
 
 仓库只保存模板和示例。部署地址通过 `SWITCHYARD_CLOUD_ORIGIN` 等配置提供；Nginx 使用 `__PUBLIC_HOST__` 占位符。代码和构建不需要某台 VPS 的 IP、SSH 账号或密码。

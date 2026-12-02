@@ -78,6 +78,23 @@ test("owner repo service refuses a repo row assigned to another machine", async 
   assert.equal(s.calls.length, 0, "no git/filesystem operation runs for a remote-owned row");
 });
 
+test("branch timeout and cancellation preserve the ready repo and allow a retry", async t => {
+  const s = setup();
+  t.after(() => s.db.close());
+  const created = await registerOwnedRepo(s.env, { name: "retry-branches", git_url: "git@example/retry" });
+  assert.ok(created.ok);
+  const before = s.db.prepare("SELECT * FROM repos WHERE id=?").get(created.id);
+  const original = s.env.runner.exec;
+  s.env.runner.exec = async () => { throw new DOMException("Timed out", "TimeoutError"); };
+  assert.deepEqual(await branchesForOwnedRepo(s.env, created.id), { ok: false, error: "timedOut" });
+  const controller = new AbortController();
+  controller.abort();
+  assert.deepEqual(await branchesForOwnedRepo(s.env, created.id, controller.signal), { ok: false, error: "cancelled" });
+  assert.deepEqual(s.db.prepare("SELECT * FROM repos WHERE id=?").get(created.id), before);
+  s.env.runner.exec = original;
+  assert.deepEqual(await branchesForOwnedRepo(s.env, created.id), { ok: true, branches: ["main", "develop"] });
+});
+
 test("registration detects master from remote HEAD and publishes the resolved default", async () => {
   const s = setup(["develop", "master"], "master");
   const snapshots: any[] = [];

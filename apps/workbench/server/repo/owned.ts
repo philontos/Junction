@@ -123,15 +123,17 @@ export async function fetchOwnedRepo(env: OwnedRepoEnv, id: number): Promise<Own
   }
 }
 
-export async function branchesForOwnedRepo(env: OwnedRepoEnv, id: number): Promise<{ ok: true; branches: string[] } | OwnedRepoFailure> {
+export async function branchesForOwnedRepo(env: OwnedRepoEnv, id: number, signal?: AbortSignal): Promise<{ ok: true; branches: string[] } | OwnedRepoFailure> {
   const runnerFailure = requireOwnerRunner(env);
   if (runnerFailure) return runnerFailure;
   const repo = getOwnedRepo(env.db, id);
   if (!repo?.mirror_path) return { ok: false, error: "notFound" };
   if (repo.status !== "ready") return { ok: false, error: "notReady", message: repo.status };
   try {
-    return { ok: true, branches: await listBranches(env.runner, repo.mirror_path) };
+    return { ok: true, branches: await listBranches(env.runner, repo.mirror_path, signal) };
   } catch (error) {
+    if (signal?.aborted) return { ok: false, error: signal.reason?.name === "TimeoutError" ? "timedOut" : "cancelled" };
+    if ((error as Error)?.name === "TimeoutError") return { ok: false, error: "timedOut" };
     return { ok: false, error: "operationFailed", message: messageOf(error) };
   }
 }

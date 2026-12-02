@@ -145,6 +145,7 @@
     <div id="t-repo-options">
     <label class="tm-lbl" data-i18n="task.baseLabel"></label>
     <div id="t-base" class="cs"></div>
+    <div id="t-branch-error" class="branch-error" hidden></div>
     </div>
     <div id="t-ref-sec" class="tm-ref-sec">
       <div class="tm-ref-head">
@@ -190,7 +191,7 @@
     </div>
     <div class="dlg-actions">
       <button class="sec" data-i18n="dialog.cancel" onclick="cancelTaskModal()"></button>
-      <button class="primary" data-i18n="task.submit" onclick="addTask()"></button>
+      <button id="t-submit" class="primary" data-i18n="task.submit" onclick="addTask()"></button>
     </div>
   </div>
 </div>
@@ -212,6 +213,7 @@
       <select id="rr-repo"></select>
       <label class="tm-lbl" for="rr-branch" data-i18n="runtimeRef.branch"></label>
       <select id="rr-branch"></select>
+      <div id="rr-branch-error" class="branch-error" hidden></div>
       <label class="tm-lbl" for="rr-alias" data-i18n="runtimeRef.alias"></label>
       <input id="rr-alias" autocomplete="off" spellcheck="false" />
       <div id="rr-agent-hint" class="runtime-ref-hint"></div>

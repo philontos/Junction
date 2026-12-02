@@ -8,6 +8,7 @@ import {
   addReferenceSnapshotFromBranch,
   addWorktreeFromBranch,
   TASK_GIT_TIMEOUT_MS,
+  REMOTE_BRANCH_TIMEOUT_MS,
   WORKTREE_GIT_TIMEOUT_MS,
   ensureContextCommit,
   fetchBranch,
@@ -59,6 +60,50 @@ test("remote default selection handles missing or dangling HEAD without guessing
   assert.equal(selectRemoteBranch({ branches: ["master"], defaultBranch: "missing" }), "master");
   assert.throws(() => selectRemoteBranch({ branches: ["master", "develop"], defaultBranch: null }), /specify an existing branch/);
   assert.throws(() => selectRemoteBranch({ branches: [], defaultBranch: null }), /push an initial commit/);
+});
+
+for (const withCaller of [false, true]) {
+  test(`branch discovery stops a stalled SSH helper${withCaller ? " even with a caller signal" : ""}`, async t => {
+    t.mock.method(AbortSignal, "timeout", (ms: number) => {
+      assert.equal(ms, REMOTE_BRANCH_TIMEOUT_MS);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), 20);
+      t.after(() => clearTimeout(timer));
+      return controller.signal;
+    });
+    const command = "ssh -B configured-interface -o BatchMode=yes";
+    const { runner } = fakeRunner(args => args[0] === "config" ? command : "");
+    const original = runner.exec;
+    let helperStopped = false;
+    runner.exec = async (file, args, opts) => {
+      if (args[0] !== "ls-remote") return original(file, args, opts);
+      assert.equal(opts!.env!.GIT_SSH_COMMAND, command, "the timeout must not override user routing");
+      return new Promise<string>((_resolve, reject) => {
+        opts!.signal!.addEventListener("abort", () => {
+          helperStopped = true;
+          reject(opts!.signal!.reason);
+        }, { once: true });
+      });
+    };
+    const caller = withCaller ? new AbortController().signal : undefined;
+    await assert.rejects(readRemoteBranches(runner, "/m.git", caller), { name: "TimeoutError" });
+    assert.equal(helperStopped, true);
+  });
+}
+
+test("cancelled branch requests do not start Git or return stale refs", async () => {
+  const controller = new AbortController();
+  const { runner, calls } = fakeRunner();
+  controller.abort();
+  await assert.rejects(readRemoteBranches(runner, "/m.git", controller.signal), { name: "AbortError" });
+  assert.equal(calls.length, 0);
+
+  const later = new AbortController();
+  runner.exec = async (_file, args) => {
+    if (args[0] === "ls-remote") later.abort();
+    return `${"a".repeat(40)}\trefs/heads/main\n`;
+  };
+  await assert.rejects(readRemoteBranches(runner, "/m.git", later.signal), { name: "AbortError" });
 });
 
 test("fetchBranch writes the remote-tracking ref, never the checked-out local head", async () => {
