@@ -517,9 +517,13 @@ app.post("/api/repos/:id/fetch", async (req, res) => {
 });
 
 app.get("/api/repos/:id/branches", async (req, res) => {
-  const result = await branchesForOwnedRepo(ownedRepoEnv, Number(req.params.id));
-  if (!result.ok) return sendRepoFailure(req, res, result);
-  res.json(result.branches);
+  const request = repoRequestCancellation(req, res);
+  try {
+    const result = await branchesForOwnedRepo(ownedRepoEnv, Number(req.params.id), request.signal);
+    if (res.destroyed) return;
+    if (!result.ok) return sendRepoFailure(req, res, result);
+    res.json(result.branches);
+  } finally { request.dispose(); }
 });
 
 // Delete a repo and everything bound to it — so the per-machine task view never
@@ -1015,10 +1019,15 @@ app.post("/api/nodes/:hostId/repos/:repoId/fetch", async (req, res) => {
 app.get("/api/nodes/:hostId/repos/:repoId/branches", async (req, res) => {
   const host = remoteHost(req, res);
   if (!host) return;
-  const { out, result } = await runNodeJson(host, ["repo-branches", String(req.params.repoId)]);
-  if (!result) return sendMissingNodeCommand(req, res, "repo-branches", out);
-  if (!result.ok) return sendRepoFailure(req, res, result);
-  res.json(result.branches ?? []);
+  const request = repoRequestCancellation(req, res);
+  try {
+    const out = await runNodeCommand(host, ["repo-branches", String(req.params.repoId)], { signal: request.signal, timeoutMs: 40_000 });
+    if (res.destroyed) return;
+    const result = parseNodeJson(out.stdout);
+    if (!result) return sendMissingNodeCommand(req, res, "repo-branches", out);
+    if (!result.ok) return sendRepoFailure(req, res, result);
+    res.json(result.branches ?? []);
+  } finally { request.dispose(); }
 });
 
 app.delete("/api/nodes/:hostId/repos/:repoId", async (req, res) => {

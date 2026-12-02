@@ -8,6 +8,7 @@ import { withMirrorPreparation } from "./preparation-lock.js";
 // 120s remote-node deadline so a useful domain error can still make it back.
 export const REFERENCE_GIT_TIMEOUT_MS = 90_000;
 export const TASK_GIT_TIMEOUT_MS = 90_000;
+export const REMOTE_BRANCH_TIMEOUT_MS = 30_000;
 // A blobless fetch skips historical file data, but the first checkout must still
 // download the complete current tree (large asset repos can exceed 90 seconds).
 export const WORKTREE_GIT_TIMEOUT_MS = 10 * 60_000;
@@ -100,7 +101,11 @@ export interface RemoteBranches {
 
 /** Read HEAD and branch names together, without fetching any objects. */
 export async function readRemoteBranches(runner: Runner, mirror: string, signal?: AbortSignal): Promise<RemoteBranches> {
-  const out = await git(runner, mirror, ["ls-remote", "--symref", "origin", "HEAD", "refs/heads/*"], {}, undefined, signal);
+  const deadline = AbortSignal.timeout(REMOTE_BRANCH_TIMEOUT_MS);
+  const boundedSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  boundedSignal.throwIfAborted();
+  const out = await git(runner, mirror, ["ls-remote", "--symref", "origin", "HEAD", "refs/heads/*"], {}, undefined, boundedSignal);
+  boundedSignal.throwIfAborted();
   const branches: string[] = [];
   let defaultBranch: string | null = null;
   for (const line of out.split(/\r?\n/)) {
@@ -124,8 +129,8 @@ export function selectRemoteBranch(remote: RemoteBranches, requested = "", allow
 }
 
 /** Live list of remote branches — always current, no local staleness. */
-export async function listBranches(runner: Runner, mirror: string): Promise<string[]> {
-  return (await readRemoteBranches(runner, mirror)).branches;
+export async function listBranches(runner: Runner, mirror: string, signal?: AbortSignal): Promise<string[]> {
+  return (await readRemoteBranches(runner, mirror, signal)).branches;
 }
 
 /**

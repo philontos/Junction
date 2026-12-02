@@ -2,12 +2,12 @@
 // The browser sends only task/repo ids, branch and alias. The owning node decides
 // where to materialize the task-local snapshot. The live agent is never touched.
 import { $, api } from "../core/dom.js";
+import { createBranchLoader, renderBranchError } from "../core/branches.js";
 import { toast } from "../core/feedback.js";
 import { state } from "../core/state.js";
 
 const MAX_REFERENCES = 8;
 let target = null; // { id, nodeId, repoId, title, agent, references[] }
-let branchRequest = null;
 let branchesLoading = false;
 let submitting = false;
 let submissionStartedAt = 0;
@@ -15,6 +15,19 @@ let submissionTimer = null;
 let dismissedWhileSubmitting = false;
 let refreshLocal = async () => {};
 let refreshFleet = async () => {};
+const branchLoader = createBranchLoader({
+  load: (source, signal) => api(source.url, { signal }),
+  onChange: ({ status, branches, selected, error }) => {
+    branchesLoading = status === "loading";
+    const select = $("rr-branch");
+    select.replaceChildren(...(branches.length
+      ? branches.map(branch => new Option(branch, branch, false, branch === selected))
+      : [new Option(I18N.t(branchesLoading ? "runtimeRef.loadingBranches" : "task.branchesUnavailable"), "")]));
+    select.disabled = submitting || status !== "ready";
+    $("rr-submit").disabled = submitting || status !== "ready";
+    renderBranchError($("rr-branch-error"), error, () => branchLoader.retry());
+  },
+});
 
 function agentName(agent) {
   return agent === "codex" ? "Codex" : agent === "kimi" ? "Kimi Code" : "Claude Code";
@@ -103,13 +116,13 @@ function setSubmitting(on) {
   if (submissionTimer) clearInterval(submissionTimer);
   submissionTimer = null;
   $("rr-repo").disabled = on;
-  $("rr-branch").disabled = on || branchesLoading;
+  $("rr-branch").disabled = on || branchesLoading || !$("rr-branch").value;
   $("rr-alias").disabled = on;
   // Closing only dismisses the modal; the owner node safely finishes its
   // atomic snapshot in the background and the eventual result still toasts.
   $("rr-cancel").disabled = false;
   $("rr-cancel").textContent = I18N.t(on ? "dialog.close" : "dialog.cancel");
-  $("rr-submit").disabled = on || branchesLoading;
+  $("rr-submit").disabled = on || branchesLoading || !$("rr-branch").value;
   $("rr-submit").classList.toggle("loading", on);
   $("rr-submit").textContent = I18N.t(on ? "runtimeRef.submitting" : "runtimeRef.submit");
   if (on) {
@@ -137,34 +150,11 @@ function renderDynamicCopy() {
   renderSubmittingStatus();
 }
 
-async function loadBranches(repo, preferred = null) {
-  branchRequest?.abort();
-  const controller = branchRequest = new AbortController();
-  branchesLoading = true;
-  $("rr-branch").replaceChildren(new Option(I18N.t("runtimeRef.loadingBranches"), ""));
-  $("rr-branch").disabled = true;
-  $("rr-submit").disabled = true;
-  try {
-    const url = target.nodeId == null
-      ? `/api/repos/${repo.id}/branches`
-      : `/api/nodes/${target.nodeId}/repos/${repo.id}/branches`;
-    const result = await api(url, { signal: controller.signal });
-    const branches = Array.isArray(result) && result.length ? result : [repo.default_branch || "main"];
-    const selected = branches.includes(preferred)
-      ? preferred
-      : branches.includes(repo.default_branch) ? repo.default_branch : branches[0];
-    $("rr-branch").replaceChildren(...branches.map((branch) => new Option(branch, branch, false, branch === selected)));
-  } catch (error) {
-    if (error.name === "AbortError") return;
-    const fallback = repo.default_branch || preferred || "main";
-    $("rr-branch").replaceChildren(new Option(fallback, fallback, true, true));
-  } finally {
-    if (branchRequest === controller) {
-      branchesLoading = false;
-      $("rr-branch").disabled = submitting;
-      $("rr-submit").disabled = submitting;
-    }
-  }
+function loadBranches(repo, preferred = null) {
+  const url = target.nodeId == null
+    ? `/api/repos/${repo.id}/branches`
+    : `/api/nodes/${target.nodeId}/repos/${repo.id}/branches`;
+  return branchLoader.select({ url, defaultBranch: repo.default_branch, preferred });
 }
 
 function chooseRepo(repo) {
@@ -215,8 +205,7 @@ export function closeRuntimeReference() {
     dismissedWhileSubmitting = true;
     return;
   }
-  branchRequest?.abort();
-  branchRequest = null;
+  branchLoader.dispose();
   target = null;
   $("runtime-ref-modal").style.display = "none";
 }

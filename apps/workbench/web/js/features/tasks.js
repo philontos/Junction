@@ -6,6 +6,7 @@ import { agentCatalog, loadAgentCatalog, requireAgent } from "../core/agents.js"
 // to a task's tmux session. paintSelection() reflects the currently-open card
 // and is shared with hosts.js (a remote shell clears the task selection).
 import { createReferencePicker } from "../core/reference-picker.js";
+import { createBranchLoader, renderBranchError } from "../core/branches.js";
 import { $, api } from "../core/dom.js";
 import { requireDirectoryTasks, populateWorkspaceOptions, workspaceSelection } from "../core/directory-tasks.js";
 import { toast, showLoading, hideLoading } from "../core/feedback.js";
@@ -22,7 +23,7 @@ import { refreshProviders, selectedProviderId, setProviderTarget } from "./provi
 // sheet its own mobile history entry — see the navEntry block in mobile.js for why.
 import { sheetOpened, sheetCancelled } from "./mobile.js";
 
-let taskRepoId = null, branchReq = null, tasksById = {}, taskOrder = [];
+let taskRepoId = null, tasksById = {}, taskOrder = [];
 const creatingViews = new Map();
 // the dispatch modal's agent pick (Claude Code | Codex | Kimi Code), remembered across opens.
 const LS_AGENT = "tdsp.agent";
@@ -40,6 +41,19 @@ let nodeTask = null;   // { hostId, repo } or null
 let directoryCheckPending = false;
 const escapeText = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 const TASK_REFERENCES_CAPABILITY = "task-references-v1";
+const taskBranchLoader = createBranchLoader({
+  load: (target, signal) => api(target.url, { signal }),
+  onChange: ({ status, branches, selected, error }) => {
+    const picker = Selects["t-base"];
+    if (status === "loading") picker.setLoading(t("task.loadingBranches"));
+    else {
+      picker.ph = t(error ? "task.branchesUnavailable" : "task.branchPh");
+      picker.setOptions(branches.map(branch => ({ value: branch, label: branch })), selected);
+    }
+    $("t-submit").disabled = status === "loading" || status === "error";
+    renderBranchError($("t-branch-error"), error, () => taskBranchLoader.retry());
+  },
+});
 // key of the task whose title is being edited inline. While set, renderList()
 // (the single place that rebuilds #m-list) bails, so NONE of the re-render paths
 // — loadTasks (4s), loadHosts (5s), loadRepos, a language switch — can blow the
@@ -229,7 +243,7 @@ export function closeTaskModal() {
   const modal = $("task-modal");
   if (modal.contains(document.activeElement)) document.activeElement.blur();
   modal.style.display = "none";
-  branchReq?.abort();
+  taskBranchLoader.dispose();
   abortReferenceRequests();
   resetTaskReferences();
   nodeTask = null;
@@ -272,19 +286,9 @@ export function openNodeTaskModal(hostId, repoId) {
   setTimeout(() => $("t-title").focus(), 30);
 }
 
-// Ask the node to list its mirror's branches (git ls-remote runs over there). On
-// failure, fall back to the repo's default branch so dispatch still works.
-async function loadNodeBranches(hostId, repo) {
-  branchReq?.abort();
-  const ctl = branchReq = new AbortController();
-  Selects["t-base"].setLoading(t("task.loadingBranches"));
-  try {
-    const branches = await api(`/api/nodes/${hostId}/repos/${repo.id}/branches`, { signal: ctl.signal });
-    Selects["t-base"].setOptions(branches.map(b => ({ value: b, label: b })), repo.default_branch);
-  } catch (e) {
-    if (e.name === "AbortError") return;
-    Selects["t-base"].setOptions([{ value: repo.default_branch, label: repo.default_branch }], repo.default_branch);
-  }
+// Branches are verified on the selected node before a task can be submitted.
+function loadNodeBranches(hostId, repo) {
+  return taskBranchLoader.select({ url: `/api/nodes/${hostId}/repos/${repo.id}/branches`, defaultBranch: repo.default_branch });
 }
 
 // Shell: one click, zero form. Opens a bare tmux shell in the machine's home —
@@ -332,21 +336,10 @@ export async function addNodeShell(hostId) {
   }
 }
 
-async function loadBranches() {
+function loadBranches() {
   const id = taskRepoId;
-  branchReq?.abort();
-  if (!id) { Selects["t-base"].setOptions([]); return; }
-  branchReq?.abort();                         // drop any in-flight request from a previous switch
-  const ctl = branchReq = new AbortController();
-  Selects["t-base"].setLoading(t("task.loadingBranches"));
-  try {
-    const branches = await api(`/api/repos/${id}/branches`, { signal: ctl.signal });
-    const repo = state.repos.find(r=>r.id==id);
-    Selects["t-base"].setOptions(branches.map(b => ({ value: b, label: b })), repo?.default_branch);
-  } catch(e){
-    if (e.name === "AbortError") return;       // superseded by a newer switch — leave the latest in charge
-    Selects["t-base"].setOptions([{ value: "", label: e.message }]);
-  }
+  const repo = state.repos.find(r => r.id === id);
+  return taskBranchLoader.select(repo ? { url: `/api/repos/${id}/branches`, defaultBranch: repo.default_branch } : null);
 }
 
 // Dispatch a repo task to a remote node's own repo. The node creates the worktree
@@ -396,6 +389,7 @@ async function addNodeTask() {
 
 export async function addTask() {
   if (directoryCheckPending) return;
+  if ((nodeTask || taskRepoId) && !taskBranchLoader.ready) return toast(t("task.branchesRequired"), "error");
   if (nodeTask) return addNodeTask();
   let destination;
   try { destination = workspaceSelection($("t-workspace").value, $("t-cwd").value); }
