@@ -3,13 +3,17 @@
 // Receipts provide feedback only: they never navigate, focus, or redraw a TUI.
 import { $ } from "../core/dom.js";
 import { readingTarget } from "../core/reading-target.js";
-import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, pasteImageToTask } from "./terminal.js";
+import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, uploadDraftImage } from "./terminal.js";
+import { createImageDrafts, clipboardImages } from "../core/image-drafts.js";
 import { openReading, closeReading, disposeReading, refreshReading, reflectReceipt } from "./reading.js";
 
 const tasks = new Map();
 let active = null, field, status, recovery, keyButtons = [];
 const mobile = () => window.matchMedia("(max-width: 760px)").matches;
 const keys = { 1: "1", 2: "2", 3: "3", tab: "\t", up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", int: "\x03" };
+const images = createImageDrafts({ upload: uploadDraftImage, change(id) {
+  if (id === active && field) { paintImages(); grow(); paintStatus(); }
+} });
 const get = id => {
   if (!tasks.has(id)) tasks.set(id, { draft: "", start: 0, end: 0, mode: "live", readable: false, recovery: new Map(), keys: new Map() });
   return tasks.get(id);
@@ -23,7 +27,26 @@ function capture() {
 function grow() {
   field.style.height = "auto";
   field.style.height = Math.min(160, field.scrollHeight) + "px";
-  $("ti-send").disabled = !field.value.trim();
+  $("ti-send").disabled = (!field.value.trim() && !images.items(active).length) || !images.ready(active);
+}
+function paintImages() {
+  const container = $("ti-images"), id = active;
+  if (!container) return;
+  container.replaceChildren(); container.hidden = !images.items(id).length;
+  for (const image of images.items(id)) {
+    const item = document.createElement("div"), preview = document.createElement("button");
+    item.className = "ti-image"; item.dataset.state = image.state;
+    preview.type = "button"; preview.className = "ti-image-preview";
+    preview.title = image.state === "failed" ? I18N.t("image.retry") + ": " + image.error : I18N.t("image." + image.state);
+    preview.setAttribute("aria-label", preview.title);
+    const picture = document.createElement("img"); picture.src = image.url; picture.alt = I18N.t("image.attachment");
+    preview.appendChild(picture);
+    preview.addEventListener("click", () => images.retry(id, image));
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "ti-image-remove"; remove.textContent = "×";
+    remove.title = I18N.t("image.remove"); remove.setAttribute("aria-label", remove.title);
+    remove.addEventListener("click", () => { images.remove(id, image); field.focus({ preventScroll: true }); });
+    item.append(preview, remove); container.appendChild(item);
+  }
 }
 function paintStatus() {
   if (!status || active === null) return;
@@ -44,7 +67,7 @@ export function activateTaskView(id, readable) {
   const state = get(id); state.readable = !!readable;
   field.value = state.draft;
   field.setSelectionRange(state.start ?? field.value.length, state.end ?? field.value.length);
-  grow();
+  paintImages(); grow();
   document.body.classList.add("task-open");
   document.body.classList.toggle("no-read", !readable);
   setTaskMode(readable ? state.mode : "live");
@@ -75,7 +98,9 @@ export function setTaskMode(mode) {
 function submit(kind = "submit") {
   if (active === null) return;
   capture();
-  const id = active, state = get(id), text = state.draft;
+  const id = active, state = get(id);
+  if (!images.ready(id)) { status.textContent = I18N.t(images.items(id).some(image => image.state === "failed") ? "image.failed" : "image.pending"); return; }
+  const text = [images.text(id), state.draft].filter(Boolean).join("\n");
   if (!text.trim()) return; // a second click must not send an unintended bare Enter
   if (!readingTarget(id) || !sendToPane(id, kind, text)) {
     status.textContent = I18N.t("interaction.notSent");
@@ -83,6 +108,7 @@ function submit(kind = "submit") {
     return;
   }
   state.draft = ""; state.start = state.end = 0;
+  images.clear(id);
   field.value = ""; grow();
   if (kind === "complete") setTaskMode("live");
   refreshReading(id);
@@ -120,15 +146,21 @@ export function initTaskView() {
       if (result.state === "delivered") refreshReading(id);
       if (id === active) paintStatus();
     },
-    dispose(id) { tasks.delete(id); disposeReading(id); },
+    dispose(id) { tasks.delete(id); images.clear(id); disposeReading(id); },
   });
   field.addEventListener("input", () => { capture(); grow(); });
-  field.addEventListener("paste", event => { if (active !== null) pasteImageToTask(event, active); });
+  field.addEventListener("paste", event => {
+    if (active === null) return;
+    const files = clipboardImages(event);
+    if (files.length && !images.add(active, files)) {
+      status.textContent = I18N.t("image.limit"); status.dataset.state = "failed";
+    }
+  });
   field.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && !event.shiftKey && (!mobile() || event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      if (!field.value && document.body.classList.contains("mode-live")) sendKey("enter");
+      if (!field.value && !images.items(active).length && document.body.classList.contains("mode-live")) sendKey("enter");
       else submit();
     } else if (event.key === "Tab" && !event.shiftKey) {
       event.preventDefault(); sendKey("tab");

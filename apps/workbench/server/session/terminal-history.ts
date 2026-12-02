@@ -46,14 +46,25 @@ export async function captureTerminalHistory(runner: CommandRunner, session: str
   // copy-mode, input, pane resize, global options or persistent log is changed.
   for (const limit of [MAX_LINES, 1024, 256, 64, 16]) {
     try {
-      const raw = await runner.exec("tmux", ["display-message", "-p", "-t", target, META, ";",
-        "capture-pane", "-p", "-e", "-J", "-S", String(-limit), "-E", "-", "-t", target, ";",
-        "display-message", "-p", "-t", target, META], { timeoutMs: 5000, maxBuffer: MAX_BYTES });
-      const rows = raw.replace(/\n$/, "").split("\n"), before = rows.shift(), after = rows.pop();
-      if (!before || before !== after || !/^%\d+\t\d+\t\d+\t\d+\t[01]$/.test(before)) throw new Error("history changed during capture");
-      const [, cols, height, size, alternate] = before.split("\t").map(Number);
-      if (cols < 1 || cols > 500 || height < 1 || height > 300 || rows.length > limit + height) throw new Error("unsupported terminal geometry");
-      const lines = styledRows(rows.join("\n"));
+      const capture = async (styled: boolean) => {
+        const raw = await runner.exec("tmux", ["display-message", "-p", "-t", target, META, ";",
+          "capture-pane", "-p", ...(styled ? ["-e"] : []), "-J", "-S", String(-limit), "-E", "-", "-t", target, ";",
+          "display-message", "-p", "-t", target, META], { timeoutMs: 5000, maxBuffer: MAX_BYTES });
+        const rows = raw.replace(/\n$/, "").split("\n"), before = rows.shift(), after = rows.pop();
+        if (!before || before !== after || !/^%\d+\t\d+\t\d+\t\d+\t[01]$/.test(before)) throw new Error("history changed during capture");
+        const [, cols, height, size, alternate] = before.split("\t").map(Number);
+        if (cols < 1 || cols > 500 || height < 1 || height > 300 || rows.length > limit + height) throw new Error("unsupported terminal geometry");
+        return { before, cols, height, size, alternate, text: rows.join("\n") };
+      };
+      let data = await capture(true), lines: string[];
+      try { lines = styledRows(data.text); }
+      catch {
+        // tmux versions can emit non-SGR attributes (for example character-set
+        // switches). Ask tmux for the actual plain cells instead of rejecting
+        // all history or replaying an unknown terminal control sequence.
+        data = await capture(false); lines = styledRows(data.text);
+      }
+      const { before, cols, height, size, alternate } = data;
       if (lines.some(line => line.length > 65536 || Buffer.byteLength(line) > 256 * 1024)) throw new Error("history row exceeds page limit");
       let bytes = 0, start = lines.length;
       while (start > 0 && bytes + Buffer.byteLength(lines[start - 1]) <= MAX_BYTES) bytes += Buffer.byteLength(lines[--start]);

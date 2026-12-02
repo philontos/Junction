@@ -25,8 +25,8 @@ export function createTerminalBrowse(live, pane, transport, focusComposer = () =
       if (event === "page" && kind === "history") {
         queuedPages += count;
         prepend();
-      } else if (event === "error" && (view || preparing)) message("term.browseUnavailable");
-      else if (event === "offline" && (view || preparing)) message("term.browseOffline");
+      } else if (event === "error") message("term.browseUnavailable");
+      else if (event === "offline" && (view || preparing || !status.hidden)) message("term.browseOffline");
       else if (event === "latest" && !view && !preparing) message(null);
     },
   });
@@ -127,6 +127,15 @@ export function createTerminalBrowse(live, pane, transport, focusComposer = () =
   }
   function scrollPixels(pixels) {
     if (!pixels || disposed) return;
+    if (applicationScroll()) {
+      message(null);
+      replay = true;
+      live.element.querySelector(".xterm-screen").dispatchEvent(new WheelEvent("wheel", {
+        deltaY: pixels, deltaMode: 0, bubbles: true, cancelable: true,
+      }));
+      replay = false;
+      return;
+    }
     const screen = (view?.term || live).element.querySelector(".xterm-screen");
     const height = screen.getBoundingClientRect().height / live.rows || live.options.fontSize;
     fraction += pixels / height;
@@ -141,7 +150,7 @@ export function createTerminalBrowse(live, pane, transport, focusComposer = () =
         // A normal xterm buffer may already contain local scrollback, even on
         // older nodes. Never turn a browsing gesture into remote arrow keys.
         if (live.buffer.active.baseY > 0) live.scrollLines(rows);
-        else message(!source && state.online ? "term.browseLoading" : "term.browseUnavailable");
+        else message("term.browseUnavailable");
         return;
       }
       kind = "history";
@@ -152,6 +161,13 @@ export function createTerminalBrowse(live, pane, transport, focusComposer = () =
       if (rows > 0 && term.buffer.active.viewportY + rows >= term.buffer.active.baseY && !term.hasSelection()) resume();
       else { term.scrollLines(rows); prefetch(); }
     }
+  }
+  // Full-screen applications may own their entire history (tmux history_size=0).
+  // Only the application can reveal those rows. Keep its native asynchronous
+  // wheel path available; an empty history is not a pending history request.
+  function applicationScroll() {
+    return !view && !preparing && !(state.latest?.history > 0)
+      && live.buffer.active.baseY === 0 && live.buffer.active.type === "alternate";
   }
   function startSelection(event, word = false) {
     if (!drag) return;
@@ -186,7 +202,8 @@ export function createTerminalBrowse(live, pane, transport, focusComposer = () =
       if (text && event.clipboardData) { event.clipboardData.setData("text/plain", text); event.preventDefault(); }
     }),
     listen(pane, "wheel", event => {
-      if (event.ctrlKey || event.metaKey) return; // browser zoom
+      if (replay || event.ctrlKey || event.metaKey) return; // browser zoom/native replay
+      if (applicationScroll()) { message(null); return; }
       event.preventDefault(); event.stopImmediatePropagation(); cancelAnimationFrame(inertia);
       scrollPixels(event.deltaY * (event.deltaMode === 1 ? live.options.fontSize : event.deltaMode === 2 ? pane.clientHeight : 1));
     }, { capture: true, passive: false }),
@@ -227,8 +244,8 @@ export function createTerminalBrowse(live, pane, transport, focusComposer = () =
     }, true),
   ];
 
-  // A vertical finger drag is browsing; edge/horizontal gestures remain the
-  // browser's navigation. No touch gesture is translated into PTY mouse bytes.
+  // A vertical finger drag browses cached rows, or asynchronously asks the
+  // application when it owns the history. Edge/horizontal gestures remain native.
   listeners.push(listen(pane, "touchstart", event => {
     cancelAnimationFrame(inertia); clearTimeout(longPress);
     if (event.touches.length !== 1) { touch = null; return; }

@@ -28,6 +28,16 @@ test("capture is read-only, bounded, precisely targets the session and checks ma
   await assert.rejects(captureTerminalHistory({ kind: "local", exec: async () => `${meta}\ntext\n%2\t90\t2\t1\t0\n` }, "owned"), /changed/);
 });
 
+test("unsupported capture attributes fall back to real plain cells with fresh geometry", async () => {
+  const calls: string[][] = [], meta = "%2\t80\t2\t1\t0";
+  const result = await captureTerminalHistory({ kind: "local", async exec(_file, args) {
+    calls.push(args);
+    return `${meta}\n${args.includes("-e") ? "\x1b(0" : ""}真实内容 中文😀\nnext\nlast\n${meta}\n`;
+  } }, "owned");
+  assert.equal(calls.length, 2); assert.equal(calls[1].includes("-e"), false);
+  assert.equal(result.lines[0], "\x1b[0m真实内容 中文😀"); assert.equal(result.history, 1);
+});
+
 test("one unacknowledged history update pins immutable old pages without pausing live output", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const frames: any[] = []; let reads = 0;

@@ -29,7 +29,7 @@ import { inspectOwnedCode } from "./codeview/codeview.js";
 import { clearProviderFromOwnedTasks, getOwnedRepo, getOwnedTask } from "./core/ownership.js";
 import { branchesForOwnedRepo, deleteOwnedRepo, fetchOwnedRepo, registerOwnedRepo, type OwnedRepoEnv } from "./repo/owned.js";
 import { syncReposManifest } from "./repo/manifest.js";
-import { pasteImageIntoOwnedTask } from "./task/paste-service.js";
+import { pasteImageIntoOwnedTask, uploadImageIntoOwnedTask } from "./task/paste-service.js";
 import { renameTask } from "./task/tasks.js";
 import { referenceRootPaths } from "./task/references.js";
 import {
@@ -312,6 +312,7 @@ process.exitCode = await runCli(process.argv.slice(2), {
       id,
     ),
   pasteImage: (id, mime, bytes) => pasteImageIntoOwnedTask(db, localRunner, NS, id, mime, bytes),
+  uploadImage: (id, mime, bytes) => uploadImageIntoOwnedTask(db, localRunner, NS, id, mime, bytes),
   readStdin,
   // set up THIS machine's global tdsp from its clone (point src here + the wrapper)
   install: (profile) => {

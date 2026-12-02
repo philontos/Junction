@@ -24,6 +24,7 @@
     "build": "node deploy/build.mjs",
     "postinstall": "node deploy/postinstall.mjs",
     "test:interaction": "node --import tsx apps/workbench/scripts/interaction-check/integration.mjs",
-    "test:terminal-browsing": "node --import tsx apps/workbench/scripts/interaction-check/browsing.mjs"
+    "test:terminal-browsing": "node --import tsx apps/workbench/scripts/interaction-check/browsing.mjs",
+    "test:terminal-regressions": "node --import tsx apps/workbench/scripts/interaction-check/draft-fixes.mjs"
   }
 }
