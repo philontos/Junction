@@ -160,8 +160,7 @@ body:not(.task-open) #term-read, body:not(.task-open) #read-banner { display: no
 #ti-recover { flex: none; margin: 0; font-size: 12px; }
 #ti-recover[hidden] { display: none; }
 @media (min-width: 761px) {
-  /* Live input belongs to the original TUI, with no second desktop input box. */
-  body.task-open.mode-live .term-input { display: none; }
+  /* Keep draft editing local in Live too; the original terminal stays above it. */
   body.task-open .term-input { padding: 10px 12px; }
   .ti-row { padding-left: 36px; }
   #ti-field { font-size: 14px; min-height: 38px; height: 38px; padding: 8px 10px; }

@@ -22,13 +22,17 @@ The merge contains both original Git histories. `git log --all` exposes their co
 
 ## Local interaction and asynchronous execution
 
-The original live TUI is the default on desktop and mobile. Desktop input goes
-directly through xterm; mobile and the optional reading view use a local composer.
+The original live TUI is the default on desktop and mobile. Both views share a
+local composer: typing, deletion, selection, cursor movement and IME composition
+stay in the browser, and only submission or completion sends the draft remotely.
+Task activation focuses the desktop composer; PTY output and receipts never
+steal its focus or overwrite a draft, including while an earlier submit is pending.
 `task-view.js` shows pending transport feedback without interpreting slash commands,
 predicting application state, or replacing the remote menu. A mobile quick key
 stays marked only while its write is pending. Disconnected raw keys are rejected
-visibly, never queued for later replay. The terminal's input echo and application
-scrolling can still incur a round trip; browser task switching does not.
+visibly, never queued for later replay. Direct xterm input, application scrolling,
+menu changes and the submitted text's terminal echo still incur a round trip;
+composer editing and browser task switching do not.
 
 The browser owns composer drafts, selection, view choice and reading scroll
 position. `task-view.js` coordinates the task column; `reading.js` owns

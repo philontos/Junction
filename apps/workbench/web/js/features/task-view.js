@@ -1,9 +1,9 @@
-// The live TUI is the default. Desktop keys go directly to xterm; the local
-// composer remains available on mobile and in the optional reading view.
+// The live TUI is the default. Both views share a browser-owned composer, so
+// editing a draft never waits for the terminal to echo individual keystrokes.
 // Receipts provide feedback only: they never navigate, focus, or redraw a TUI.
 import { $ } from "../core/dom.js";
 import { readingTarget } from "../core/reading-target.js";
-import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, focusActiveTerminal, pasteImageToTask } from "./terminal.js";
+import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, pasteImageToTask } from "./terminal.js";
 import { openReading, closeReading, disposeReading, refreshReading, reflectReceipt } from "./reading.js";
 
 const tasks = new Map();
@@ -67,8 +67,9 @@ export function setTaskMode(mode) {
   document.body.classList.toggle("mode-live", live);
   $("tm-read")?.classList.toggle("on", !live);
   $("tm-live")?.classList.toggle("on", live);
-  if (live) { closeReading(); requestAnimationFrame(fitActiveNow); focusActiveTerminal(); }
-  else { openReading(active); if (!mobile()) field.focus({ preventScroll: true }); }
+  if (live) { closeReading(); requestAnimationFrame(fitActiveNow); }
+  else openReading(active);
+  if (!mobile()) field.focus({ preventScroll: true });
 }
 
 function submit(kind = "submit") {
@@ -85,7 +86,7 @@ function submit(kind = "submit") {
   field.value = ""; grow();
   if (kind === "complete") setTaskMode("live");
   refreshReading(id);
-  if (mobile() || get(id).mode === "read") field.focus({ preventScroll: true });
+  field.focus({ preventScroll: true });
 }
 
 function sendKey(key) {
