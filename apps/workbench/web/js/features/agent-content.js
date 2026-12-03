@@ -53,11 +53,15 @@ function contentField(s, row, field, code) {
   return section;
 }
 
+function hasBody(row) {
+  return !!((row.text || "").trim() || (row.detail || "").trim()
+    || row.textLength > (row.text || "").length || row.detailLength > (row.detail || "").length);
+}
+
 export function hasAgentContent(row) {
   // Reasoning events can carry no public text. Keep them in the channel model
   // so later deltas can fill them, but don't render empty expandable cards.
-  return row.kind !== "thinking" || !!((row.text || "").trim() || (row.detail || "").trim()
-    || row.textLength > (row.text || "").length || row.detailLength > (row.detail || "").length || row.images?.length);
+  return row.kind !== "thinking" || hasBody(row) || !!row.images?.length;
 }
 
 export function renderAgentRow(s, row) {
@@ -76,7 +80,9 @@ export function renderAgentRow(s, row) {
     if (row.detail) {
       const details = element("details", "rd-blk"); details.append(element("summary", "", "补充内容"), contentField(s, row, "detail", true)); node.append(details);
     }
-  } else {
+  } else if (!row.images?.length || hasBody(row)) {
+    // Images already render below. Only offer expansion when there is text or
+    // paged detail to read; an image alone needs no duplicate empty card.
     const details = element("details", "rd-blk"); details.open = !!row.open;
     const summary = transcriptSummary(row.title || row.nativeType || "输出", (row.kind === "tool" ? row.text : "").slice(0, 120),
       row.status === "inProgress" ? "执行中" : row.status === "failed" ? "失败" : "", row.status === "failed" ? "bad" : "");
