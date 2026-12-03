@@ -854,17 +854,14 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
     padding: 14px 12px max(16px, env(safe-area-inset-bottom));   /* top/left/right stay aligned with .mh's negative margins below */
   }
 
-  /* --- terminal view: .termcol overlays full-screen, sized to the VISUAL
-     viewport so its bottom edge (the input bar) sits right above the iOS
-     keyboard. --vvh/--vvt are published by mobile.js; the fallbacks cover the
-     pre-JS frame and engines without visualViewport. --- */
+  /* --- terminal view: one sheet in the native VISUAL viewport. Its header
+     stays visible and the transcript's bottom follows the keyboard. Position
+     directly instead of adding another transform to the browser's pan layer.
+     Fallbacks cover the pre-JS frame and engines without visualViewport. --- */
   .termcol { display: none; }
   body.view-terminal .termcol {
     display: flex; position: fixed; left: 0; right: 0; z-index: 45;
-    top: 0; height: var(--vvh, 100dvh);
-    /* Native viewport panning only moves the layer; it does not reposition the
-       entire layout on every scroll event. No synthetic keyboard transition. */
-    transform: translateY(var(--vvt, 0px));
+    top: var(--vvt, 0px); height: var(--vvh, 100dvh);
     /* opaque: as a fixed overlay the column must fully hide the list beneath it
        (xterm's 6px inset + the strip above the input bar are otherwise
        transparent and the list bleeds through) */

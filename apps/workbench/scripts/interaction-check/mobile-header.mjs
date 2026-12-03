@@ -6,6 +6,17 @@ import { launchBrowser } from './browser.mjs';
 const test = await fixture({ unified: true, cloud: true });
 const browser = await launchBrowser().catch(async error => { await test.close(); throw error; });
 const { cdp, wait } = browser, pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const point = selector => cdp.evaluate(`(() => { const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+const touch = async p => {
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[p] });
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+  await pause(80);
+};
+const mouse = async p => {
+  await cdp.send('Input.dispatchMouseEvent', { type:'mousePressed',button:'left',clickCount:1,...p });
+  await cdp.send('Input.dispatchMouseEvent', { type:'mouseReleased',button:'left',clickCount:1,...p });
+  await pause(80);
+};
 const resize = async width => {
   await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width <= 760 });
   await pause(150);
@@ -47,8 +58,24 @@ try {
   assert.equal(await cdp.evaluate("document.getElementById('app-add-repo').hidden || document.getElementById('app-add-repo').disabled"), false);
   await fs.mkdir('.local/interaction-check', { recursive: true });
   await fs.writeFile('.local/interaction-check/mobile-header-menu.png', Buffer.from((await cdp.send('Page.captureScreenshot')).data, 'base64'));
+  await cdp.evaluate('window.menuTaskActivations=[];window.originalConnect=connect;window.connect=id=>menuTaskActivations.push(id);true');
+  const taskPoint=await cdp.evaluate("(()=>{const r=document.querySelector('.task.clickable').getBoundingClientRect();return {x:r.left+12,y:r.top+r.height/2}})()");
+  assert.equal(await cdp.evaluate(`document.elementFromPoint(${taskPoint.x},${taskPoint.y}).className`),'header-menu-backdrop');
+  const listTop=await cdp.evaluate("document.getElementById('m-list').scrollTop");
+  await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x:30,y:700}]});
+  await cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:30,y:550}]});
+  await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+  assert.equal(await cdp.evaluate("document.getElementById('m-list').scrollTop"),listTop,'backdrop gestures do not scroll the task list');
+  await touch(taskPoint);
+  assert.equal(await cdp.evaluate("document.querySelector('.app-menu').open"),false,'outside touch closes the menu');
+  assert.deepEqual(await cdp.evaluate('menuTaskActivations'),[],'dismissal does not activate the task underneath');
+  await touch(taskPoint);
+  assert.equal(await cdp.evaluate('menuTaskActivations.length'),1,'the next deliberate touch can activate the task');
+  await cdp.evaluate('window.connect=originalConnect;true');
+  await touch(await point('.app-menu > summary'));
   const localHost = (await (await fetch(test.url+'/api/hosts')).json()).find(host=>host.kind==='local');
-  await cdp.evaluate("window.repoTarget=null;window.originalRepoModal=openRepoModal;window.openRepoModal=id=>{repoTarget=id;originalRepoModal(id)};document.getElementById('app-add-repo').click();true");
+  await cdp.evaluate("window.repoTarget=null;window.originalRepoModal=openRepoModal;window.openRepoModal=id=>{repoTarget=id;originalRepoModal(id)};true");
+  await touch(await point('#app-add-repo'));
   assert.equal(await cdp.evaluate('repoTarget'), localHost.id, 'add repository uses the selected owning machine');
   assert.equal(await cdp.evaluate("getComputedStyle(document.getElementById('repo-modal')).display"), 'flex');
   await cdp.evaluate("closeRepoModal();window.repoTask=null;window.originalTaskModal=openTaskModal;window.openTaskModal=id=>{repoTask=id};document.querySelector('.repo-head .grp-act').click();true");
@@ -64,6 +91,10 @@ try {
   assert.equal(await cdp.evaluate("document.getElementById('theme-toggle').parentElement.tagName"), 'HEADER');
   assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('.app-menu')).display"), 'none');
   assert.notEqual(await cdp.evaluate("getComputedStyle(document.querySelector('.mh-local')).display"), 'none', 'desktop keeps its task toolbar');
+  await mouse(await point('.cloud-current'));
+  await mouse(await point('#junction-nav'));
+  assert.equal(await cdp.evaluate("document.querySelector('.cloud-switcher').open"),false,'desktop device backdrop dismisses');
+  assert.equal(await cdp.evaluate("document.querySelector('.workspace-surfaces').dataset.view"),'workbench','desktop outside click does not switch views');
   await resize(390); await checkMobile();
   // The account/Context portal uses the same compact header, including hidden
   // account state and original navigation handlers after moving its controls.
@@ -73,6 +104,14 @@ try {
   await cdp.evaluate("document.querySelector('.app-menu > summary').click();true"); await pause(100);
   assert.equal(await cdp.evaluate("document.getElementById('logout').getBoundingClientRect().height>=44"), true);
   await fs.writeFile('.local/interaction-check/mobile-context-header.png', Buffer.from((await cdp.send('Page.captureScreenshot')).data, 'base64'));
+  const portalOrigin=await cdp.evaluate('performance.timeOrigin');
+  await touch(await point('#workbench-nav'));
+  assert.equal(await cdp.evaluate("document.querySelector('.app-menu').open"),false);
+  assert.equal(await cdp.evaluate('performance.timeOrigin'),portalOrigin,'portal dismissal does not navigate');
+  assert.equal(await cdp.evaluate('location.pathname'),'/contexts');
+  await touch(await point('.app-menu > summary'));
+  await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  assert.equal(await cdp.evaluate("document.querySelector('.app-menu').open"),false,'Escape still dismisses');
   assert.deepEqual(browser.errors, []);
-  console.log(JSON.stringify({ mobile_one_row:true,full_width_content:true,navigation_preserved:true,reload:true,desktop_restored:true,cloud_portal:true,widths:[320,390,760,1440] }));
+  console.log(JSON.stringify({ mobile_one_row:true,full_width_content:true,navigation_preserved:true,reload:true,desktop_restored:true,cloud_portal:true,outside_touch_consumed:true,backdrop_scroll_blocked:true,inside_actions:true,desktop_device_dismissal:true,widths:[320,390,760,1440] }));
 } finally { await browser.close(); await test.close(); }

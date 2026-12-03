@@ -219,16 +219,8 @@ export function initTaskView() {
     dispose(id) { disposeAgentView(id); tasks.delete(id); images.clear(id); disposeReading(id); },
   });
   field.addEventListener("input", () => { capture(); grow(); if (active !== null && get(active).unified) agentDraftChanged(field.value); });
-  // The composer is already docked to the native visual viewport. On its first
-  // tap, focus without also asking the browser to scroll the page to the caret.
-  // Leave the pointer's default action alone for native caret placement/selection;
-  // subsequent touches in a focused field do not refocus it.
-  // Wait for pointerup so a cancelled scroll/pinch gesture does not focus it.
-  field.addEventListener("pointerup", event => {
-    if (mobile() && event.pointerType === "touch" && event.isPrimary !== false && document.activeElement !== field) {
-      field.focus({ preventScroll: true });
-    }
-  });
+  // First-touch focus, caret placement and keyboard panning belong to the
+  // browser. mobile.js follows its geometry without overriding the gesture.
   field.addEventListener("paste", event => {
     if (active === null) return;
     const files = clipboardImages(event);

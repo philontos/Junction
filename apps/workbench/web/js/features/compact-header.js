@@ -24,6 +24,19 @@ export function initCompactHeader() {
   reload.dataset.i18n = 'header.reload'; reload.onclick = () => location.reload();
   panel.append(actions, reload); menu.append(toggle, panel); header.append(menu);
   const device = document.getElementById('cloud-device-switcher') || document.getElementById('portal-device-switcher');
+  // The backdrop belongs to the native disclosure: closing it removes the hit
+  // surface immediately. Dismiss on click (after pointerup), never on down,
+  // otherwise the same touch can activate the newly exposed task underneath.
+  for (const disclosure of [menu, device].filter(Boolean)) {
+    const backdrop = document.createElement('div'); backdrop.className = 'header-menu-backdrop';
+    backdrop.setAttribute('aria-hidden', 'true');
+    disclosure.querySelector('summary').after(backdrop);
+    backdrop.addEventListener('click', event => {
+      event.preventDefault(); event.stopPropagation();
+      disclosure.open = false;
+      disclosure.querySelector('summary').focus({ preventScroll: true });
+    });
+  }
   const controls = ['onboarding-btn', 'theme-toggle', 'lang-toggle', 'account'].map(id => document.getElementById(id)).filter(Boolean);
   const language = document.getElementById('lang-toggle');
   if (language) language.dataset.i18nTitle = 'header.language';

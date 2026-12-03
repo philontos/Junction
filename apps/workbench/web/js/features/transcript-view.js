@@ -55,7 +55,28 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
   // Keyboard geometry already changed in this frame. Reconcile the reading
   // anchor/bottom before paint; deferring another frame makes the transcript
   // visibly lag behind the native viewport and then catch up in a jump.
-  const resize = new ResizeObserver(() => paint()); resize.observe(viewport);
+  let previousHeight = 0, previousWidth = 0, previousOcclusion = 0;
+  const resize = new ResizeObserver(() => {
+    const height = viewport.clientHeight, width = viewport.clientWidth, vv = window.visualViewport;
+    const occlusion = vv && Math.abs((vv.scale || 1) - 1) < .01
+      ? Math.max(0, document.documentElement.clientHeight - vv.height) : 0;
+    // A keyboard pushes the visible messages up with the composer, and brings
+    // them back on dismissal. Preserve the same visible bottom even when the
+    // reader is in history; this must never opt them back into stream following.
+    // Tool disclosures, growing drafts, hiding a view and rotation keep their
+    // existing anchors because they are not changes in keyboard occlusion.
+    if (!following && !disclosureAnchor && !selecting() && !elastic() && touchY === null
+      && height && previousHeight && width === previousWidth
+      && occlusion !== previousOcclusion && (occlusion || previousOcclusion)
+      && matchMedia('(max-width: 760px)').matches && viewport.closest('.termcol')) {
+      // Use the last painted position: a single large dismissal can already
+      // have clamped DOM scrollTop to the new end before ResizeObserver runs.
+      viewport.scrollTop = lastScrollTop + previousHeight - height;
+      lastScrollTop = scrollPosition();
+    }
+    previousHeight = height; previousWidth = width; previousOcclusion = occlusion;
+    paint();
+  }); resize.observe(viewport);
   function schedule() {
     if (!disposed && scheduled === null) scheduled = requestAnimationFrame(() => { scheduled = null; paint(); });
   }
