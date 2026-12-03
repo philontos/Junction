@@ -23,6 +23,7 @@ export interface LaunchOpts {
   sessionFile?: string;
   binary?: string;
   remoteAddress?: string;
+  agentHostConfig?: string;
   claudeSettings?: string;
   addDirs?: string[];
   workspaceInstructions?: string | null;
@@ -62,6 +63,7 @@ export interface AgentAdapter {
   initialPrompt?: "afterReady";
   launch(opts: LaunchOpts): string[];
   prepareLaunch?(context: LaunchContext): Promise<Partial<LaunchOpts>>;
+  finishLaunch?(context: LaunchContext, started: boolean): Promise<void>;
   stopSession?(runner: CommandRunner & { dataDir?: string }, session: string): Promise<void>;
   waitUntilReady?(runner: CommandRunner, session: string): Promise<void>;
   /** Exact directory-task binding. Pi binds by its private session directory. */

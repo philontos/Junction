@@ -756,7 +756,7 @@ export function openPty(
   p.agent = normalizedAgent; p.title = title; p.attach = attach || ""; p.claude = claude || "";
   p.codeTarget = codeTarget;
   p.referenceTarget = referenceTarget;
-  p.unified = interaction === "junction-agent/1" && normalizedAgent === "codex" && Number.isInteger(taskId);
+  p.unified = interaction === "junction-agent/1" && Number.isInteger(taskId);
   if (p.unified) { closeSocket(p); p.startup.hide(); resetUserTurns(p); }
   showPane(p);
   ensureSocket(p);

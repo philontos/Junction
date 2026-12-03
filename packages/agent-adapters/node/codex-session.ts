@@ -1,3 +1,4 @@
+import { itemWithText } from './content.js';
 import fs from "node:fs/promises";
 import { CodexRpc } from "./codex-rpc.js";
 import { codexItem } from "./codex-items.js";
@@ -29,6 +30,7 @@ export function codexInteraction(id: string, method: string, p: any): AgentInter
 // Bind to an exact existing thread. Neither opening the UI nor reconnecting
 // changes its sandbox, instructions, model, provider, working directory or turn.
 export class CodexSession implements AgentSession {
+  readonly capabilities = { history: true, send: true, interrupt: true, models: true, approvals: true, compact: true, fork: true, review: true };
   readonly commands = [
     { name: "model", description: "选择下一轮的模型和推理强度", kind: "model" },
     { name: "status", description: "查看会话、模型和运行状态", kind: "status" },
@@ -56,7 +58,7 @@ export class CodexSession implements AgentSession {
         if (event.type === "item") this.sideItems.set(event.item.id, event.item);
         else if (event.type === "delta") {
           const old = this.sideItems.get(event.id) || { id: event.id, turnId: event.turnId, kind: event.kind, nativeType: "stream", text: "" };
-          this.sideItems.set(event.id, { ...old, [event.field]: (old[event.field] || "") + event.text });
+          this.sideItems.set(event.id, itemWithText(old, event.field, (old[event.field] || "") + event.text));
         }
         emit(event);
       };

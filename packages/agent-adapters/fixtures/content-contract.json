@@ -1,0 +1,10 @@
+[
+  {"native":{"type":"text","text":"中文 public text"},"expected":{"kind":"text","text":"中文 public text","native_type":"text"}},
+  {"native":{"type":"thinking","thinking":"Public summary"},"expected":{"kind":"reasoning","text":"Public summary","native_type":"thinking"}},
+  {"native":{"type":"redacted_thinking","data":"opaque-evidence"},"expected":{"kind":"reasoning","native_type":"redacted_thinking"}},
+  {"native":{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"printf fixture"}},"expected":{"kind":"tool_call","call_id":"call-1","name":"Bash","arguments":{"command":"printf fixture"},"native_type":"tool_use"}},
+  {"native":{"type":"tool_result","tool_use_id":"call-1","content":[{"type":"text","text":"result"},{"type":"future","value":42}],"is_error":true},"expected":{"kind":"tool_result","call_id":"call-1","output":[{"type":"text","text":"result"},{"type":"future","value":42}],"is_error":true,"native_type":"tool_result"}},
+  {"native":{"type":"image","source":{"type":"base64","media_type":"image/png","data":"fixture-only"}},"expected":{"kind":"attachment","native_type":"image","resource":{"kind":"embedded","media_type":"image/png","availability":"raw_only"}}},
+  {"native":{"type":"document","source":{"type":"url","url":"https://example.invalid/doc"}},"expected":{"kind":"attachment","native_type":"document","resource":{"kind":"url","reference":"https://example.invalid/doc","availability":"external_unverified"}}},
+  {"native":{"type":"future","value":42},"expected":{"kind":"unknown","native_type":"future"}}
+]

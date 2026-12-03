@@ -4,7 +4,7 @@ import type { Runner } from "../fleet/runner.js";
 import { readSessionRuntimes } from "../session/runtime.js";
 import type { TaskLive } from "./cli.js";
 import { taskControlDir, taskCwd } from "./workspace.js";
-import { readCodexBinding } from "@junction/agent-adapters/codex-binding";
+import { interactiveBinding } from "@junction/agent-adapters/interactive";
 
 /** The owning node supplies the same observations to HTTP and remote tdsp clients. */
 export async function taskLiveness(runner: Runner, tasks: Task[]): Promise<Map<number, TaskLive>> {
@@ -16,8 +16,8 @@ export async function taskLiveness(runner: Runner, tasks: Task[]): Promise<Map<n
       task.worktree_path ? runner.exists(task.worktree_path).catch(() => false) : false,
       task.kind === "directory" && task.cwd ? runner.exists(task.cwd).catch(() => false) : false,
       alive ? runner.exists(path.join(taskControlDir(runner.dataDir, task), ".claude/waiting")).catch(() => false) : false,
-      alive && runner.kind === "local" && task.agent === "codex" && task.kind !== "local"
-        ? readCodexBinding(runner.dataDir, task.session, taskCwd(task)) : null,
+      alive && runner.kind === "local" && task.kind !== "local"
+        ? interactiveBinding(task.agent, runner.dataDir, task.session, taskCwd(task)) : null,
     ]);
     return [task.id, { runtime, alive, hasWorktree, hasDirectory, waiting: waiting && (hasWorktree || hasDirectory),
       ...(binding ? { interaction: "junction-agent/1" as const } : {}) }] as const;

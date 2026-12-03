@@ -1,3 +1,4 @@
+import { renderContextMessage } from "./agent-content.js";
 // Human-readable projection of the portable Context. Historical text is always
 // inert DOM text; unknown provider blocks stay available in their record details.
 const L = (zh, en) => I18N.lang === "zh" ? zh : en;
@@ -12,71 +13,6 @@ const coverageNames = () => ({ collected: L("已记录", "Recorded"), partial: L
 const statusNames = () => ({ present: L("已检测到", "Detected"), missing: L("未检测到", "Not detected"), unknown: L("未验证", "Unverified") });
 const fieldNames = () => ({ name: L("名称", "Name"), version: L("版本", "Version"), platform: L("平台", "Platform"), arch: L("架构", "Architecture"), release: L("系统版本", "OS version"), shell: "Shell", configured_shell: "Shell", repo_name: L("仓库", "Repository"), repo_url: L("仓库地址", "Repository URL"), commit: L("固定提交", "Pinned commit"), requested_ref: L("来源分支", "Source branch"), mode: L("用途", "Mode"), branch: L("分支", "Branch"), commit: L("提交", "Commit"), dirty: L("有未提交修改", "Uncommitted changes"), bytes: L("字节数", "Bytes"), engines: L("运行时要求", "Runtime requirements"), cwd: L("工作目录", "Working directory"), reference: L("路径 / 引用", "Path / reference"), path: L("路径", "Path"), kind: L("类型", "Type"), invoked: L("任务中使用过", "Used in task"), included: L("随 Context 保存", "Included"), alias: L("别名", "Alias"), capability: L("所需能力", "Capability"), resource_ref: L("资源引用", "Resource"), command: L("命令", "Command"), cmd: L("命令", "Command"), scripts: L("项目脚本", "Project scripts"), package_manager: L("包管理器", "Package manager"), sha256: L("内容校验", "Checksum") });
 
-function inline(parent, text) {
-  // Deliberately small Markdown subset, built without innerHTML. No HTML, images,
-  // relative file links or executable URL schemes are interpreted from history.
-  const tokens = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
-  let offset = 0;
-  for (const match of text.matchAll(tokens)) {
-    parent.append(document.createTextNode(text.slice(offset, match.index)));
-    const token = match[0];
-    if (token.startsWith("`")) parent.append(el("code", token.slice(1, -1)));
-    else if (token.startsWith("**")) parent.append(el("strong", token.slice(2, -2)));
-    else {
-      const split = token.indexOf("](");
-      const a = el("a", token.slice(1, split)); a.href = token.slice(split + 2, -1); a.target = "_blank"; a.rel = "noopener noreferrer"; parent.append(a);
-    }
-    offset = match.index + token.length;
-  }
-  parent.append(document.createTextNode(text.slice(offset)));
-}
-function markdown(text) {
-  const body = el("div", null, "jx-prose"), lines = String(text || "").replaceAll("\r\n", "\n").split("\n");
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) { i++; continue; }
-    const fence = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
-    if (fence) {
-      const code = [], marker = fence[1]; i++;
-      while (i < lines.length && !lines[i].trim().startsWith(marker)) code.push(lines[i++]);
-      if (i < lines.length) i++;
-      const block = el("div", null, "jx-code-block");
-      if (fence[2].trim()) block.append(el("span", fence[2].trim(), "jx-code-label"));
-      const pre = el("pre"); pre.append(el("code", code.join("\n"))); block.append(pre); body.append(block); continue;
-    }
-    const heading = line.match(/^#{1,6}\s+(.+)$/);
-    if (heading) { const h = el("h4"); inline(h, heading[1]); body.append(h); i++; continue; }
-    const list = line.match(/^\s*(?:[-*+]\s+|\d+[.)]\s+)(.+)$/);
-    if (list) {
-      const ordered = /^\s*\d/.test(line), ul = el(ordered ? "ol" : "ul");
-      if (ordered) ul.start = Number(line.match(/\d+/)[0]);
-      while (i < lines.length) {
-        const item = lines[i].match(ordered ? /^\s*\d+[.)]\s+(.+)$/ : /^\s*[-*+]\s+(.+)$/);
-        if (!item) break;
-        const li = el("li"); inline(li, item[1]); ul.append(li); i++;
-      }
-      body.append(ul); continue;
-    }
-    if (/^>\s?/.test(line)) {
-      const quote = [];
-      while (i < lines.length && /^>\s?/.test(lines[i])) quote.push(lines[i++].replace(/^>\s?/, ""));
-      const block = el("blockquote"); inline(block, quote.join("\n")); body.append(block); continue;
-    }
-    if (/^\s*(?:---+|\*\*\*+)\s*$/.test(line)) { body.append(el("hr")); i++; continue; }
-    const paragraph = [line]; i++;
-    while (i < lines.length && lines[i].trim() && !/^\s*(?:#{1,6}\s|`{3}|~{3}|>|[-*+]\s|\d+[.)]\s)/.test(lines[i])) paragraph.push(lines[i++]);
-    const p = el("p"); inline(p, paragraph.join("\n")); body.append(p);
-  }
-  return body;
-}
-function readableText(text) {
-  const value = String(text || "");
-  if (value.length <= 5000) return markdown(value);
-  const box = el("div"); box.append(markdown(value.slice(0, 4000) + "…"));
-  box.append(action(L("展开全文", "Read full message"), () => box.replaceChildren(markdown(value)), "jx-text-action"));
-  return box;
-}
 function facts(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return el("pre", valueText(value), "jx-record-value");
   const dl = el("dl", null, "jx-facts");
@@ -90,28 +26,7 @@ function facts(value) {
   return dl;
 }
 function renderBlocks(target, blocks) {
-  if (!Array.isArray(blocks)) { target.append(el("pre", valueText(blocks))); return; }
-  if (!blocks.length) target.append(el("p", L("此条记录没有正文。", "This record has no body."), "jx-note"));
-  for (const block of blocks) {
-    if (block.kind === "text") target.append(readableText(block.text));
-    else if (block.kind === "tool_call" || block.kind === "tool_result") {
-      const call = block.kind === "tool_call", label = call ? L("调用工具", "Tool call") : L("工具结果", "Tool result");
-      const details = fold(`${label} · ${block.name || block.call_id || "Tool"}`, "jx-tool-record");
-      if (block.is_error) details.firstChild.append(el("span", L("错误", "Error"), "jx-record-status error"));
-      if (call) details.append(facts(block.arguments ?? block.arguments_text));
-      else details.append(el("pre", valueText(block.output ?? block.text), "jx-tool-output"));
-      if (block.pair_status && block.pair_status !== "matched") details.append(el("p", L("调用关联未完整确认", "Call relationship is incomplete"), "jx-note"));
-      if (block.call_id) details.append(el("small", block.call_id, "jx-record-id"));
-      target.append(details);
-    } else if (block.kind === "attachment") {
-      const resource = block.resource || {}, details = fold(L("附件引用", "Attachment reference"), "jx-tool-record");
-      details.append(facts({ reference: resource.reference, media_type: resource.media_type, availability: resource.availability })); target.append(details);
-    } else {
-      const label = block.kind === "reasoning" ? L("思考记录", "Reasoning record") : block.name || block.native_type || L("附加记录", "Additional record");
-      const details = fold(label, "jx-tool-record");
-      details.append(block.text ? readableText(block.text) : facts(block.output ?? block)); target.append(details);
-    }
-  }
+  target.append(renderContextMessage({ id: 'archive', turn_id: '', role: 'assistant', content: blocks || [], source: { record_type: 'archive', lines: [] } }));
 }
 function supplemental(message) {
   return message.is_meta || ["system", "developer", "unknown"].includes(message.role)

@@ -20,10 +20,11 @@ export function initAgentViews(callbacks) {
   });
 }
 function create(id, target, parent = null, sideId = null) {
-  const root = element("section", "ag-session"), historyButton = button("加载更早的内容", () => s.channel.history(true));
+  const root = element("section", "ag-session"), historyStatus = element("div", "ag-history-status", "正在加载历史…");
+  historyStatus.hidden = true; historyStatus.setAttribute("role", "status");
   const viewport = element("div", "read-session ag-scroll"), scrollWrap = element("div", "ag-scroll-wrap"), forms = element("div", "ag-forms");
   const notice = element("div", "ag-notice"), note = element("span"), retry = button("重试", () => {
-    if (s.channel.state.connected) { s.channel.dismiss(); void s.channel.history(); }
+    if (s.channel.state.connected) { s.channel.dismiss(); void s.channel.history(!!s.channel.state.failedHistoryOlder); }
     else { disconnect(s); connect(s); }
   });
   notice.append(note, retry); notice.setAttribute("role", "status");
@@ -33,9 +34,10 @@ function create(id, target, parent = null, sideId = null) {
     const bar = element("div", "ag-side-header");
     bar.append(button("← 主对话", () => selectSession(parent)), element("span", "", "临时旁支")); root.append(bar);
   }
-  scrollWrap.append(viewport, jump); root.append(historyButton, scrollWrap, panel, forms, notice); mount.append(root);
+  viewport.tabIndex = 0;
+  scrollWrap.append(viewport, historyStatus, jump); root.append(scrollWrap, panel, forms, notice); mount.append(root);
   root.hidden = true;
-  const s = { id, target, parent, sideId, root, viewport, historyButton, forms, notice, note, retry, jump, panel,
+  const s = { id, target, parent, sideId, root, viewport, historyStatus, forms, notice, note, retry, jump, panel,
     appendDraft(text) { hooks.append?.(id, text); },
     interactionNodes: new Map(), ws: null, timer: null, timeout: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
   s.channel = createAgentChannel({ change: (_state, kind) => {
@@ -46,7 +48,11 @@ function create(id, target, parent = null, sideId = null) {
     hooks.receipt?.(s.id, receipt);
     if (!parent && receipt.operation === "side" && receipt.state === "delivered" && receipt.result?.sideId) openSide(s, receipt.result.sideId, receipt.id);
   } });
-  s.view = createTranscriptView(viewport, row => renderAgentRow(s, row), following => { jump.hidden = following; });
+  s.view = createTranscriptView(viewport, row => renderAgentRow(s, row), following => { jump.hidden = following; }, () => {
+    const state = s.channel.state;
+    if (!s.shown || !state.connected || !state.loaded || !state.cursor || state.loading || state.error) return false;
+    void s.channel.history(true); return true;
+  });
   return s;
 }
 function selectSession(s) {
@@ -78,8 +84,7 @@ function schedule(s) {
 function paint(s) {
   const state = s.channel.state;
   if (s.contentDirty) { s.contentDirty = false; s.view.update(state.rows.filter(hasAgentContent)); }
-  s.historyButton.hidden = !state.cursor;
-  s.historyButton.disabled = state.loading; s.historyButton.textContent = state.loading ? "读取中…" : "加载更早的内容";
+  s.historyStatus.hidden = !(state.loading && state.loaded && state.cursor);
   s.note.textContent = state.error || (!state.connected ? "正在连接会话…" : !state.loaded ? "正在读取会话…" : !state.rows.length ? "会话已连接，可以开始输入。" : "");
   s.notice.hidden = !s.note.textContent; s.retry.hidden = !state.error;
   for (const [id, form] of s.interactionNodes) if (!s.channel.interactions.has(id)) { form.node.remove(); s.interactionNodes.delete(id); }
