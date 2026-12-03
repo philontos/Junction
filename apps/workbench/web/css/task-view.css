@@ -110,7 +110,7 @@ pre.rd-code code { display: block; font-family: Menlo, monospace; font-size: 12.
 .rd-blk[open] > summary { border-bottom: 1px solid var(--border); color: var(--text); }
 .rd-blk > .rd-summary { display: grid; grid-template-columns: 10px minmax(0, 8em) minmax(0, 1fr) 4em;
   height: 44px; box-sizing: border-box; line-height: 18px; border-bottom: 1px solid transparent; overflow: hidden; }
-.rd-caret { color: var(--faint); font-size: 10px; transition: transform .15s ease; flex: none; }
+.rd-caret { display: block; width: 14px; height: 14px; color: var(--faint); background: currentColor; mask: var(--icon-chevron-right) center / contain no-repeat; -webkit-mask: var(--icon-chevron-right) center / contain no-repeat; transition: transform var(--duration-fast) var(--ease-out); flex: none; }
 .rd-blk[open] .rd-caret { transform: rotate(90deg); }
 .rd-tname, .rd-targ, .rd-tstatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rd-tname { font-family: Menlo, monospace; color: var(--text); }
@@ -183,13 +183,8 @@ body.task-open .term-input.keys-open { --ti-keys-offset: 61px; } /* 44px key + 1
 .ti-float:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ti-float[aria-expanded="true"] { color: var(--accent-text); background: #d9775730; border-color: #d9775799; }
 /* Monochrome CSS keyboard icon — avoids platform-dependent emoji rendering. */
-.ti-float-icon { position: relative; display: block; width: 23px; height: 17px;
-  border: 1.7px solid currentColor; border-radius: 4px; pointer-events: none; }
-.ti-float-icon::before { content: ""; position: absolute; left: 3px; top: 3px;
-  width: 3px; height: 3px; border-radius: 1px; background: currentColor;
-  box-shadow: 5px 0 currentColor, 10px 0 currentColor, 15px 0 currentColor; }
-.ti-float-icon::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: 3px;
-  height: 2px; border-radius: 2px; background: currentColor; }
+.ti-float-icon { display: block; width: 24px; height: 24px; background: currentColor;
+  mask: var(--icon-keyboard) center / contain no-repeat; -webkit-mask: var(--icon-keyboard) center / contain no-repeat; pointer-events: none; }
 
 body:not(.task-open) #term-input, body:not(.task-open) #term-mode,
 body:not(.task-open) #term-read, body:not(.task-open) #read-banner { display: none; }
@@ -204,7 +199,7 @@ body:not(.task-open) #term-read, body:not(.task-open) #read-banner { display: no
   #ti-send { height: 38px; font-size: 13px; padding: 0 14px; }
   .ti-float { left: 12px; bottom: 13px; width: 30px; height: 30px; border: none;
     box-shadow: none; background: transparent; border-radius: 6px; }
-  .ti-float-icon { width: 20px; height: 15px; }
+  .ti-float-icon { width: 20px; height: 20px; }
   .ti-key { height: 34px; font-size: 13px; }
   body.task-open .term-input.keys-open { --ti-keys-offset: 51px; }
   .rd-text { font-size: 14px; }

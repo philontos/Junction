@@ -78,7 +78,10 @@ function renderDevices() {
     const subtitle = element("span", "cloud-option-status", text(device.online ? "online" : "offline") + (current ? " · " + text("current") : ""));
     const info = element("span", "cloud-option-info"); info.append(name, subtitle);
     row.append(element("span", "cloud-dot" + (device.online ? " online" : "")), info);
-    if (current) row.append(element("span", "cloud-option-check", "✓"));
+    if (current) {
+      const check = element("span", "cloud-option-check j-icon");
+      check.dataset.icon = "check"; check.setAttribute("aria-hidden", "true"); row.append(check);
+    }
     // Ordinary links preserve browser support for opening another device in a
     // new tab. A normal click on this node returns from an advanced SSH target.
     row.onclick = event => {
@@ -150,7 +153,9 @@ export function refreshCloudHosts() {
     row.dataset.hostId = host.id;
     row.title = local ? switcher.dataset.deviceName : host.target || host.name;
     row.append(element("span", "", local ? text("back") : host.name));
-    row.append(element("span", "cloud-option-status", active ? "✓" : local || host.status === "online" ? text("online") : text("offline")));
+    const status = element("span", "cloud-option-status", active ? "" : local || host.status === "online" ? text("online") : text("offline"));
+    if (active) { status.classList.add("j-icon"); status.dataset.icon = "check"; status.setAttribute("aria-label", text("current")); }
+    row.append(status);
     // Offline SSH targets remain selectable so their existing recovery/settings
     // controls stay reachable. Choosing one never starts or resumes a task.
     row.onclick = () => chooseHost(host.id);

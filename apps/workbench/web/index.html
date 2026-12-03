@@ -17,6 +17,7 @@
 <!-- No-flash theme init: set data-theme from storage BEFORE the stylesheet
      applies, so the first paint is already light/dark with no flicker. Default
      is dark (existing users unchanged). theme.js re-derives the same value. -->
+<link rel="stylesheet" href="/design/tokens.css">
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/vendor/xterm.css" />
 <link rel="stylesheet" href="/css/app.css" />
@@ -32,7 +33,7 @@
 <div id="boot" role="status" aria-label="加载中"><div class="spinner"></div></div>
 <header><a class="brand" href="/" aria-label="Junction"><img class="brand-logo brand-logo-dark" src="/assets/junction-wordmark.svg" alt="" aria-hidden="true"><img class="brand-logo brand-logo-light" src="/assets/junction-wordmark-light.svg" alt="" aria-hidden="true"></a><span style="flex:1"></span><button id="onboarding-btn" class="sec onboarding-nav" onclick="openOnboardingModal()"><span id="onboarding-nav-dot" class="onboarding-nav-dot pending" aria-hidden="true"></span><span class="onboarding-nav-label" data-i18n="onboarding.nav"></span></button><button id="theme-toggle" class="sec" onclick="Theme.toggle()"></button><button id="lang-toggle" class="sec" onclick="I18N.setLang(I18N.lang === 'zh' ? 'en' : 'zh')"></button></header>
 <div class="product-layout">
-<nav class="primary-nav" aria-label="主导航"><a id="workbench-nav" href="/" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 9v11"/></svg><span class="primary-nav-label" data-i18n="workspace.home">工作台</span></a><a id="junction-nav" href="/?view=contexts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span class="primary-nav-label">Context</span></a></nav>
+<nav class="primary-nav" aria-label="主导航"><a id="workbench-nav" href="/" aria-current="page"><span class="j-icon" data-icon="workbench" aria-hidden="true"></span><span class="primary-nav-label" data-i18n="workspace.home">工作台</span></a><a id="junction-nav" href="/?view=contexts"><span class="j-icon" data-icon="context" aria-hidden="true"></span><span class="primary-nav-label">Context</span></a></nav>
 <div class="wrap">
   <div id="m-rail" class="rail"></div>
   <div id="m-list" class="list"></div>
@@ -40,7 +41,7 @@
     <div class="termbar">
       <!-- mobile master-detail: back to the machine/repo list. Hidden on desktop
            (the list is always visible there). -->
-      <button id="term-back" class="sec" onclick="mobileBack()" data-i18n-title="m.back" aria-label="Back">‹</button>
+      <button id="term-back" class="sec" onclick="mobileBack()" data-i18n-title="m.back" aria-label="Back"><span class="j-icon" data-icon="chevron-left" aria-hidden="true"></span></button>
       <!-- Shared local reading / live terminal toggle. Reading shows the agent
            conversation as a native-scrolling chat; 实时 is the live terminal. -->
       <div id="term-mode" class="term-mode">
@@ -54,20 +55,20 @@
       <span class="termbar-spacer" style="flex:1"></span>
       <button id="term-share-context" class="sec" type="button" title="共享当前 Context">共享</button>
       <button id="term-ref" class="term-ref" type="button" data-i18n-title="runtimeRef.open" aria-label="Add reference" hidden>
-        <span class="term-ref-plus" aria-hidden="true">＋</span><span class="term-ref-label" data-i18n="runtimeRef.short"></span><span id="term-ref-count" class="term-ref-count" hidden></span>
+        <span class="term-ref-plus" aria-hidden="true"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></span><span class="term-ref-label" data-i18n="runtimeRef.short"></span><span id="term-ref-count" class="term-ref-count" hidden></span>
       </button>
       <button id="term-code" class="term-code" type="button" data-i18n-title="code.open" aria-label="Browse code" hidden><span class="code-ico" aria-hidden="true"></span></button>
     </div>
     <!-- mobile-only "needs you" bridge: shown while reading a task that's blocked on a
          permission prompt, one tap flips to 实时 to answer it (reading.js/main.js). -->
     <div id="read-banner" class="read-banner">
-      <span>⚠ <b data-i18n="read.needsYou"></b></span>
-      <button type="button" onclick="setReadMode('live')" data-i18n="read.goLive"></button>
+      <span><span class="j-icon" data-icon="warning" aria-hidden="true"></span> <b data-i18n="read.needsYou"></b></span>
+      <button type="button" onclick="setReadMode('live')" class="j-icon-after" data-icon="arrow-right" data-i18n="read.goLive"></button>
     </div>
     <!-- Per-task native scroll view, hidden in Live mode. -->
     <div id="term-read" class="term-read"></div>
     <div id="term"></div>
-    <div id="term-empty" class="term-empty"><div class="te-ic">🖥</div><div data-i18n="term.empty"></div></div>
+    <div id="term-empty" class="term-empty"><div class="te-ic"><span class="j-icon" data-icon="monitor" aria-hidden="true"></span></div><div data-i18n="term.empty"></div></div>
     <!-- Shared local composer, including desktop Live. A whole line is
          buffered in the field (IME-friendly) and sent on 发送/Enter; the key row
          sends single keystrokes a soft keyboard can't deliver raw: 1/2/3 answer
@@ -103,7 +104,7 @@
       <!-- Fixed mobile overlay controls: keyboard at bottom-left, latest at bottom-right.
            Both rise with this composer and with the open quick-key row. -->
       <button id="ti-float" class="ti-float" type="button" aria-label="Keys" aria-controls="ti-keys" aria-expanded="false" data-i18n-title="m.fnKeys"><span class="ti-float-icon" aria-hidden="true"></span></button>
-      <button id="read-jump" class="read-jump" type="button"><span aria-hidden="true">↓</span><span class="read-jump-label" data-i18n="read.latest"></span></button>
+      <button id="read-jump" class="read-jump" type="button"><span class="j-icon" data-icon="arrow-down" aria-hidden="true"></span><span class="read-jump-label" data-i18n="read.latest"></span></button>
     </div>
   </div>
 </div>
@@ -131,7 +132,7 @@
 
 <div id="task-modal" class="modal-bg" style="display:none">
   <div class="modal">
-    <h2 style="margin-bottom:12px"><span data-i18n="task.modalTitle"></span> · <span id="tm-repo" style="color:#e09a7d"></span></h2>
+    <h2 style="margin-bottom:12px"><span data-i18n="task.modalTitle"></span> · <span id="tm-repo" style="color:var(--accent-text)"></span></h2>
     <!-- agent axis: which coding-agent CLI runs the task. The selected node runs
          the same agent locally, whether this is the controller or a remote node. -->
     <div id="t-agent-sec">
@@ -155,7 +156,7 @@
     <div id="t-ref-sec" class="tm-ref-sec">
       <div class="tm-ref-head">
         <label class="tm-lbl" data-i18n="task.referencesLabel"></label>
-        <button id="t-ref-add" type="button" class="tm-ref-add" onclick="addTaskReference()" data-i18n="task.addReference"></button>
+        <button id="t-ref-add" type="button" class="tm-ref-add j-icon-before" data-icon="plus" onclick="addTaskReference()" data-i18n="task.addReference"></button>
       </div>
       <div id="t-ref-list" class="tm-ref-list"></div>
       <div id="t-ref-hint" class="hint" data-i18n="task.referencesHint"></div>
@@ -169,7 +170,7 @@
       <label class="tm-lbl" data-i18n="provider.label"></label>
       <div class="tm-prov">
         <div id="t-provider" class="cs"></div>
-        <button type="button" class="prov-add-btn" data-i18n-title="provider.manage" onclick="toggleProviderPanel()">＋</button>
+        <button type="button" class="prov-add-btn" data-i18n-title="provider.manage" onclick="toggleProviderPanel()"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button>
       </div>
       <div id="prov-panel" class="prov-panel" style="display:none">
         <input id="pv-name" data-i18n-ph="provider.namePh" oninput="onPanelInput('name')" />
@@ -192,7 +193,7 @@
     <div id="t-codex-sec" style="display:none">
       <label class="tm-lbl" data-i18n="agent.modelLabel"></label>
       <input id="t-codex-model" data-i18n-ph="agent.codexModelPh" />
-      <div id="t-agent-auto-note" class="hint" style="margin-top:2px" data-i18n="agent.codexAutoNote"></div>
+      <div id="t-agent-auto-note" class="hint j-icon-before" data-icon="unlock" style="margin-top:2px" data-i18n="agent.codexAutoNote"></div>
     </div>
     <div class="dlg-actions">
       <button class="sec" data-i18n="dialog.cancel" onclick="cancelTaskModal()"></button>
@@ -233,7 +234,7 @@
 
 <div id="repo-modal" class="modal-bg" style="display:none">
   <div class="modal">
-    <h2 style="margin-bottom:10px"><span data-i18n="repo.modalTitle"></span> · <span data-i18n="host.onMachine"></span> <span id="rm-host" style="color:#e09a7d"></span></h2>
+    <h2 style="margin-bottom:10px"><span data-i18n="repo.modalTitle"></span> · <span data-i18n="host.onMachine"></span> <span id="rm-host" style="color:var(--accent-text)"></span></h2>
     <label class="repo-field">
       <span data-i18n="repo.nameLabel"></span>
       <input id="r-name" data-i18n-ph="repo.namePh" aria-required="true" />
@@ -262,12 +263,12 @@
 <div id="repo-info-modal" class="modal-bg" style="display:none">
   <div class="modal repo-info-modal" role="dialog" aria-modal="true" aria-labelledby="ri-name">
     <div class="repo-info-head">
-      <span class="repo-info-icon" aria-hidden="true">📦</span>
+      <span class="repo-info-icon" aria-hidden="true"><span class="j-icon" data-icon="repository" aria-hidden="true"></span></span>
       <div class="repo-info-title">
         <div class="repo-info-kicker"><span data-i18n="repo.infoTitle"></span><span aria-hidden="true"> · </span><span id="ri-id"></span></div>
         <h2 id="ri-name"></h2>
       </div>
-      <button id="ri-close" class="repo-info-close" type="button" onclick="closeRepoDetails()" data-i18n-title="common.close">×</button>
+      <button id="ri-close" class="repo-info-close" type="button" onclick="closeRepoDetails()" data-i18n-title="common.close"><span class="j-icon" data-icon="close" aria-hidden="true"></span></button>
     </div>
     <dl class="repo-info-list">
       <div class="repo-info-row"><dt data-i18n="repo.infoMachine"></dt><dd id="ri-host"></dd></div>
@@ -291,7 +292,7 @@
         <h2 data-i18n="onboarding.title"></h2>
         <div class="hint" data-i18n="onboarding.subtitle"></div>
       </div>
-      <button class="onboarding-close" type="button" onclick="closeOnboardingModal()" data-i18n-title="dialog.cancel" aria-label="Close">×</button>
+      <button class="onboarding-close" type="button" onclick="closeOnboardingModal()" data-i18n-title="dialog.cancel" aria-label="Close"><span class="j-icon" data-icon="close" aria-hidden="true"></span></button>
     </div>
     <div id="onboarding-body" class="onboarding-body" aria-live="polite"></div>
     <div class="onboarding-footer">
@@ -344,7 +345,7 @@
         <div id="cv-revision" class="cv-revision"></div>
       </div>
       <button id="cv-refresh" class="cv-head-btn" type="button" data-i18n-title="code.refresh" aria-label="Refresh"><span class="sync-icon" aria-hidden="true"></span></button>
-      <button id="cv-close" class="cv-head-btn cv-close" type="button" data-i18n-title="code.close" aria-label="Close">×</button>
+      <button id="cv-close" class="cv-head-btn cv-close" type="button" data-i18n-title="code.close" aria-label="Close"><span class="j-icon" data-icon="close" aria-hidden="true"></span></button>
     </div>
     <div class="cv-tabs" role="tablist">
       <button id="cv-tab-files" type="button" role="tab" data-i18n="code.files"></button>
@@ -355,7 +356,7 @@
       <aside id="cv-nav" class="cv-nav" aria-label="Files"></aside>
       <main id="cv-main" class="cv-main">
         <div class="cv-mobile-bar">
-          <button id="cv-back" type="button">‹ <span data-i18n="code.back"></span></button>
+          <button id="cv-back" type="button"><span data-i18n="code.back"></span></button>
         </div>
         <div id="cv-path" class="cv-path"></div>
         <div id="cv-content" class="cv-content"></div>

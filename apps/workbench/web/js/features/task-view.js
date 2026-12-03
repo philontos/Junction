@@ -52,7 +52,7 @@ function paintImages() {
     const picture = document.createElement("img"); picture.src = image.url; picture.alt = I18N.t("image.attachment");
     preview.appendChild(picture);
     preview.addEventListener("click", () => images.retry(id, image));
-    const remove = document.createElement("button"); remove.type = "button"; remove.className = "ti-image-remove"; remove.textContent = "×";
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "ti-image-remove"; remove.innerHTML = '<span class="j-icon" data-icon="close" aria-hidden="true"></span>';
     remove.title = I18N.t("image.remove"); remove.setAttribute("aria-label", remove.title);
     remove.addEventListener("click", () => { images.remove(id, image); field.focus({ preventScroll: true }); });
     item.append(preview, remove); container.appendChild(item);

@@ -4,7 +4,7 @@
 .primary-nav { display: flex; flex-direction: column; flex: 0 0 60px; min-width: 0; align-items: stretch; gap: 8px; padding: 16px 3px; border-right: 1px solid var(--border); background: var(--surface); }
 .primary-nav[hidden] { display: none; }
 .primary-nav a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-height: 62px; padding: 9px 0; border: 1px solid transparent; border-radius: 9px; color: var(--muted); font-size: 9px; font-weight: 500; letter-spacing: 0; text-decoration: none; white-space: nowrap; transition: color .12s, background .12s; }
-.primary-nav svg { width: 21px; height: 21px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.primary-nav .j-icon { --icon-size: 22px; }
 .primary-nav a:hover { color: var(--text); background: var(--surface-2); }
 .primary-nav a[aria-current=page] { color: var(--accent-text-hi); background: color-mix(in srgb, var(--accent) 11%, transparent); border-color: color-mix(in srgb, var(--accent) 18%, transparent); }
 .brand:focus-visible, .primary-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

@@ -77,7 +77,7 @@ export function repoGroupHead(r, online, collapsed, tasks = []) {
   const toggleTitle = t(collapsed ? "repo.expandTasks" : "repo.collapseTasks");
   const toggle = `<button type="button" class="grp-toggle" title="${esc(toggleTitle)}" aria-label="${esc(toggleTitle)}" aria-expanded="${collapsed ? "false" : "true"}" onclick="event.stopPropagation();toggleRepo(${r.id})"><span aria-hidden="true"></span></button>`;
   const disp = r.status === "ready"
-    ? `<button class="grp-act" title="${t("task.dispatch")}" ${online ? "" : "disabled"} onclick="event.stopPropagation();openTaskModal(${r.id})">＋</button>` : "";
+    ? `<button class="grp-act" title="${t("task.dispatch")}" ${online ? "" : "disabled"} onclick="event.stopPropagation();openTaskModal(${r.id})"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button>` : "";
   const code = r.status === "ready"
     ? `<button class="grp-code" title="${t("code.open")}" ${online ? "" : "disabled"} onclick="event.stopPropagation();openRepoCode(${r.id})"><span class="code-ico" aria-hidden="true"></span></button>` : "";
   const summary = collapsed && tasks.length
@@ -88,13 +88,13 @@ export function repoGroupHead(r, online, collapsed, tasks = []) {
   return `<div class="grp-head repo-head${r.status === "error" ? " err" : ""}" role="button" tabindex="0" title="${esc(t("repo.infoOpen"))}" onclick="openRepoDetails(${r.id})" onkeydown="openRepoDetailsKey(event,${r.id})">
     ${toggle}
     ${dot}
-    <span class="grp-name"><span aria-hidden="true">📦</span> ${esc(r.name)}</span>
+    <span class="grp-name"><span aria-hidden="true"><span class="j-icon" data-icon="repository" aria-hidden="true"></span></span> ${esc(r.name)}</span>
     <span class="grp-repo-id">#${Number(r.id)}</span>
     ${statusText ? `<span class="grp-status ${r.status === "error" ? "error" : ""}">${esc(statusText)}</span>` : ""}
     ${summary}
     ${r.error ? `<span class="grp-err" title="${esc(r.error)}">!</span>` : ""}
     ${code}
-    <button class="grp-del" title="${t("repo.delTitle")}" onclick="event.stopPropagation();delRepo(${r.id})">🗑</button>
+    <button class="grp-del" title="${t("repo.delTitle")}" onclick="event.stopPropagation();delRepo(${r.id})"><span class="j-icon" data-icon="trash" aria-hidden="true"></span></button>
     ${disp}
   </div>${r.status === "error" && r.error ? `<div class="grp-error-detail">${esc(r.error)}</div>` : ""}`;
 }

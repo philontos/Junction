@@ -580,10 +580,10 @@ export function taskCard(t, online, orderKey = null) {
   if (active) {
     icon = { glyph: `<span class="stop-ico" aria-hidden="true"></span>`, cls: " stop", title: I18N.t("task.stopTitle"), fn: `archive(${t.id})`, needsHost: true };
   } else if (t.hasWorktree) {
-    icon = { glyph: "🗑", cls: "", title: I18N.t("task.removeWorktree"), fn: `removeWt(${t.id})`, needsHost: true };
+    icon = { glyph: `<span class="j-icon" data-icon="trash" aria-hidden="true"></span>`, cls: "", title: I18N.t("task.removeWorktree"), fn: `removeWt(${t.id})`, needsHost: true };
     note = `<div class="muted">${I18N.t("task.worktreeKept")}</div>`;
   } else {
-    icon = { glyph: "🗑", cls: "", title: I18N.t("task.deleteRecord"), fn: `deleteTask(${t.id})`, needsHost: false };
+    icon = { glyph: `<span class="j-icon" data-icon="trash" aria-hidden="true"></span>`, cls: "", title: I18N.t("task.deleteRecord"), fn: `deleteTask(${t.id})`, needsHost: false };
   }
   const disabled = icon.needsHost && !online;
   // resumable: the worktree is on disk but the tmux session is gone — whether the
@@ -593,12 +593,12 @@ export function taskCard(t, online, orderKey = null) {
   // running (server side), so it rejoins the active list on the next poll.
   const resumable = lifecycle.resumable;
   const resumeBtn = resumable
-    ? `<button class="t-resume" title="${I18N.t("task.resumeTitle")}" ${disabled ? "disabled" : ""} onclick="event.stopPropagation();resume(${t.id})">⟳ ${I18N.t("task.resume")}</button>`
+    ? `<button class="t-resume" title="${I18N.t("task.resumeTitle")}" ${disabled ? "disabled" : ""} onclick="event.stopPropagation();resume(${t.id})"><span class="j-icon" data-icon="refresh" aria-hidden="true"></span> ${I18N.t("task.resume")}</button>`
     : "";
   // local quick tasks have no branch/MR — show their working dir + a "local" tag
   const safeCwd = escapeText(t.cwd || "~");
   const meta = t.kind === "local" || t.kind === "directory"
-    ? `<div class="muted">📂 <code>${safeCwd}</code> <span class="tag-local">${t.kind === "directory" ? agent : I18N.t("local.tag")}</span></div>`
+    ? `<div class="muted"><span class="j-icon" data-icon="folder" aria-hidden="true"></span> <code>${safeCwd}</code> <span class="tag-local">${t.kind === "directory" ? agent : I18N.t("local.tag")}</span></div>`
     : `<div class="muted">${t.base_branch} → <code>${t.work_branch}</code></div>`;
   const runtime = taskRuntimePresentation(t, I18N.t);
   const dot = `<span class="sdot ${runtime.dot}" title="${escapeText(runtime.label)}"></span>`;
