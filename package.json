@@ -26,6 +26,7 @@
     "test:interaction": "node --import tsx apps/workbench/scripts/interaction-check/integration.mjs",
     "test:terminal-browsing": "node --import tsx apps/workbench/scripts/interaction-check/browsing.mjs",
     "test:terminal-regressions": "node --import tsx apps/workbench/scripts/interaction-check/draft-fixes.mjs",
+    "test:shell-input": "node --import tsx --test apps/workbench/server/session/shell-input.test.ts && node --import tsx apps/workbench/scripts/interaction-check/shell-input.mjs",
     "test:agent-view": "node --import tsx apps/workbench/scripts/interaction-check/unified.mjs",
     "test:mobile-experience": "node --import tsx apps/workbench/scripts/interaction-check/mobile-experience.mjs",
     "test:history-stability": "node --import tsx apps/workbench/scripts/interaction-check/history-stability.mjs",

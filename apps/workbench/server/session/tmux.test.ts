@@ -69,7 +69,8 @@ test("ensureSessionOptions keeps panes readable, enables mouse, and stabilizes m
 test("pasteText bracketed-pastes via a named buffer (no trailing newline -> no submit)", async () => {
   const { runner, calls } = fakeRunner();
   await pasteText(runner, "tdsp-1-x", "/wt/.claude/pasted/paste-1.png");
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.shift(), { file: "tmux", args: ["send-keys", "-t", "tdsp-1-x", "-X", "cancel"] });
   const buffer = calls[0].args[2];
   assert.match(buffer, /^tdsp-paste-[0-9a-f-]{36}$/);
   assert.deepEqual(calls[0], { file: "tmux", args: ["set-buffer", "-b", buffer, "--", "/wt/.claude/pasted/paste-1.png"] });
@@ -77,20 +78,24 @@ test("pasteText bracketed-pastes via a named buffer (no trailing newline -> no s
   assert.deepEqual(calls[1], { file: "tmux", args: ["paste-buffer", "-t", "tdsp-1-x", "-b", buffer, "-p", "-d"] });
 });
 
-test("pasteSubmit bracketed-pastes text, then sends a real Enter", async () => {
+test("pasteSubmit leaves native scroll mode before pasting and submitting", async () => {
   const { runner, calls } = fakeRunner();
   await pasteSubmit(runner, "tdsp-1-x", "hello\nworld");
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls.shift(), { file: "tmux", args: ["send-keys", "-t", "tdsp-1-x", "-X", "cancel"] });
   const buffer = calls[0].args[2];
   assert.deepEqual(calls[0], { file: "tmux", args: ["set-buffer", "-b", buffer, "--", "hello\nworld"] });
   assert.deepEqual(calls[1], { file: "tmux", args: ["paste-buffer", "-t", "tdsp-1-x", "-b", buffer, "-p", "-d"] });
   assert.deepEqual(calls[2], { file: "tmux", args: ["send-keys", "-t", "tdsp-1-x", "Enter"] });
 });
 
-test("pasteSubmit with empty text only sends Enter", async () => {
+test("pasteSubmit with empty text leaves scroll mode before Enter", async () => {
   const { runner, calls } = fakeRunner();
   await pasteSubmit(runner, "tdsp-1-x", "");
-  assert.deepEqual(calls, [{ file: "tmux", args: ["send-keys", "-t", "tdsp-1-x", "Enter"] }]);
+  assert.deepEqual(calls, [
+    { file: "tmux", args: ["send-keys", "-t", "tdsp-1-x", "-X", "cancel"] },
+    { file: "tmux", args: ["send-keys", "-t", "tdsp-1-x", "Enter"] },
+  ]);
 });
 
 // killSession is the LAST line of defense for every cleanup/archive/kill path.
@@ -128,7 +133,7 @@ test("hasSession checks the exact session's live process, not a retained pane or
 test("startSession passes the prompt as claude's opening message", async () => {
   const { runner, calls } = fakeRunner();
   await startSession(runner, "tdsp-1-x", "/wt", "do the thing");
-  assert.deepEqual(calls[0], { file: "tmux", args: ["new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt", "env", "-u", "NO_COLOR", "claude", "do the thing"] });
+  assert.deepEqual(calls.find(call => call.args[0] === "new-session"), { file: "tmux", args: ["new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt", "env", "-u", "NO_COLOR", "claude", "do the thing"] });
 });
 
 test("startSession installs the persistent workspace contract without submitting another turn", async () => {
@@ -136,7 +141,7 @@ test("startSession installs the persistent workspace contract without submitting
   await startSession(runner, "tdsp-1-x", "/wt", "do the thing", {
     workspaceInstructions: "reread .tdsp/refs.json",
   });
-  assert.deepEqual(calls[0], { file: "tmux", args: [
+  assert.deepEqual(calls.find(call => call.args[0] === "new-session"), { file: "tmux", args: [
     "new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt",
     "env", "-u", "NO_COLOR", "claude", "--append-system-prompt", "reread .tdsp/refs.json", "do the thing",
   ] });
@@ -148,7 +153,7 @@ test("startSession({ continue: true }) runs claude --continue and ignores any pr
   // resume must reattach to the prior conversation (claude stores it by cwd), so it
   // launches `claude --continue` and must NOT re-inject the original opening prompt.
   await startSession(runner, "tdsp-1-x", "/wt", "the original opening prompt", { continue: true });
-  assert.deepEqual(calls[0], { file: "tmux", args: ["new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt", "env", "-u", "NO_COLOR", "claude", "--continue"] });
+  assert.deepEqual(calls.find(call => call.args[0] === "new-session"), { file: "tmux", args: ["new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt", "env", "-u", "NO_COLOR", "claude", "--continue"] });
 });
 
 test("startSession passes task reference roots through the Claude adapter", async () => {
@@ -156,7 +161,7 @@ test("startSession passes task reference roots through the Claude adapter", asyn
   await startSession(runner, "tdsp-1-x", "/wt", "inspect api", {
     addDirs: ["/refs/api"],
   });
-  assert.deepEqual(calls[0], { file: "tmux", args: [
+  assert.deepEqual(calls.find(call => call.args[0] === "new-session"), { file: "tmux", args: [
     "new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt",
     "env", "-u", "NO_COLOR", "claude", "--add-dir", "/refs/api", "--", "inspect api",
   ] });
@@ -169,7 +174,7 @@ test("startSession injects opts.env as an `env K=V ... claude` prefix (alternate
   await startSession(runner, "tdsp-1-x", "/wt", "do it", {
     env: { ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/anthropic", ANTHROPIC_MODEL: "glm-4.6" },
   });
-  assert.deepEqual(calls[0], { file: "tmux", args: [
+  assert.deepEqual(calls.find(call => call.args[0] === "new-session"), { file: "tmux", args: [
     "new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt",
     "env", "-u", "NO_COLOR", "ANTHROPIC_BASE_URL=https://open.bigmodel.cn/api/anthropic", "ANTHROPIC_MODEL=glm-4.6",
     "claude", "do it",
@@ -181,7 +186,7 @@ test("startSession({ continue, env }) injects env before claude --continue (resu
   await startSession(runner, "tdsp-1-x", "/wt", null, {
     continue: true, env: { ANTHROPIC_AUTH_TOKEN: "tok" },
   });
-  assert.deepEqual(calls[0], { file: "tmux", args: [
+  assert.deepEqual(calls.find(call => call.args[0] === "new-session"), { file: "tmux", args: [
     "new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt",
     "env", "-u", "NO_COLOR", "ANTHROPIC_AUTH_TOKEN=tok", "claude", "--continue",
   ] });
@@ -192,7 +197,7 @@ test("startSession drops empty provider values while clearing inherited NO_COLOR
   // a provider that only fills some fields must not emit empty K= pairs, and an
   // all-empty env must launch claude exactly as the no-env path does.
   await startSession(runner, "tdsp-1-x", "/wt", "go", { env: { ANTHROPIC_BASE_URL: "", ANTHROPIC_MODEL: "" } });
-  assert.deepEqual(calls[0], { file: "tmux", args: ["new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt", "env", "-u", "NO_COLOR", "claude", "go"] });
+  assert.deepEqual(calls.find(call => call.args[0] === "new-session"), { file: "tmux", args: ["new-session", "-d", "-s", "tdsp-1-x", "-c", "/wt", "env", "-u", "NO_COLOR", "claude", "go"] });
 });
 
 test("startSession(agent='codex') launches codex full-access with the prompt", async () => {

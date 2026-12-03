@@ -58,6 +58,8 @@ Codex 的 `/btw 问题` 开启临时旁支，继承主对话上下文并独立�
 
 Pi、Kimi、普通 shell、旧节点、旧 CLI 和 SSH 聚合视图保留原始终端。实时与阅读模式共用底部的本地输入框：打字、删除、光标移动和中文输入都在浏览器完成，提交后才异步发送整段文本。桌面 Enter 发送、Shift+Enter 换行；等待期间可以继续编辑下一条草稿。其 `/model` 仍由远端程序处理，空输入框的方向键、Enter 和快捷键行可以操作原始菜单。终端实例和已有画面在任务切换时保留，网络返回不会抢走输入框焦点。提交后的回显和选择生效仍有网络延迟；直接点击 xterm 输入也仍走原始按键链路。
 
+从输入框发送或补全文字时，会先退出 tmux 的历史浏览模式，再粘贴并提交，避免浏览模式吞掉回车或 Tab。终端历史与用户剪贴板保留。
+
 有 tmux 历史缓存时，实时终端的滚轮和手机纵向滑动由浏览器处理；鼠标框选、复制始终在本地完成，手机可长按后拖选。浏览缓存历史或选择文字时，画面保持稳定，新输出继续在后台接收。滚到底部、点击 `↓` 或发送命令即可回到实时画面。内容来自真实终端单元格和 tmux 历史，保留终端样式与软换行，不从 JSONL 拼接。较早的缓存内容滚到顶部时异步补载。部分全屏程序（包括当前 Codex）自行管理历史，tmux 历史为空；这时保留原程序的异步滚动，不会一直等待不存在的历史。遇到无法安全重放的终端属性时，从 tmux 重新读取真实纯文本单元格。
 
 在底部输入框粘贴图片，会立即显示可移除的缩略图，后台上传到当前任务所属设备。上传不会向终端输入任何内容；点击发送后，图片引用与文字一次提交。切换任务保留各自的图片草稿，上传失败可点击缩略图重试；最多 8 张、合计 25 MB。直接在原始终端粘贴仍保留原来的即时贴图行为。
@@ -117,6 +119,7 @@ npm run test:context
 npm run test:interaction
 npm run test:terminal-browsing
 npm run test:terminal-regressions
+npm run test:shell-input
 npm run test:agent-view
 npm run test:mobile-experience
 npm run test:mobile-header
@@ -141,6 +144,8 @@ npm run build
 `test:interaction`、`test:terminal-browsing`、`test:terminal-regressions`、`test:agent-view`、`test:mobile-experience`、`test:history-stability`、`test:agent-presentation` 和 `test:side-conversation` 使用临时 Chrome 配置、模拟任务与内存数据，不启动 Agent 或 tmux。移动端体验检查覆盖触摸滚动、持续输出、键盘缩放、发送后跟随和不同屏宽的卡片布局。历史稳定性检查在没有新输出时，用 PC 滚轮和移动端触摸跨越未测量的历史行，逐帧检查文字不反向跳动。展示检查覆盖空思考事件、延迟摘要、发送/停止按钮和结构化状态面板。需要 Chrome，可通过 `CHROME_BIN` 指定路径；`INTERACTION_LATENCY_MS=1500` 可模拟更高延迟。截图保存在 Git 忽略的 `.local/interaction-check/`。`npm run test:side-native` 另用隔离的 `CODEX_HOME`、专属 Codex 服务和回环模拟模型验证真实旁支协议，不请求外部模型，不触碰用户已有服务；可通过 `CODEX_BINARY` / `CODEX_SERVER_BINARY` 指定待验证版本。
 
 `test:claude-view` 使用合成 Claude 内容检查统一界面、提问、共享内容组件及手机/PC 布局。`test:claude-native` 使用独立 HOME、临时会话和回环模拟模型运行真实 Claude CLI，验证流式输出、图片、模型选择、审批、重连去重、中断及原生历史恢复；不读取用户私有日志，不访问外部模型。截图属于浏览器尺寸/触摸模拟，并非实体手机测试。
+
+`test:shell-input` 使用独立 tmux socket、临时 HOME 和不读取启动配置的 zsh/bash，验证浏览历史后发送确实执行、粘贴不提前执行、剪贴板保留；`codex` 由临时回显脚本代替。另以合成 Shell 任务检查桌面 Enter、手机发送、重复点击和断线草稿，不操作用户已有会话。
 
 `test:mobile-header` 检查 320/390/760/1440px 的顶栏、底部导航、详情隐藏与返回恢复、设备名截断、导航状态、重新加载和桌面恢复，以及原生触摸点外侧只关闭菜单、不穿透背景，菜单内操作仍正常；同时核对明暗主题下安全区、内容边缘的实际像素与状态栏颜色，以及菜单关闭后恢复。`test:context-management` 使用合成记录检查本人删除入口、同主题确认、取消与 Esc、失败重试、旧列表响应和缓存清理，覆盖云端与设备入口。`test:workbench-preload` 使用正式打包资源和模拟慢网络，检查手机首次立即点击、完成预加载后进入、桌面探测与列表并行，以及部分预读失败；验证切换即时反馈、缓存命中、单独补读和直接设备导航。`test:disclosure-stability` 检查明暗主题、320/390/1440px 下的工具展开、末尾收起、回到最新和输出内部滚动。`test:mobile-keyboard` 使用原生触摸聚焦并注入可视视口事件序列，检查输入区贴合可见底边、标题可见、历史消息随输入区移动且收起恢复原位、安全区和延迟通知，以及浏览器缩放；不等同于实体 iPhone 的键盘动画验证。
 
