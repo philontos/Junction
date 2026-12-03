@@ -50,6 +50,8 @@ Claude Code 使用已安装的原生 CLI（验证版本 2.1.335）与固定版�
 
 工作台、旧阅读视图与共享 Context 预览使用同一内容组件，类型从 `junction.context/1` schema 生成。各 Agent 只在适配包内映射原生事件和 JSONL；公开摘要、工具、附件及未知内容保留类型与来源，没有公开正文的思考不展示空卡片。运行能力和权限独立于 Context，读取共享记录不能触发执行。详见[统一接入说明](docs/agent-context-unification.md)。
 
+消息中的 Markdown 表格显示为有表头和行列分隔的表格，支持列对齐、链接、加粗、行内代码和转义竖线。窄屏下宽表格在自身区域内原生横向滑动，不撑宽页面；流式更新保留横向阅读位置。代码块和普通命令中的竖线保持原文，消息中的 HTML 不执行。
+
 在同一输入框输入 `/` 可按 Agent 能力选择 `/model`、`/status`、`/btw`、`/compact`、`/review`、`/stop`、`/help`，不再额外显示命令与模型工具栏。输入区只有输入框和一个操作按钮：有草稿时发送，执行中且草稿为空时停止；空白回车不会停止执行。模型目录来自当前 Agent；模型与推理强度选择用于下一轮，正在执行时提交的消息使用原生追加输入（Codex steer / Claude 队列），不偷偷重启或切换当前执行。`/status` 分区显示会话与模型、上下文占用、最近一次和累计 Token 用量，原始数据折叠保留。上下文比例按最近一次用量估算，尚未收到的统计显示为未知，不当作零。审批、提问和简单 MCP 表单直接在会话内处理。未接入的指令或参数明确提示，不会误发给模型；复杂原生交互会标注尚未适配。断线只查询操作回执，不自动重放；未确认消息可恢复草稿。浏览器草稿、阅读位置保留在内存中，模型选择只保存于所属节点的任务目录。
 
 Codex 的 `/btw 问题` 开启临时旁支，继承主对话上下文并独立回答，主任务继续运行。旁支中的发送、停止、模型选择、审批和图片均绑定旁支；点击“主对话”返回，草稿和阅读位置分别保留，再次输入 `/btw` 可回到当前旁支。旁支只在当前节点会话生命周期内保留，不改写主对话的原始记录。
@@ -120,6 +122,7 @@ npm run test:interaction
 npm run test:terminal-browsing
 npm run test:terminal-regressions
 npm run test:shell-input
+npm run test:markdown-tables
 npm run test:agent-view
 npm run test:mobile-experience
 npm run test:mobile-header

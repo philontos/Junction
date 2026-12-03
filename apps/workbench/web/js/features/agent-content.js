@@ -12,12 +12,13 @@ export function button(text, action, className = "sec") {
 export const deliveryLabel = state => ({ pending: "发送中…", delivered: "已送达", failed: "未发送", unknown: "结果待确认" }[state] || "");
 export const runLabel = state => ({ active: "执行中", idle: "就绪", systemError: "执行异常", notLoaded: "未加载", connecting: "连接中" }[state] || state || "—");
 
-function textBlock(text, code = false) {
+function textBlock(text, code = false, tablePositions = null) {
   if (code) return element('pre', 'rd-out rd-blkbody', text);
-  const node = markdown(text); node.classList.add('rd-text', 'ag-text'); return node;
+  const node = markdown(text, tablePositions); node.classList.add('rd-text', 'ag-text'); return node;
 }
 function contentField(s, row, field, code) {
-  const section = element("div"), text = row[field] || "", output = textBlock(text, code);
+  const positions = ((row.tablePositions ||= {})[field] ||= []);
+  const section = element("div"), text = row[field] || "", output = textBlock(text, code, positions);
   section.append(output);
   if ((row[field + "Length"] || 0) > text.length) {
     const more = button(`继续读取（已显示 ${text.length.toLocaleString()} 字符）`, async () => {
@@ -28,7 +29,7 @@ function contentField(s, row, field, code) {
         const result = await s.channel.request("detail", { id: row.id, turnId: row.turnId, field, offset: 0 });
         row[field] = result.text; row[field + "Length"] = result.total; row.context = updateContextFields(row.context, row.text, row.detail || ""); row.version++;
         let offset = result.text.length;
-        output.replaceWith(textBlock(result.text, code));
+        output.replaceWith(textBlock(result.text, code, positions));
         const next = button("继续读取", async () => {
           next.disabled = true;
           try {

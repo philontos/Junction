@@ -1,4 +1,5 @@
 // Shared inert Markdown rendering for live messages and archived Context.
+import { tableHeader, tableRow } from "../core/markdown-table.js";
 function el(tag, text, cls) { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; }
 function inline(parent, text) {
   // Deliberately small Markdown subset, built without innerHTML. No HTML, images,
@@ -18,9 +19,9 @@ function inline(parent, text) {
   }
   parent.append(document.createTextNode(text.slice(offset)));
 }
-export function markdown(text) {
+export function markdown(text, tablePositions = null) {
   const body = el("div", null, "jx-prose"), lines = String(text || "").replaceAll("\r\n", "\n").split("\n");
-  let i = 0;
+  let i = 0, tableIndex = 0;
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
@@ -52,8 +53,43 @@ export function markdown(text) {
       const block = el("blockquote"); inline(block, quote.join("\n")); body.append(block); continue;
     }
     if (/^\s*(?:---+|\*\*\*+)\s*$/.test(line)) { body.append(el("hr")); i++; continue; }
+    const header = tableHeader(line, lines[i + 1]);
+    if (header) {
+      const frame = el("div", null, "jx-table-scroll"), table = el("table", null, "jx-table");
+      frame.tabIndex = 0; frame.setAttribute("role", "region");
+      frame.setAttribute("aria-label", globalThis.I18N?.lang === "en" ? "Table" : "表格");
+      table.style.setProperty("--table-columns", header.cells.length);
+      const addRow = (parent, cells, tag) => {
+        const row = el("tr");
+        header.cells.forEach((_, column) => {
+          const cell = el(tag); cell.style.textAlign = header.align[column];
+          if (tag === "th") cell.scope = "col";
+          inline(cell, cells[column] || ""); row.append(cell);
+        });
+        parent.append(row);
+      };
+      const head = el("thead"), rows = el("tbody"); addRow(head, header.cells, "th"); i += 2;
+      let cells;
+      while (i < lines.length && (cells = tableRow(lines[i]))) { addRow(rows, cells, "td"); i++; }
+      table.append(head, rows); frame.append(table); body.append(frame);
+      const key = tableIndex++;
+      if (tablePositions) {
+        frame.addEventListener("scroll", () => { tablePositions[key] = frame.scrollLeft; }, { passive: true });
+        const position = tablePositions[key];
+        if (position) {
+          // Restore after mounting, before paint, including streamed row updates.
+          const restore = new ResizeObserver(() => {
+            if (frame.isConnected) frame.scrollLeft = position;
+            restore.disconnect();
+          });
+          restore.observe(frame);
+        }
+      }
+      continue;
+    }
     const paragraph = [line]; i++;
-    while (i < lines.length && lines[i].trim() && !/^\s*(?:#{1,6}\s|`{3}|~{3}|>|[-*+]\s|\d+[.)]\s)/.test(lines[i])) paragraph.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !/^\s*(?:#{1,6}\s|`{3}|~{3}|>|[-*+]\s|\d+[.)]\s)/.test(lines[i])
+      && !tableHeader(lines[i], lines[i + 1])) paragraph.push(lines[i++]);
     const p = el("p"); inline(p, paragraph.join("\n")); body.append(p);
   }
   return body;
