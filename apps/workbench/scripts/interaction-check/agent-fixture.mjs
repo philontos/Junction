@@ -33,7 +33,7 @@ export function createAgentFixture(tasks, latency, writes) {
             if (frame.operation === "history") {
               const end = frame.args.cursor == null ? s.items.length : Number(frame.args.cursor), start = Math.max(0, end - 48);
               result = { items: s.items.slice(start, end).map(preview), cursor: start ? String(start) : null };
-            } else if (frame.operation === "status") result = { ...s.state, agent: "Codex", cwd: "/fixture/task-" + id, nextModel: s.selection, usage: null };
+            } else if (frame.operation === "status") result = { ...s.state, agent: "Codex", cwd: "/fixture/task-" + id, nextModel: s.selection, usage: s.usage || null };
             else if (frame.operation === "detail") {
               const item = s.items.find(item => item.id === frame.args.id), text = item?.[frame.args.field] || "";
               result = { text: text.slice(frame.args.offset, frame.args.offset + 64000), total: text.length, offset: frame.args.offset };
@@ -65,6 +65,7 @@ export function createAgentFixture(tasks, latency, writes) {
     },
     interaction(id, interaction) { session(id).interactions.set(interaction.id, interaction); broadcast(id, { type: "interaction", interaction }); },
     active(id) { const s = session(id); s.state.status = "active"; s.state.turnId = "latest"; broadcast(id, { type: "state", state: s.state }); },
+    usage(id, usage) { session(id).usage = usage; },
     drop() { drop = true; },
   };
 }

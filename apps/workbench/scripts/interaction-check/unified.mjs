@@ -27,7 +27,7 @@ try {
   assert.match(await cdp.evaluate(`document.querySelector('.ag-panel:not([hidden])').textContent`), /读取状态中/);
   await wait(`document.querySelector('.ag-panel').textContent.includes('/fixture/task-48')`);
   assert.equal(test.writes.length, before, '/status is a read, never a model message');
-  await cdp.evaluate(`document.querySelector('.ag-panel > button').click();true`);
+  await cdp.evaluate(`document.querySelector('[aria-label="关闭状态"]').click();true`);
   await type('/model'); await clickSend();
   const start = Date.now();
   await cdp.evaluate(`document.getElementById('ti-field').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));true`);
@@ -38,7 +38,9 @@ try {
   await wait(`document.querySelector('.ag-menu').textContent.includes('推理强度')`);
   await cdp.evaluate(`document.querySelectorAll('.ag-menu button')[1].click();true`);
   await until(() => test.writes.some(w => w.operation === 'model'));
-  await wait(`document.querySelector('.ag-toolbar').textContent.includes('model-b')`);
+  await type('/status'); await clickSend();
+  await wait(`document.querySelector('.ag-status').textContent.includes('model-b')`);
+  await cdp.evaluate(`document.querySelector('[aria-label="关闭状态"]').click();true`);
   assert.deepEqual(test.writes.find(w=>w.operation==='model').args,{model:'model-b',effort:'high'});
   await type('/not-integrated'); await clickSend();
   assert.equal(await cdp.evaluate(`document.getElementById('ti-field').value`), '/not-integrated');

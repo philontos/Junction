@@ -6,7 +6,7 @@ import { readingTarget } from "../core/reading-target.js";
 import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, uploadDraftImage, agentTarget } from "./terminal.js";
 import { createImageDrafts, clipboardImages } from "../core/image-drafts.js";
 import { openReading, closeReading, disposeReading, refreshReading, reflectReceipt, scrollReadingToBottom } from "./reading.js";
-import { initAgentViews, openAgentView, closeAgentView, disposeAgentView, agentState, agentDraftChanged, agentKey, submitAgent } from "./agent-view.js";
+import { initAgentViews, openAgentView, closeAgentView, disposeAgentView, agentState, agentDraftChanged, agentKey, submitAgent, stopAgent } from "./agent-view.js";
 
 const tasks = new Map();
 let active = null, field, status, recovery, keyButtons = [];
@@ -28,7 +28,16 @@ function capture() {
 function grow() {
   field.style.height = "auto";
   field.style.height = Math.min(160, field.scrollHeight) + "px";
-  $("ti-send").disabled = (!field.value.trim() && !images.items(active).length) || !images.ready(active);
+  paintAction();
+}
+function paintAction() {
+  const button = $("ti-send"), hasDraft = !!(field.value.trim() || images.items(active).length);
+  const current = active !== null && get(active).unified ? agentState(active) : null;
+  const stop = current?.running && !hasDraft, key = stop ? "m.stop" : "m.send";
+  button.dataset.action = stop ? "stop" : "send"; button.dataset.i18n = key;
+  button.textContent = I18N.t(key);
+  button.setAttribute("aria-label", I18N.t(stop && current.stopping ? "m.stopping" : key));
+  button.disabled = stop ? !current.connected || current.stopping : !hasDraft || !images.ready(active);
 }
 function paintImages() {
   const container = $("ti-images"), id = active;
@@ -51,6 +60,7 @@ function paintImages() {
 }
 function paintStatus() {
   if (!status || active === null) return;
+  paintAction();
   const state = get(active), transport = interactionState(active);
   if (state.unified) {
     const current = agentState(active), issue = state.recovery.values().next().value;
@@ -222,7 +232,12 @@ export function initTaskView() {
       event.preventDefault(); sendKey(event.key === "ArrowUp" ? "up" : "down");
     }
   });
-  $("ti-send").addEventListener("click", () => submit());
+  $("ti-send").addEventListener("click", event => {
+    if (event.detail > 1) return; // A send double-click must not become a stop.
+    paintAction();
+    if ($("ti-send").dataset.action === "stop") stopAgent(active);
+    else submit();
+  });
   recovery.addEventListener("click", () => {
     if (active === null) return;
     const state = get(active), item = state.recovery.entries().next().value;

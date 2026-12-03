@@ -28,6 +28,8 @@
     "test:terminal-regressions": "node --import tsx apps/workbench/scripts/interaction-check/draft-fixes.mjs",
     "test:agent-view": "node --import tsx apps/workbench/scripts/interaction-check/unified.mjs",
     "test:mobile-experience": "node --import tsx apps/workbench/scripts/interaction-check/mobile-experience.mjs",
+    "test:history-stability": "node --import tsx apps/workbench/scripts/interaction-check/history-stability.mjs",
+    "test:agent-presentation": "node --import tsx apps/workbench/scripts/interaction-check/agent-presentation.mjs",
     "test:agent-native": "node --import tsx apps/workbench/scripts/interaction-check/native-agent.mjs"
   }
 }

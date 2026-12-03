@@ -46,9 +46,9 @@ npm run dev
 
 升级节点后新建的 Codex 任务使用统一会话界面：输入、滚动、框选、复制和菜单导航都由浏览器处理，消息、图片、执行和确认异步发送到任务所属设备。启动时记录确切的 App Server 地址和 thread ID，网页与原终端共用该会话。已运行的旧任务保持原入口，停止后恢复时可接入；旧版 CLI 或不支持分页的历史继续使用原终端。原始 JSONL 不被重写；历史按页读取，长工具输出可继续读取，未知内容类型保留详情。已验证 Codex CLI 0.157.1，以及 CLI 0.157.1 / App Server 0.172.0 的组合。
 
-在同一输入框输入 `/` 可选择 `/model`、`/status`、`/compact`、`/review`、`/stop`、`/help`。模型目录来自当前 Codex；模型与推理强度选择用于下一轮，正在执行时提交的消息使用原生 steer，不偷偷重启或切换当前执行。`/status` 读取真实会话状态，尚未收到的用量明确标为无统计。审批、提问和简单 MCP 表单直接在会话内处理。未接入的指令或参数明确提示，不会误发给模型；复杂原生交互会标注尚未适配。断线只查询操作回执，不自动重放；未确认消息可恢复草稿。浏览器草稿、阅读位置保留在内存中，模型选择只保存于所属节点的任务目录。
+在同一输入框输入 `/` 可选择 `/model`、`/status`、`/compact`、`/review`、`/stop`、`/help`，不再额外显示命令与模型工具栏。输入区只有输入框和一个操作按钮：有草稿时发送，执行中且草稿为空时停止；空白回车不会停止执行。模型目录来自当前 Codex；模型与推理强度选择用于下一轮，正在执行时提交的消息使用原生 steer，不偷偷重启或切换当前执行。`/status` 分区显示会话与模型、上下文占用、最近一次和累计 Token 用量，原始数据折叠保留。上下文比例按最近一次用量估算，尚未收到的统计显示为未知，不当作零。审批、提问和简单 MCP 表单直接在会话内处理。未接入的指令或参数明确提示，不会误发给模型；复杂原生交互会标注尚未适配。断线只查询操作回执，不自动重放；未确认消息可恢复草稿。浏览器草稿、阅读位置保留在内存中，模型选择只保存于所属节点的任务目录。
 
-会话和阅读视图只在停留于底部时跟随新输出，向上滚动或滑动立即停止跟随。发送新消息、主动滚到底部或点击 `↓` 恢复跟随；编辑草稿、键盘缩放、切换页面和延迟回执不会把正在阅读历史的用户拉到底部。工具与思考卡片共用固定的单行标题栏，标题和命令预览超长时显示省略号，状态保留独立位置；展开内容在同一个限高区域内滚动，流式更新保留内部阅读位置。
+会话和阅读视图只在停留于底部时跟随新输出，向上滚动或滑动立即停止跟随。发送新消息、主动滚到底部或点击 `↓` 恢复跟随；编辑草稿、键盘缩放、切换页面和延迟回执不会把正在阅读历史的用户拉到底部。虚拟列表在同一帧测量新挂载行、更新占位并保持可见消息的位置，静态浏览历史也不因高度估算反复跳动。工具与思考卡片共用固定的单行标题栏，标题和命令预览超长时显示省略号，状态保留独立位置；展开内容在同一个限高区域内滚动，流式更新保留内部阅读位置。未提供可显示正文的思考事件保留在会话模型中，不渲染空卡片；之后收到正文仍会正常展示。
 
 Claude、Pi、普通 shell、旧节点和 SSH 聚合视图保留原始终端。实时与阅读模式共用底部的本地输入框：打字、删除、光标移动和中文输入都在浏览器完成，提交后才异步发送整段文本。桌面 Enter 发送、Shift+Enter 换行；等待期间可以继续编辑下一条草稿。其 `/model` 仍由远端程序处理，空输入框的方向键、Enter 和快捷键行可以操作原始菜单。终端实例和已有画面在任务切换时保留，网络返回不会抢走输入框焦点。提交后的回显和选择生效仍有网络延迟；直接点击 xterm 输入也仍走原始按键链路。
 
@@ -111,12 +111,14 @@ npm run test:terminal-browsing
 npm run test:terminal-regressions
 npm run test:agent-view
 npm run test:mobile-experience
+npm run test:history-stability
+npm run test:agent-presentation
 npm run build
 ```
 
 构建产生 `dist/node.tar.gz`、`dist/junction.tar.gz`、SHA-256 和共同的源提交号。分别用于节点/云端网关与 Context 服务，无需把 Python 服务安装到每个节点。
 
-`test:interaction`、`test:terminal-browsing`、`test:terminal-regressions`、`test:agent-view` 和 `test:mobile-experience` 使用临时 Chrome 配置、模拟任务与内存数据验证弱网交互，不启动 Agent 或 tmux。移动端体验检查覆盖触摸滚动、持续输出、键盘缩放、发送后跟随和不同屏宽的卡片布局。需要 Chrome，可通过 `CHROME_BIN` 指定路径；`INTERACTION_LATENCY_MS=1500` 可模拟更高延迟。截图保存在 Git 忽略的 `.local/interaction-check/`。
+`test:interaction`、`test:terminal-browsing`、`test:terminal-regressions`、`test:agent-view`、`test:mobile-experience`、`test:history-stability` 和 `test:agent-presentation` 使用临时 Chrome 配置、模拟任务与内存数据，不启动 Agent 或 tmux。移动端体验检查覆盖触摸滚动、持续输出、键盘缩放、发送后跟随和不同屏宽的卡片布局。历史稳定性检查在没有新输出时，用 PC 滚轮和移动端触摸跨越未测量的历史行，逐帧检查文字不反向跳动。展示检查覆盖空思考事件、延迟摘要、发送/停止按钮和结构化状态面板。需要 Chrome，可通过 `CHROME_BIN` 指定路径；`INTERACTION_LATENCY_MS=1500` 可模拟更高延迟。截图保存在 Git 忽略的 `.local/interaction-check/`。
 
 - [部署与升级](deploy/README.md)
 - [架构与依赖方向](docs/architecture.md)
