@@ -438,6 +438,8 @@
       // mobile (touch layout: master-detail views + quick-input bar)
       "m.back": "返回列表",
       "m.send": "发送",
+      "m.stop": "停止",
+      "m.stopping": "停止中…",
       "m.inputPh": "输入消息…",
       "interaction.connecting": "连接中…",
       "interaction.pending": "等待远端…",
@@ -862,6 +864,8 @@
       // mobile (touch layout: master-detail views + quick-input bar)
       "m.back": "Back to list",
       "m.send": "Send",
+      "m.stop": "Stop",
+      "m.stopping": "Stopping…",
       "m.inputPh": "Write a message…",
       "interaction.connecting": "Connecting…",
       "interaction.pending": "Awaiting remote…",

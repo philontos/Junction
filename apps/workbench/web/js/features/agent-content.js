@@ -53,6 +53,13 @@ function contentField(s, row, field, code) {
   return section;
 }
 
+export function hasAgentContent(row) {
+  // Reasoning events can carry no public text. Keep them in the channel model
+  // so later deltas can fill them, but don't render empty expandable cards.
+  return row.kind !== "thinking" || !!((row.text || "").trim() || (row.detail || "").trim()
+    || row.textLength > (row.text || "").length || row.detailLength > (row.detail || "").length || row.images?.length);
+}
+
 export function renderAgentRow(s, row) {
   const node = element("article", "rd-row ag-row"); node.dataset.item = row.id;
   if (row.kind === "user" || row.kind === "assistant") {
@@ -156,16 +163,4 @@ export function interactionForm(s, interaction) {
     feedback.textContent = command.error || (command.state === "delivered" ? "已提交，等待确认…" : deliveryLabel(command.state));
     if (command.state === "failed") controls.forEach(control => control.disabled = false);
   } };
-}
-
-export function statusContent(data) {
-  const node = element("dl", "ag-status-grid");
-  const values = [
-    ["Agent", data.agent], ["状态", runLabel(data.status)], ["当前模型", data.model], ["推理强度", data.effort],
-    ["下一轮模型", data.nextModel ? `${data.nextModel.model} · ${data.nextModel.effort || "默认"}` : "沿用当前模型"],
-    ["工作目录", data.cwd], ["会话", data.threadId],
-    ["Token 用量", data.usage ? JSON.stringify(data.usage, null, 2) : "尚无用量统计"],
-  ];
-  for (const [label, value] of values) node.append(element("dt", "", label), element("dd", "", String(value ?? "—")));
-  return node;
 }

@@ -2,19 +2,15 @@ import { $, nodePath } from "../core/dom.js";
 import { createAgentChannel, AGENT_PROTOCOL } from "../core/agent-channel.js";
 import { createTranscriptView } from "./transcript-view.js";
 import { createAgentMenu } from "./agent-menu.js";
-import { button, element, interactionForm, renderAgentRow, statusContent, runLabel } from "./agent-content.js";
+import { button, element, interactionForm, renderAgentRow, hasAgentContent, runLabel } from "./agent-content.js";
+import { statusContent } from "./agent-status.js";
 
 const sessions = new Map();
-let active = null, mount, menu, toolbar, modelButton, stopButton, field, hooks = {};
+let active = null, mount, menu, field, hooks = {};
 export function initAgentViews(callbacks) {
   hooks = callbacks; field = $("ti-field");
   mount = element("div", "ag-mount"); mount.id = "agent-view"; $("term").before(mount);
-  toolbar = element("div", "ag-toolbar"); $("term-input").prepend(toolbar);
   menu = createAgentMenu($("term-input"), field);
-  modelButton = button("模型", () => showModels(active));
-  stopButton = button("停止", () => active?.channel.command("interrupt", {}));
-  const commands = button("/", () => showCommands(active, "")); commands.setAttribute("aria-label", "可用指令");
-  toolbar.append(commands, modelButton, stopButton);
   window.addEventListener("online", () => { for (const s of sessions.values()) disconnect(s); if (active) connect(active); });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") { for (const s of sessions.values()) disconnect(s); }
@@ -51,7 +47,7 @@ function schedule(s) {
 }
 function paint(s) {
   const state = s.channel.state;
-  if (s.contentDirty) { s.contentDirty = false; s.view.update(state.rows); }
+  if (s.contentDirty) { s.contentDirty = false; s.view.update(state.rows.filter(hasAgentContent)); }
   s.historyButton.hidden = !state.cursor;
   s.historyButton.disabled = state.loading; s.historyButton.textContent = state.loading ? "读取中…" : "加载更早的内容";
   s.note.textContent = state.error || (!state.connected ? "正在连接会话…" : !state.loaded ? "正在读取会话…" : !state.rows.length ? "会话已连接，可以开始输入。" : "");
@@ -62,14 +58,6 @@ function paint(s) {
     s.interactionNodes.get(id).update();
   }
   if (s === active) {
-    const selection = state.selection || state.runtime;
-    const next = state.selection && (selection.model !== state.runtime?.model || selection.effort !== state.runtime?.effort);
-    modelButton.textContent = (selection?.model || "选择模型") + (selection?.effort ? " · " + selection.effort : "") + (next ? " · 下一轮" : "");
-    modelButton.title = "选择下一轮使用的模型和推理强度";
-    modelButton.disabled = !state.models.length;
-    stopButton.hidden = state.runtime?.status !== "active";
-    stopButton.disabled = !state.connected || [...s.channel.commands.values()].some(c => c.operation === "interrupt" && c.state === "pending");
-    stopButton.textContent = stopButton.disabled ? "停止中…" : "停止";
     hooks.change?.(s.id);
   }
 }
@@ -138,7 +126,13 @@ export function disposeAgentView(id) {
 export function agentState(id) {
   const s = sessions.get(id), state = s?.channel.state;
   return { connected: !!state?.connected, error: state?.error || "", pending: [...(s?.channel.commands.values() || [])].filter(c => c.state === "pending").length,
-    running: state?.runtime?.status === "active", label: runLabel(state?.runtime?.status) };
+    running: state?.runtime?.status === "active", label: runLabel(state?.runtime?.status),
+    stopping: [...(s?.channel.commands.values() || [])].some(c => c.operation === "interrupt" && c.state === "pending") };
+}
+export function stopAgent(id) {
+  const s = sessions.get(id), state = agentState(id);
+  if (!s || !state.connected || !state.running || state.stopping) return null;
+  return s.channel.command("interrupt", {});
 }
 function showCommands(s, query) {
   if (!s) return;
@@ -158,11 +152,18 @@ function runCommand(s, command) {
   menu.hide();
   if (command.kind === "model") { showModels(s); return true; }
   if (command.kind === "help") { showCommands(s, ""); return true; }
+  if (command.kind === "interrupt") return !!stopAgent(s.id);
   if (command.kind === "status") {
     s.panel.hidden = false;
-    const body = element("div", "", "读取状态中…"), close = button("×", () => { s.panel.hidden = true; }); close.title = "关闭状态";
-    s.panel.replaceChildren(close, element("strong", "", "会话状态"), body);
-    const read = () => s.channel.request("status").then(data => body.replaceChildren(statusContent(data))).catch(error => body.replaceChildren(element("span", "", error.message), button("重试", read)));
+    const body = element("div", "", "读取状态中…"), close = button("×", () => { s.panel.hidden = true; }); close.setAttribute("aria-label", "关闭状态");
+    const header = element("div", "ag-panel-header"), refresh = button("刷新", () => void read());
+    header.append(element("strong", "", "会话状态"), refresh, close); s.panel.replaceChildren(header, body);
+    const read = async () => {
+      refresh.disabled = true; body.setAttribute("aria-busy", "true");
+      try { body.replaceChildren(statusContent(await s.channel.request("status"))); }
+      catch (error) { body.replaceChildren(element("span", "", error.message), button("重试", () => void read())); }
+      finally { refresh.disabled = false; body.removeAttribute("aria-busy"); }
+    };
     void read(); return true;
   }
   return !!s.channel.command(command.kind, {});
@@ -177,7 +178,7 @@ export function agentKey(event) {
   if (!active) return false;
   if (menu.key(event)) return true;
   if (event.ctrlKey && event.key.toLowerCase() === "c" && field.selectionStart === field.selectionEnd) {
-    event.preventDefault(); active.channel.command("interrupt", {}); return true;
+    event.preventDefault(); stopAgent(active.id); return true;
   }
   return false;
 }
