@@ -109,6 +109,11 @@ export function registerJunctionRoutes(app: Express) {
     if (typeof req.query.cursor === "string") q.set("cursor", req.query.cursor);
     res.json(await clientFor(req).request(`/v1/contexts?${q}`));
   }));
+  app.delete("/api/junction/contexts/:cid", wrap(async (req, res) => {
+    revisionPath(req.params.cid, req.params.cid);
+    await clientFor(req).request(`/v1/contexts/${req.params.cid}`, { method: "DELETE" });
+    res.status(204).end();
+  }));
   app.get("/api/junction/contexts/:cid/revisions", wrap(async (req, res) => {
     revisionPath(req.params.cid, req.params.cid);
     const q = new URLSearchParams({ limit: "20", shared_only: "true" });

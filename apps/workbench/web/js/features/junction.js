@@ -13,6 +13,7 @@ const L = (zh, en) => I18N.lang === "zh" ? zh : en;
 let hooks, status, listCursor, generation = 0, listRequest = 0, activeShare = null, shareDismissTimer;
 let selectedContext = null, launchingContext = false, connectingJunction = false;
 let listController, listItems = [], listReady = false, listScope = 'all';
+const deletedContexts = new Set(), deletingContexts = new Set();
 let settings = {};
 let continuationReferences;
 const call = (url, options = {}) => settings.request ? settings.request(url, options) : api("/api/junction" + url, options);
@@ -27,6 +28,21 @@ function field(label, input) { const f = el("label", undefined, "jx-field"); f.a
 function textInput(value = "", placeholder = "") { const input = el("input"); input.value = value; input.placeholder = placeholder; return input; }
 function note(text) { return el("p", text, "jx-note"); }
 const contextOwner = meta => meta.owner_name || meta.owner_id || L("未记录", "Not recorded");
+const ownsContext = meta => !!meta.owner_id && meta.owner_id === (settings.userId || status?.user_id);
+async function deleteContext(meta) {
+  if (!ownsContext(meta) || deletingContexts.has(meta.id)) return;
+  if (!confirm(L(`删除「${contextCopy(meta).title}」？\n所有云端版本及共享访问将被删除，无法恢复。原设备上的任务和文件会保留。`,
+    `Delete “${contextCopy(meta).title}”?\nAll cloud versions and shared access will be deleted. This cannot be undone. Tasks and files on the original device are kept.`))) return;
+  clearError('jx-error'); deletingContexts.add(meta.id);
+  try {
+    await call(`/contexts/${encodeURIComponent(meta.id)}`, { method: 'DELETE' });
+    deletedContexts.add(meta.id);
+    listItems = listItems.filter(item => item.id !== meta.id);
+    saveCardCache(); renderContextList();
+    toast(L('Context 已删除', 'Context deleted'), 'success');
+    ($('jx-list').querySelector('.jx-card') || $('jx-refresh')).focus({ preventScroll: true });
+  } finally { deletingContexts.delete(meta.id); }
+}
 function contextCopy(meta) {
   const overview = meta.revision.normalized?.extensions?.["junction.overview/1"];
   return { title: overview?.title || meta.title, summary: overview?.summary || "" };
@@ -197,7 +213,7 @@ function renderContextList() {
   for (const item of matches) {
     const r = item.revision, workspace = r.normalized?.extensions?.["switchyard.workspace/1"] || r.normalized?.extensions?.["switchyard.capture/1"];
     const copy = contextCopy(item);
-    const version = JSON.stringify([I18N.lang, r.id, copy, r.provider, contextOwner(item), workspace?.repo_name, workspace?.branch]);
+    const version = JSON.stringify([I18N.lang, r.id, copy, r.provider, contextOwner(item), ownsContext(item), workspace?.repo_name, workspace?.branch]);
     const previous = existing.get(item.id);
     if (previous?.dataset.version === version) { previous.querySelector('.jx-card').contextMeta = item; cards.push(previous); continue; }
     const group = el("div", undefined, "jx-context-card");
@@ -216,6 +232,15 @@ function renderContextList() {
       cardFact("branch", workspace?.branch || L("分支未记录", "Branch not recorded")),
       cardFact("owner", contextOwner(item)));
     card.append(footer); group.append(card);
+    if (ownsContext(item)) {
+      group.classList.add('is-owned');
+      const remove = button('', () => deleteContext(card.contextMeta), 'jx-context-delete');
+      const label = `${L('删除 Context', 'Delete Context')}: ${copy.title}`;
+      remove.title = label; remove.setAttribute('aria-label', label);
+      remove.disabled = deletingContexts.has(item.id);
+      const icon = el('span', undefined, 'j-icon'); icon.dataset.icon = 'trash'; icon.setAttribute('aria-hidden', 'true');
+      remove.append(icon); group.append(remove);
+    }
     cards.push(group);
     if (listReady) window.PageLoad.fade(group);
   }
@@ -272,7 +297,8 @@ async function loadList(append = false) {
     ]);
     if (request !== listRequest) return;
     status = currentStatus;
-    listItems = [...new Map([...(append ? listItems : []), ...page.items].map(item => [item.id, item])).values()];
+    listItems = [...new Map([...(append ? listItems : []), ...page.items].map(item => [item.id, item])).values()]
+      .filter(item => !deletedContexts.has(item.id));
     listCursor = page.next_cursor; listReady = true;
     saveCardCache();
     renderContextList();

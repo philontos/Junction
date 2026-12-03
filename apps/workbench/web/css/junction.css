@@ -68,7 +68,12 @@
 .jx-card { display: block; width: 100%; text-align: left; border: 1px solid var(--border); border-radius: 9px; padding: 14px; margin-bottom: 9px; background: var(--surface-2); color: var(--text); }
 .jx-card:hover, .jx-card:focus-visible { border-color: var(--accent); background: var(--surface-3); }
 .jx-card strong { font-size: 13px; font-weight: 600; display: block; line-height: 1.5; overflow-wrap: anywhere; }
-.jx-context-card { min-width: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface-2); transition: border-color .15s, box-shadow .15s; }
+.jx-context-card { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface-2); transition: border-color .15s, box-shadow .15s; }
+.jx-context-card.is-owned .jx-card-footer { padding-right: 34px; }
+.jx-context-delete { position: absolute; right: 4px; bottom: 3px; width: 44px; height: 44px; padding: 0; margin: 0;
+  display: flex; align-items: center; justify-content: center; background: transparent; border: 0; color: var(--faint); }
+.jx-context-delete:hover, .jx-context-delete:active { color: var(--red-text); background: color-mix(in srgb, var(--red) 8%, transparent); }
+.jx-context-delete .j-icon { --icon-size: 16px; }
 .jx-context-card .jx-card { display: flex; flex-direction: column; gap: 10px; height: 156px; box-sizing: border-box; padding: 18px; border: 0; border-radius: 0; margin: 0; cursor: pointer; }
 .jx-card-heading { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
 .jx-context-card .jx-card strong { flex: 1; min-width: 0; font-size: 15px; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

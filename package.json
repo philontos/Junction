@@ -31,6 +31,7 @@
     "test:history-stability": "node --import tsx apps/workbench/scripts/interaction-check/history-stability.mjs",
     "test:auto-history": "node --import tsx apps/workbench/scripts/interaction-check/auto-history.mjs",
     "test:mobile-header": "node --import tsx apps/workbench/scripts/interaction-check/mobile-header.mjs",
+    "test:context-management": "node --import tsx apps/workbench/scripts/interaction-check/context-management.mjs",
     "test:workbench-preload": "node --import tsx apps/workbench/scripts/interaction-check/workbench-preload.mjs",
     "test:disclosure-stability": "node --import tsx apps/workbench/scripts/interaction-check/disclosure-stability.mjs",
     "test:mobile-keyboard": "node --import tsx apps/workbench/scripts/interaction-check/mobile-keyboard.mjs",

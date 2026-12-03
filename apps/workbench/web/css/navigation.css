@@ -36,7 +36,8 @@
 .workspace-initial[hidden], .workspace-surfaces[data-view=contexts] .workspace-initial { display: none; }
 .workspace-surfaces[data-loading=true] > .wrap { visibility: hidden; }
 
-/* A single mobile row leaves the full width to tasks and Context cards. */
+/* Mobile top bar selects a device; bottom tabs switch primary surfaces. */
+.mobile-nav-label { display: none; }
 .app-menu { display: none; }
 .header-menu-backdrop { position: fixed; inset: 0; z-index: 79;
   background: rgb(26 22 19 / 24%); touch-action: none; overscroll-behavior: none; }
@@ -50,14 +51,18 @@
   .mobile .grp-act, .mobile .grp-toggle { width: 44px; height: 44px; min-height: 44px; }
   header.compact-header { position: relative; flex-wrap: nowrap; gap: 6px; min-height: 56px; background: var(--bg);
     padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); }
-  header.compact-header:has(.primary-nav:not([hidden])) > .brand,
+  header.compact-header:has(> .cloud-switcher:not([hidden])) > .brand,
   header.compact-header > .header-spacer,
   header.compact-header > .header-actions { display: none; }
-  header.compact-header > .primary-nav { flex: none; flex-direction: row; align-items: center; gap: 2px;
-    padding: 0; border: 0; background: none; }
-  header.compact-header .primary-nav a { flex: none; min-height: 44px; padding: 0 8px;
-    border-radius: 8px; font-size: 13px; line-height: 1; }
-  header.compact-header .primary-nav .j-icon { display: none; }
+  .primary-nav.mobile-tabs { flex: none; flex-direction: row; align-items: stretch; gap: 4px; width: 100%;
+    padding: 4px max(12px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    border: 0; border-top: 1px solid var(--border); background: var(--bg); }
+  .primary-nav.mobile-tabs a { flex: 1; min-width: 0; min-height: 48px; padding: 4px 12px; gap: 3px;
+    border: 0; border-radius: 8px; font-size: 11px; line-height: 1.2; }
+  .primary-nav.mobile-tabs .j-icon { --icon-size: 21px; }
+  .primary-nav.mobile-tabs .mobile-nav-label { display: inline; }
+  .primary-nav.mobile-tabs #workbench-nav > .primary-nav-label { display: none; }
+  body.view-terminal > .primary-nav.mobile-tabs { display: none; }
   header.compact-header > .cloud-switcher { flex: 1 1 0; order: 0; min-width: 0; max-width: none; }
   header.compact-header .cloud-current { min-height: 44px; padding: 6px 8px; gap: 6px; }
   header.compact-header #cloud-current-ssh { display: none; }

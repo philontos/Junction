@@ -1,5 +1,5 @@
 // Transient, app-wide user feedback: toast notifications + the global loading
-// overlay. No state beyond the DOM nodes already present in index.html.
+// overlay. The portal shares notifications without requiring workbench markup.
 import { $ } from "./dom.js";
 
 // ---- toast ----
@@ -7,7 +7,13 @@ export function toast(msg, type = "info", ms = 3500) {
   const el = document.createElement("div");
   el.className = "toast " + type;
   el.textContent = msg;
-  $("toasts").appendChild(el);
+  let container = $("toasts");
+  if (!container) {
+    container = document.createElement('div'); container.id = 'toasts';
+    container.setAttribute('role', 'status'); container.setAttribute('aria-live', 'polite');
+    document.body.append(container);
+  }
+  container.appendChild(el);
   const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 250); };
   el.addEventListener("click", close);
   setTimeout(close, ms);

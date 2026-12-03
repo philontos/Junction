@@ -196,6 +196,11 @@ def create_app(data_dir: str | Path) -> FastAPI:
         """Latest revision visible to the caller. Pin its id for subsequent reads."""
         return app.state.store.get_context(user, context_id)
 
+    @app.delete("/v1/contexts/{context_id}", status_code=204, tags=["contexts"])
+    def delete_context(context_id: str, user: str = Depends(current_user)):
+        app.state.store.delete_context(user, context_id)
+        return Response(status_code=204)
+
     prefix = "/v1/contexts/{context_id}/revisions"
 
     @app.get(prefix, tags=["revisions"])
