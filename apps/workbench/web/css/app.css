@@ -879,9 +879,7 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   body.view-terminal .rail,
   body.view-terminal .list { visibility: hidden; }
 
-  /* term bar: mobile app-style navigation chrome. The taller fixed row avoids the
-     cramped browser-toolbar feel, and the chevron is drawn with CSS instead of a
-     text glyph so it stays visually centered across iOS font metrics. */
+  /* Keep one shared vector chevron in the 44px mobile back target. */
   .termbar {
     min-height: 56px;
     padding: 6px max(10px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
@@ -903,14 +901,7 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
     background: transparent;
     border-color: transparent;
   }
-  #term-back::before {
-    content: "";
-    width: 9px;
-    height: 9px;
-    border-left: 1.8px solid currentColor;
-    border-bottom: 1.8px solid currentColor;
-    transform: translateX(2px) rotate(45deg);
-  }
+  #term-back .j-icon { --icon-size: 20px; }
   #term-back:active { background: var(--surface-2); }
   #term-attach, .term-claude { display: none; }
   #term-title { flex: 1; max-width: none; font-size: 13px; text-align: left; padding-right: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

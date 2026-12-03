@@ -5,6 +5,7 @@ import { HeightIndex } from "../core/height-index.js";
 export function createTranscriptView(viewport, renderRow, followChanged, reachStart = null) {
   let rows = [], index = new HeightIndex(), following = true, scheduled = null, disposed = false;
   let deferredUpdate = null;
+  let disclosureAnchor = null;
   let lastScrollTop = viewport.scrollTop, touchY = null, scrolling = false, settleTimer = null, requestedHead = null;
   const scrollLimit = () => Math.max(0, viewport.scrollHeight - viewport.clientHeight);
   const scrollPosition = () => Math.max(0, Math.min(viewport.scrollTop, scrollLimit()));
@@ -20,7 +21,7 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
     following = value; followChanged(value);
   }
   function readScroll() {
-    if (!viewport.clientHeight) return;
+    if (!viewport.clientHeight || disclosureAnchor) return;
     const next = scrollPosition();
     if (next === lastScrollTop) return;
     // Scroll events also arrive after our own writes, height measurements and
@@ -38,8 +39,10 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
   const mounted = new Map();
   const retired = [];
   const top = document.createElement("div"), body = document.createElement("div"), bottom = document.createElement("div");
-  top.setAttribute("aria-hidden", "true"); bottom.setAttribute("aria-hidden", "true");
-  viewport.append(top, body, bottom);
+  const readingRoom = document.createElement("div"); let room = 0;
+  for (const node of [top, bottom, readingRoom]) node.setAttribute("aria-hidden", "true");
+  viewport.append(top, body, bottom, readingRoom);
+  function keepRoom(height) { room = Math.max(0, height); readingRoom.style.height = room + "px"; }
   // Measurements and spacer changes must happen in the same frame. Deferring
   // a scroll correction from ResizeObserver exposes an estimated-height frame
   // and then a corrected frame on every newly mounted row, even with no output.
@@ -47,7 +50,7 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
     if (entries.some(entry => {
       const i = Number(entry.target.dataset.row);
       return mounted.get(i)?.node === entry.target && Math.abs(index.values[i] - entry.target.getBoundingClientRect().height) > 0.5;
-    })) schedule();
+    })) paint();
   });
   // Keyboard geometry already changed in this frame. Reconcile the reading
   // anchor/bottom before paint; deferring another frame makes the transcript
@@ -65,9 +68,13 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
     // streaming. Selection and copying remain browser operations.
     if (selecting()) return;
     const viewportTop = viewport.getBoundingClientRect().top;
-    const padding = parseFloat(getComputedStyle(viewport).paddingTop) || 0;
+    const style = getComputedStyle(viewport), padding = parseFloat(style.paddingTop) || 0;
     let anchor = null;
-    if (!following) {
+    if (disclosureAnchor) {
+      const i = rows.indexOf(disclosureAnchor.row);
+      if (i !== -1 && mounted.get(i)?.row === disclosureAnchor.row) anchor = { i, ...disclosureAnchor };
+    }
+    if (!following && !anchor) {
       for (const [i, item] of mounted) {
         const rect = item.node.getBoundingClientRect();
         if (item.row === rows[i] && rect.bottom > viewportTop && rect.top < viewportTop + viewport.clientHeight
@@ -97,12 +104,19 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
     top.style.height = index.offset(first) + "px";
     bottom.style.height = Math.max(0, index.total - index.offset(last)) + "px";
     if (following) {
+      if (room) keepRoom(0);
       if (!atBottom()) viewport.scrollTop = viewport.scrollHeight;
     } else if (anchor && mounted.has(anchor.i)) {
       const delta = mounted.get(anchor.i).node.getBoundingClientRect().top - viewportTop - anchor.inset;
+      // Collapsing the last item can remove more content than fits below the
+      // clicked heading. Retain only the space needed to avoid native end-clamp;
+      // it shrinks as the reader scrolls up or more content arrives. Latest clears it.
+      if (room) keepRoom(viewport.scrollTop + delta + viewport.clientHeight
+        - index.total - padding - (parseFloat(style.paddingBottom) || 0));
       if (Math.abs(delta) > 0.5) viewport.scrollTop += delta;
     }
     lastScrollTop = scrollPosition();
+    disclosureAnchor = null;
     // Very tall/short new rows can change the required range. Reconcile once
     // more without leaving measured heights pending in ResizeObserver.
     const visibleOffset = following ? Math.max(0, index.total - viewport.clientHeight) : viewport.scrollTop;
@@ -136,8 +150,22 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
     touchY = next;
   };
   const onTouchEnd = () => { touchY = null; settling(); };
+  const onDisclosure = event => {
+    const summary = event.target.closest?.("summary"), node = summary?.closest("[data-row]");
+    if (!node || !viewport.contains(node) || event.defaultPrevented
+      || event.target.closest("a,button,input,select,textarea")) return;
+    const item = mounted.get(Number(node.dataset.row));
+    if (item?.node !== node) return;
+    // A disclosure is an explicit reading action. Hold its heading, not the
+    // conversation's end, through the native details layout and height update.
+    follow(false);
+    const inset = node.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    disclosureAnchor = { row: item.row, inset, top: node.getBoundingClientRect().top };
+    if (summary.parentElement.open) keepRoom(room + node.getBoundingClientRect().height);
+    schedule();
+  };
   const listeners = { scroll: onScroll, wheel: onWheel, keydown: onKey, touchstart: onTouchStart,
-    touchmove: onTouchMove, touchend: onTouchEnd, touchcancel: onTouchEnd, scrollend: onScrollEnd };
+    touchmove: onTouchMove, touchend: onTouchEnd, touchcancel: onTouchEnd, scrollend: onScrollEnd, click: onDisclosure };
   for (const [event, listener] of Object.entries(listeners)) viewport.addEventListener(event, listener, { passive: true });
   const selectionChanged = () => {
     if (selecting()) return;

@@ -24,8 +24,14 @@ export function transcriptBody(row) {
   body.addEventListener("scroll", () => { row.contentScrollTop = body.scrollTop; }, { passive: true });
   // A streamed item is re-rendered as its version changes. Keep the reader's
   // position inside its output instead of returning to the first line each time.
-  if (row.contentScrollTop) requestAnimationFrame(() => {
-    if (body.isConnected) body.scrollTop = row.contentScrollTop;
-  });
+  if (row.contentScrollTop) {
+    // Restore once mounted and laid out, before paint. A next-frame callback
+    // briefly flashed the beginning of long output on every streamed update.
+    const restore = new ResizeObserver(() => {
+      if (body.isConnected) body.scrollTop = row.contentScrollTop;
+      restore.disconnect();
+    });
+    restore.observe(body);
+  }
   return body;
 }

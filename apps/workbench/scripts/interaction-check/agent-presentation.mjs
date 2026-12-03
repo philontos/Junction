@@ -41,9 +41,14 @@ try {
   await cdp.evaluate("document.querySelector('[data-item=empty-live-summary] summary').click();true");
   await wait("document.querySelector('[data-item=empty-live-summary] pre')?.textContent.includes('随后收到')");
   assert.equal(await cdp.evaluate("document.querySelector('[data-item=public-summary] details').open"), true, 'another summary appearing retains expanded cards');
+  // Opening a disclosure now intentionally pauses following. Resume explicitly
+  // before testing an insertion above a message the reader can actually see.
+  await cdp.evaluate("document.querySelector('.ag-jump').click();true");
+  await pause(100);
   test.agent.item(48, { id: 'reading-anchor', turnId: 'summary-turn', kind: 'assistant', nativeType: 'agentMessage', text: '用于验证阅读位置的长消息。\n'.repeat(80) });
   await wait("document.querySelector('[data-item=reading-anchor]')"); await pause(150);
   await cdp.evaluate("document.querySelector('.ag-scroll').scrollTop-=120;true"); await pause(100);
+  assert.equal(await cdp.evaluate("(() => { const a=document.querySelector('[data-item=reading-anchor]').getBoundingClientRect(),v=document.querySelector('.ag-scroll').getBoundingClientRect();return a.top<v.bottom && a.bottom>v.top; })()"),true);
   const anchorTop = () => cdp.evaluate("document.querySelector('[data-item=reading-anchor]').getBoundingClientRect().top");
   const beforeSummary = await anchorTop();
   test.agent.delta(48, 'empty-summary-1', '延迟收到的摘要');
