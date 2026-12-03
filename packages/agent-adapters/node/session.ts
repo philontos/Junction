@@ -1,6 +1,13 @@
 // Provider-independent interaction contract. Execution and persistence remain
 // on the owning node; adapters never import the workbench database.
+import type { ContextMessage } from './content.js';
+export type AgentCapabilities = Partial<Record<'history' | 'send' | 'interrupt' | 'models' | 'approvals' | 'compact' | 'fork' | 'review', boolean>>;
+export class AgentOperationError extends Error {
+  constructor(message: string, readonly uncertain = false) { super(message); }
+}
 export interface AgentItem {
+  /** Canonical Context content; flat fields below are compatibility previews. */
+  context?: ContextMessage;
   id: string; turnId: string; kind: "user" | "assistant" | "thinking" | "tool" | "notice";
   title?: string; text: string; detail?: string; status?: string; clientId?: string;
   images?: Array<{ path?: string; url?: string }>;
@@ -28,6 +35,7 @@ export type AgentEvent =
   | { type: "notice"; message: string }
   | { type: "offline"; message: string };
 export interface AgentSession {
+  readonly capabilities?: AgentCapabilities;
   readonly commands: Array<{ name: string; description: string; kind: string }>;
   state: AgentState;
   interactions: Map<string, AgentInteraction>;

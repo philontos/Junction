@@ -32,11 +32,12 @@ export function statusContent(data) {
       ? `窗口 ${number(capacity)} tokens · 暂无最近一次用量` : "尚未提供上下文占用统计"));
   }
   node.append(context);
+  if (data.usageScope === "observed_messages") node.append(element("p", "ag-status-note", "用量仅统计本次 Agent 进程已报告的消息，恢复前的用量未计入。"));
 
   if (usage?.last || usage?.total) {
     const table = element("table", "ag-usage-table"), head = element("thead"), headings = element("tr"), body = element("tbody");
     table.append(element("caption", "", "Token 用量"));
-    for (const label of ["项目", "最近一次", "累计"]) { const cell = element("th", "", label); cell.scope = "col"; headings.append(cell); }
+    for (const label of ["项目", "最近一次", data.usageScope === "observed_messages" ? "本次运行累计" : "累计"]) { const cell = element("th", "", label); cell.scope = "col"; headings.append(cell); }
     head.append(headings);
     for (const [key, label] of [["totalTokens", "总量"], ["inputTokens", "输入"], ["cachedInputTokens", "其中缓存读取"],
       ["cacheWrittenInputTokens", "缓存写入"], ["outputTokens", "输出"], ["reasoningOutputTokens", "其中推理"]]) {

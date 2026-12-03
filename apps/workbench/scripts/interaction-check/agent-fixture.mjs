@@ -1,6 +1,6 @@
 // Deterministic protocol peer. No model, user log, filesystem task or tmux runs.
 export function createAgentFixture(tasks, latency, writes) {
-  const sessions = new Map(), clients = new Map(); let drop = false;
+  const sessions = new Map(), clients = new Map(), historyRequests = []; let drop = false, failHistory = false;
   const models = ["model-a", "model-b"].map(id => ({ id, name: id, description: "Fixture model", efforts: ["low", "high"], defaultEffort: "low" }));
   const commands = ["model", "status", "compact", "review", "stop", "help", "btw"].map(name => ({ name, description: name + " fixture", kind: name === "stop" ? "interrupt" : name === "btw" ? "side" : name }));
   function session(id, side = false) {
@@ -16,6 +16,9 @@ export function createAgentFixture(tasks, latency, writes) {
     detail: item.detail?.slice(0, 16000), detailLength: item.detail?.length || 0 });
   function broadcast(id, frame) { for (const client of clients.get(id) || []) client.send(frame); }
   return {
+    historyRequests,
+    replaceHistory(id, items) { session(id).items = items; },
+    failHistory() { failHistory = true; },
     connect(ws, query) {
       const parentId = tasks.find(t => t.session === query.get("session"))?.id, sideId = query.get("side");
       if (sideId && session(parentId).side?.id !== sideId) { ws.close(1008, "unknown side"); return; }
@@ -23,7 +26,7 @@ export function createAgentFixture(tasks, latency, writes) {
       const send = frame => { const timer = setTimeout(() => { if (ws.readyState === 1) ws.send(JSON.stringify(frame)); }, latency / 2); timer.unref(); };
       const client = { ws, send }; if (!clients.has(id)) clients.set(id, new Set()); clients.get(id).add(client);
       send({ type: "hello", protocol: "junction-agent/1" });
-      send({ type: "ready", state: s.state, models, commands: commands.filter(command => !sideId || command.kind !== "side"), selection: s.selection, interactions: [...s.interactions.values()] });
+      send({ type: "ready", state: s.state, models, commands: commands.filter(command => (!sideId || command.kind !== "side") && (tasks.find(t => t.id === parentId)?.agent !== "claude" || !["side", "review"].includes(command.kind))), selection: s.selection, interactions: [...s.interactions.values()] });
       ws.on("close", () => clients.get(id).delete(client));
       ws.on("message", raw => {
         const frame = JSON.parse(String(raw));
@@ -33,6 +36,8 @@ export function createAgentFixture(tasks, latency, writes) {
           if (frame.type === "request") {
             let result;
             if (frame.operation === "history") {
+              historyRequests.push({ id, cursor: frame.args.cursor });
+              if (failHistory) { failHistory = false; send({ type: "response", id: frame.id, error: "历史读取失败，请重试" }); return; }
               const end = frame.args.cursor == null ? s.items.length : Number(frame.args.cursor), start = Math.max(0, end - 48);
               result = { items: s.items.slice(start, end).map(preview), cursor: start ? String(start) : null };
             } else if (frame.operation === "status") result = { ...s.state, agent: "Codex", cwd: "/fixture/task-" + id, nextModel: s.selection, usage: s.usage || null };

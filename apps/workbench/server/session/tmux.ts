@@ -133,12 +133,15 @@ export async function startSession(
   const launch = adapter.launch(finalOpts);
   if (finalOpts.binary) launch[0] = finalOpts.binary;
   const cmd = [...target, "-c", cwd, ...pre, ...launch];
+  let started = false;
   try {
-    await tmux(runner, cmd);
+    await tmux(runner, cmd); started = true;
     await ensureSessionOptions(runner, session);
   } catch (error) {
-    await adapter.stopSession?.(runner, session).catch(() => {});
+    if (!adapter.finishLaunch) await adapter.stopSession?.(runner, session).catch(() => {});
     throw error;
+  } finally {
+    await adapter.finishLaunch?.({ runner, session, cwd, opts: finalOpts }, started);
   }
   if (adapter.initialPrompt === "afterReady" && !opts?.continue && prompt?.trim()) {
     // tmux reports a detached session before Kimi has switched the pane into TUI

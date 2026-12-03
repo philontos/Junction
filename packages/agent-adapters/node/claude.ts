@@ -1,5 +1,7 @@
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from 'node:url';
+import { prepareClaudeLaunch, readClaudeBinding, stopClaudeSession, finishClaudeLaunch } from './claude-binding.js';
 import type { Runner } from "./types.js";
 import { taskCwd, taskControlDir } from "./workspace.js";
 import type { AgentAdapter, Entry, LaunchOpts } from "./types.js";
@@ -57,6 +59,8 @@ async function claudeFile(runner: Runner, home: string, cwd: string, sid: string
 
 
 function launch(opts: LaunchOpts): string[] {
+  if (opts.agentHostConfig) return [process.execPath, '--import', import.meta.resolve('tsx'),
+    fileURLToPath(new URL('./claude-host.ts', import.meta.url)), opts.agentHostConfig];
   // Claude's --add-dir is variadic (one flag followed by every directory),
   // unlike Codex/Kimi's repeatable single-dir option. `--` terminates that
   // variadic value before the positional opening prompt.
@@ -76,14 +80,18 @@ function launch(opts: LaunchOpts): string[] {
 export const claudeAdapter: AgentAdapter = {
   id: "claude", name: "Claude Code", version: 1, nativeFormat: "claude-code.jsonl",
   launch, parseLine: parseClaudeLine,
+  prepareLaunch: prepareClaudeLaunch, stopSession: stopClaudeSession, finishLaunch: finishClaudeLaunch,
   async directoryResumeId(runner, task) {
+    const binding = runner.kind === 'local' ? await readClaudeBinding(runner.dataDir, task.session, taskCwd(task)) : null;
+    if (binding) return binding.threadId;
     const observed = (await runner.readText(path.join(taskControlDir(runner.dataDir, task), ".claude", "session-id")))?.trim();
     return observed && /^[a-zA-Z0-9_-]{1,128}$/.test(observed) ? observed : task.claude_session;
   },
   async locate({ runner, task, archive }) {
+    const binding = runner.kind === 'local' ? await readClaudeBinding(runner.dataDir, task.session, taskCwd(task)) : null;
     const observed = archive || task.kind === "directory"
       ? (await runner.readText(path.join(taskControlDir(runner.dataDir, task), ".claude", "session-id")).catch(() => null))?.trim() : null;
-    const sid = observed && /^[a-zA-Z0-9_-]{1,128}$/.test(observed) ? observed : task.claude_session;
+    const sid = binding?.threadId || (observed && /^[a-zA-Z0-9_-]{1,128}$/.test(observed) ? observed : task.claude_session);
     if (!sid || !/^[a-zA-Z0-9_-]{1,128}$/.test(sid)) return null;
     const file = await claudeFile(runner, os.homedir(), taskCwd(task), sid);
     return file ? { file, source: `claude:${sid}` } : null;

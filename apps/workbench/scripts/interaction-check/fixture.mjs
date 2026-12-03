@@ -9,10 +9,10 @@ import { TranscriptStream } from '../../server/session/transcript-stream.ts';
 import { TerminalHistory } from '../../server/session/terminal-history.ts';
 import { browserAssets } from '@junction/agent-adapters/browser';
 import { createAgentFixture } from './agent-fixture.mjs';
-export async function fixture({ unified = false } = {}) {
+export async function fixture({ unified = false, provider = "codex" } = {}) {
   const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [], uploads = [], terminalHistories = new Map();
   let failUpload = false;
-  const tasks = demoTasks.map(t => ({ ...t, agent: 'codex', waiting: false, claude_session: null, ...(unified ? { interaction: 'junction-agent/1' } : {}) }));
+  const tasks = demoTasks.map(t => ({ ...t, agent: provider, waiting: false, claude_session: null, ...(unified ? { interaction: 'junction-agent/1' } : {}) }));
   let dropNext = false, online = true, reads = 0, historyReads = 0, historyPages = 0, historyAcks = 0;
   const LATENCY = Number(process.env.INTERACTION_LATENCY_MS || 800);
   const agent = createAgentFixture(tasks, LATENCY, writes);
@@ -20,7 +20,7 @@ export async function fixture({ unified = false } = {}) {
     if (!native.has(session)) native.set(session, Array.from({ length: session.includes('48') ? 5000 : 200 }, (_, i) => ({ t: i % 5 === 0 ? 'user' : 'assistant', text: `Message ${i}: 本地滚动与输入验证。` + 'A bounded, incremental conversation. '.repeat(3) })));
     return native.get(session);
   };
-  const snapshot = (session, cursor) => ({ source: session, agent: 'codex', entries: history(session).slice(cursor, cursor + 500), cursor: Math.min(cursor + 500, history(session).length), hasMore: cursor + 500 < history(session).length });
+  const snapshot = (session, cursor) => ({ source: session, agent: provider, entries: history(session).slice(cursor, cursor + 500), cursor: Math.min(cursor + 500, history(session).length), hasMore: cursor + 500 < history(session).length });
   app.use('/api', (req, res, next) => setTimeout(() => { if (!req.aborted && !res.destroyed) next(); }, LATENCY));
   app.get('/api/repos', (_req,res) => res.json(repos));
   app.get('/api/hosts', (_req,res) => res.json(hosts));

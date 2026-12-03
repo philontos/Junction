@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { ClaudeHistory } from './claude-history.js';
+import { prepareClaudeLaunch, finishClaudeLaunch, readClaudeBinding } from './claude-binding.js';
+import { claudeAdapter } from './claude.js';
+import { codexItem } from './codex-items.js';
+import { ClaudeSession } from './claude-session.js';
+
+async function fixture(t: any) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'junction-claude-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true })); return root;
+}
+test('history pages immutable native IDs and only recovers incomplete derived tails', async t => {
+  const root = await fixture(t), file = path.join(root,'projection'), store = new ClaudeHistory(file); await store.open();
+  for (let i = 0; i < 80; i++) await store.put(codexItem({ id: String(i), type: 'agentMessage', text: '中文' + i }, 'turn'));
+  await store.put(codexItem({ id: '79', type: 'agentMessage', text: 'final' }, 'turn'));
+  const latest = await store.history(); assert.equal(latest.items.length,48); assert.equal(latest.items.at(-1)?.text,'final');
+  assert.equal((await store.history(latest.cursor)).items.length,32); await store.close();
+  await fs.appendFile(file, '{"partial":');
+  const recovered = new ClaudeHistory(file); await recovered.open(); assert.equal(recovered.size,80); await recovered.close();
+  await fs.appendFile(file, 'invalid\n');
+  await assert.rejects(new ClaudeHistory(file).open(), /损坏/);
+});
+test('launch binding is exact, serialized, private and aborted attempts never stop another session', async t => {
+  const root = await fixture(t);
+  const runner = { kind: 'local' as const, dataDir: root, exec: async (file: string): Promise<string> => file === 'which' ? '/fixture/claude' : '2.1.335 (Claude Code)' };
+  const context = { runner, session: 'owned', cwd: root, opts: { prompt: 'hello' } };
+  const prepared = await prepareClaudeLaunch(context);
+  const binding = await readClaudeBinding(root, 'owned', root); assert.ok(binding);
+  assert.equal((await fs.stat(prepared.agentHostConfig!)).mode & 0o777, 0o600);
+  await assert.rejects(prepareClaudeLaunch(context), /正在启动/);
+  assert.equal((await readClaudeBinding(root,'owned'))?.threadId, binding.threadId);
+  const argv = claudeAdapter.launch(prepared); assert.equal(argv[0], process.execPath); assert.ok(argv[2].startsWith('file:'));
+  await finishClaudeLaunch({ ...context, opts: prepared }, false);
+  assert.equal(await readClaudeBinding(root, 'owned'),null);
+  runner.exec = async (file: string) => file === 'which' ? '/fixture/claude' : '2.0.0';
+  assert.deepEqual(await prepareClaudeLaunch(context),{});
+  assert.equal(await readClaudeBinding(root,'different'),null);
+});
+test('native permissions remain authoritative; questions/forms validate and callbacks survive UI disconnect', async t => {
+  const root = await fixture(t); let options: any, end!: () => void;
+  const factory: any = (config: any) => {
+    options = config.options;
+    return { initializationResult: async () => ({}), supportedModels: async () => [], supportedCommands: async () => [],
+      async *[Symbol.asyncIterator]() { await new Promise<void>(resolve => { end = resolve; }); }, close() { end(); } };
+  };
+  const session = new ClaudeSession({ threadId:'fixture',cwd:root,binary:'/fixture/claude',projection:path.join(root,'history') }, () => {}, factory);
+  await session.open(); t.after(() => session.close());
+  for (const key of ['permissionMode','allowedTools','allowDangerouslySkipPermissions','sandbox']) assert.equal(options[key],undefined);
+  assert.deepEqual(options.settingSources,['user','project','local']);
+  const controller = new AbortController(), input = { command: 'fixture' };
+  const approval = options.canUseTool('Bash', input, { requestId:'approval', signal:controller.signal });
+  await assert.rejects(session.answer('approval',{choice:'acceptForSession'}));
+  await session.answer('approval',{choice:'accept'});
+  assert.deepEqual(await approval,{behavior:'allow',updatedInput:input});
+  const denied = options.canUseTool('Write', {}, { requestId:'abort', signal:controller.signal }); controller.abort();
+  assert.equal((await denied).behavior,'deny'); assert.equal(session.interactions.size,0);
+  const question = options.canUseTool('AskUserQuestion', { questions:[{question:'Why?',options:[]}] }, { requestId:'question',signal:new AbortController().signal });
+  await assert.rejects(session.answer('question',{answers:{}})); await session.answer('question',{answers:{'0':'Fixture reason'}});
+  assert.equal((await question).updatedInput.answers['Why?'],'Fixture reason');
+  const form = options.onElicitation({ elicitationId:'form',requestedSchema:{type:'object',properties:{count:{type:'integer'}},required:['count']} },{signal:new AbortController().signal});
+  await assert.rejects(session.answer('form',{choice:'accept',content:{count:'wrong'}}));
+  await session.answer('form',{choice:'decline'}); assert.equal((await form).action,'decline');
+});

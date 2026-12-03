@@ -26,6 +26,10 @@ try {
     if (file.startsWith('packages/agent-adapters/python/')) copy(file, path.join(context, 'agent-adapters', file.slice('packages/agent-adapters/python/'.length)));
     if (file.startsWith('deploy/junction/')) copy(file, path.join(context, 'deploy', file.slice('deploy/junction/'.length)));
   }
+  for (const file of files.filter(file => file.startsWith('packages/agent-adapters/fixtures/'))) {
+    copy(file, path.join(node, file));
+    copy(file, path.join(context, 'agent-adapters/fixtures', path.basename(file)));
+  }
   // Existing installers and systemd units enter through server/. Runtime code
   // resolves to apps/workbench; this compatibility path ships only in releases.
   fs.symlinkSync('apps/workbench/server', path.join(node, 'server'));
