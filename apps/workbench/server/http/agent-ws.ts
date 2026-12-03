@@ -6,8 +6,9 @@ const validId = (id: unknown): id is string => typeof id === "string" && /^[\w-]
 const validText = (s: unknown, max = 4096): s is string => typeof s === "string" && s.length <= max;
 
 export function attachAgentSocket(ws: WebSocket, task: Task,
-  get: (task: Task) => Promise<AgentTaskSession>, owned: () => boolean) {
+  get: (task: Task) => Promise<AgentTaskSession>, owned: () => boolean, sideId: string | null = null) {
   if (!owned()) { ws.close(1008, "task unavailable"); return; }
+  if (sideId !== null && !validId(sideId)) { ws.close(1008, "invalid side"); return; }
   let session: AgentTaskSession | null = null, unsubscribe: (() => void) | null = null, reads = 0;
   const alive = () => ws.readyState === ws.OPEN && owned();
   const send = (value: object) => {
@@ -19,6 +20,7 @@ export function attachAgentSocket(ws: WebSocket, task: Task,
   send({ type: "hello", protocol: AGENT_PROTOCOL });
   const opening = get(task).then(value => {
     if (!alive()) return;
+    if (sideId !== null) value = value.sideSession(sideId);
     session = value;
     unsubscribe = session.listen(event => {
       send(event);

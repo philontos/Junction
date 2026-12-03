@@ -2,29 +2,37 @@ import { HeightIndex } from "../core/height-index.js";
 
 // Only a viewport plus overscan is mounted. The transcript model remains intact;
 // virtualizing a long conversation never truncates its history or tool results.
-export function createTranscriptView(viewport, renderRow, followChanged) {
+export function createTranscriptView(viewport, renderRow, followChanged, reachStart = null) {
   let rows = [], index = new HeightIndex(), following = true, scheduled = null, disposed = false;
   let deferredUpdate = null;
-  let lastScrollTop = viewport.scrollTop, touchY = null;
-  const atBottom = () => viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
+  let lastScrollTop = viewport.scrollTop, touchY = null, scrolling = false, settleTimer = null, requestedHead = null;
+  const scrollLimit = () => Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+  const scrollPosition = () => Math.max(0, Math.min(viewport.scrollTop, scrollLimit()));
+  const elastic = () => viewport.scrollTop < 0 || viewport.scrollTop > scrollLimit() + 1;
+  const atBottom = () => scrollLimit() - scrollPosition() <= 1;
+  function requestHistory() {
+    if (reachStart && rows[0] !== requestedHead && viewport.scrollTop <= 160 && !selecting()) {
+      if (reachStart() !== false) requestedHead = rows[0];
+    }
+  }
   function follow(value) {
     if (following === value) return;
     following = value; followChanged(value);
   }
   function readScroll() {
     if (!viewport.clientHeight) return;
-    const next = viewport.scrollTop;
+    const next = scrollPosition();
     if (next === lastScrollTop) return;
     // Scroll events also arrive after our own writes, height measurements and
     // keyboard resizes. Only an actual downward scroll can resume following;
     // clamping to a shorter viewport/content must never opt a reader back in.
     if (next > lastScrollTop) follow(atBottom());
-    else if (!atBottom()) follow(false);
+    else { if (!atBottom()) follow(false); requestHistory(); }
     lastScrollTop = next;
   }
   function browseUp() {
-    if (viewport.scrollTop <= 0) return;
     follow(false);
+    requestHistory();
   }
   const selecting = () => { const selection = window.getSelection?.(); return selection && !selection.isCollapsed && viewport.contains(selection.anchorNode); };
   const mounted = new Map();
@@ -46,7 +54,7 @@ export function createTranscriptView(viewport, renderRow, followChanged) {
     if (!disposed && scheduled === null) scheduled = requestAnimationFrame(() => { scheduled = null; paint(); });
   }
   function paint() {
-    if (disposed || !viewport.clientHeight) return;
+    if (disposed || !viewport.clientHeight || elastic()) return;
     // A native gesture can move the viewport before its scroll event runs.
     // Observe it before a queued streaming render gets to write scrollTop.
     readScroll();
@@ -91,15 +99,32 @@ export function createTranscriptView(viewport, renderRow, followChanged) {
       const delta = mounted.get(anchor.i).node.getBoundingClientRect().top - viewportTop - anchor.inset;
       if (Math.abs(delta) > 0.5) viewport.scrollTop += delta;
     }
-    lastScrollTop = viewport.scrollTop;
+    lastScrollTop = scrollPosition();
     // Very tall/short new rows can change the required range. Reconcile once
     // more without leaving measured heights pending in ResizeObserver.
     const visibleOffset = following ? Math.max(0, index.total - viewport.clientHeight) : viewport.scrollTop;
     if (Math.max(0, index.at(visibleOffset) - 6) !== first
       || Math.min(rows.length, index.at(visibleOffset + viewport.clientHeight) + 7) !== last) schedule();
   }
-  const onScroll = () => { readScroll(); schedule(); };
+  function flushDeferred() {
+    if (disposed || touchY !== null || elastic() || selecting()) return;
+    scrolling = false;
+    if (deferredUpdate) { const args = deferredUpdate; deferredUpdate = null; view.update(...args); }
+    schedule();
+  }
+  // A fling can still be alive while clamped at the top (no scroll events).
+  // Where available, let the native scrollend event decide when it is safe to
+  // prepend; a debounce alone would reopen space underneath an active fling.
+  const settling = () => {
+    clearTimeout(settleTimer);
+    if (!("onscrollend" in viewport) || !scrolling) settleTimer = setTimeout(flushDeferred, 180);
+  };
+  const onScrollEnd = () => { scrolling = false; clearTimeout(settleTimer); flushDeferred(); };
+  const onScroll = () => { scrolling = true; readScroll(); settling(); schedule(); };
   const onWheel = event => { if (event.deltaY < 0 && !event.ctrlKey && !event.metaKey) browseUp(); };
+  const onKey = event => {
+    if (event.target === viewport && ["ArrowUp", "PageUp", "Home"].includes(event.key)) browseUp();
+  };
   const onTouchStart = event => { touchY = event.touches.length === 1 ? event.touches[0].clientY : null; };
   const onTouchMove = event => {
     if (touchY === null || event.touches.length !== 1) return;
@@ -107,19 +132,27 @@ export function createTranscriptView(viewport, renderRow, followChanged) {
     if (next > touchY) browseUp();
     touchY = next;
   };
-  const onTouchEnd = () => { touchY = null; };
-  const listeners = { scroll: onScroll, wheel: onWheel, touchstart: onTouchStart,
-    touchmove: onTouchMove, touchend: onTouchEnd, touchcancel: onTouchEnd };
+  const onTouchEnd = () => { touchY = null; settling(); };
+  const listeners = { scroll: onScroll, wheel: onWheel, keydown: onKey, touchstart: onTouchStart,
+    touchmove: onTouchMove, touchend: onTouchEnd, touchcancel: onTouchEnd, scrollend: onScrollEnd };
   for (const [event, listener] of Object.entries(listeners)) viewport.addEventListener(event, listener, { passive: true });
   const selectionChanged = () => {
     if (selecting()) return;
-    if (deferredUpdate) { const args = deferredUpdate; deferredUpdate = null; view.update(...args); }
+    if (!scrolling) flushDeferred();
     schedule();
   };
   document.addEventListener("selectionchange", selectionChanged);
   const view = {
     update(next, reset = false) {
       if (selecting()) { deferredUpdate = [next, reset]; return; }
+      // Prepending and compensating scrollTop during WebKit's native gesture
+      // can cancel momentum or rubber-banding. Keep the fetched page ready and
+      // insert it after the native gesture settles; never simulate its physics.
+      const prepend = rows.length && next[0] !== rows[0] && next.includes(rows[0]);
+      if (!reset && prepend && (touchY !== null || scrolling || elastic())) {
+        deferredUpdate = [next, reset]; settling(); return;
+      }
+      requestedHead = null;
       // Reconcile insertions (older pages or newly available summaries) without
       // removing the visible DOM anchor before paint can measure it.
       if (reset || rows.length > next.length || rows.some((row, i) => row !== next[i])) {
@@ -138,9 +171,10 @@ export function createTranscriptView(viewport, renderRow, followChanged) {
       index.grow(rows.length); schedule();
     },
     show() { schedule(); followChanged(following); },
-    latest() { follow(true); lastScrollTop = viewport.scrollTop; schedule(); },
+    latest() { follow(true); scrolling = false; flushDeferred(); lastScrollTop = scrollPosition(); schedule(); },
     dispose() {
       disposed = true; if (scheduled !== null) cancelAnimationFrame(scheduled);
+      clearTimeout(settleTimer);
       observer.disconnect(); resize.disconnect(); document.removeEventListener("selectionchange", selectionChanged);
       for (const [event, listener] of Object.entries(listeners)) viewport.removeEventListener(event, listener);
     },

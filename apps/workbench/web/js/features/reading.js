@@ -5,7 +5,8 @@ import { $, api } from "../core/dom.js";
 import { targetWaiting, transcriptUrl } from "../core/reading-target.js";
 import { watchTranscript } from "./terminal.js";
 import { createTranscriptView } from "./transcript-view.js";
-import { transcriptSummary, transcriptBody } from "./transcript-card.js";
+import { renderAgentRow, hasAgentContent } from "./agent-content.js";
+import { projectContext, legacyContext } from "../../../../../packages/agent-adapters/node/browser/context-model.js";
 
 const sessions = new Map();
 let mount, active = null, opened = false;
@@ -42,7 +43,7 @@ function stateRow(s, key) {
   if (s.rows.length || s.echoes.size) return;
   s.view.update([{ type: "state", text: I18N.t(key), version: ++s.version }], true);
 }
-function redraw(s, reset = false) { s.view.update([...s.rows, ...s.echoes.values()], reset); }
+function redraw(s, reset = false) { s.view.update([...s.rows.filter(row => hasAgentContent(projectContext(legacyContext(row)))), ...s.echoes.values()], reset); }
 
 export function openReading(id) {
   if (!mount || !transcriptUrl(id)) return;
@@ -145,48 +146,14 @@ async function apply(s, data) {
   } finally { s.applying = false; }
 }
 function renderRow(row, agent) {
-  const node = document.createElement("article"); node.className = "rd-row";
-  if (row.type === "state") { node.className += " rd-state"; node.textContent = row.text; return node; }
-  if (row.header) {
-    const label = row.header === "user" ? I18N.t("read.you") : ({ codex: "Codex", kimi: "Kimi", pi: "Pi", claude: "Claude" }[agent] || agent || "Agent");
-    node.innerHTML = `<div class="rd-role ${row.header}">${esc(label)}</div>`;
-  }
-  if (row.type === "user" || row.type === "local") {
-    node.innerHTML += `<div class="rd-bubble"><div class="rd-text">${mdLite(row.text)}</div></div>`;
-    if (row.type === "local") {
-      const label = document.createElement("div"); label.className = "rd-delivery";
-      label.textContent = I18N.t("interaction." + row.state); node.append(label);
-    }
-  } else if (row.type === "assistant") node.innerHTML += `<div class="rd-text">${mdLite(row.text)}</div>`;
-  else {
-    const details = document.createElement("details"); details.className = "rd-blk"; details.open = row.open;
-    const thinking = row.type === "thinking", result = row.result || (row.type === "tool_result" ? row : null);
-    const title = thinking ? I18N.t("read.thinking") : row.name || I18N.t("read.running");
-    details.append(transcriptSummary(title, row.arg || "", result ? result.ok ? "✓" : "✗" : "", result ? result.ok ? "ok" : "bad" : ""));
-    const content = document.createElement("pre"); content.className = thinking ? "rd-think rd-blkbody" : "rd-out rd-blkbody";
-    content.textContent = thinking ? row.text : result?.output || I18N.t(result ? "read.noOutput" : "read.running");
-    const body = transcriptBody(row); body.append(content); details.append(body);
-    details.addEventListener("toggle", () => { row.open = details.open; }); node.append(details);
-  }
+  if (row.type === 'state') { const node = document.createElement('article'); node.className = 'rd-row rd-state'; node.textContent = row.text; return node; }
+  const display = row.display ||= {};
+  Object.assign(display, projectContext(legacyContext(row)), { status: row.result?.ok === false || row.ok === false ? 'failed' : '' });
+  const node = renderAgentRow({ showRole: !!row.header || row.type === 'local', target: { agent: agent || 'Agent' } }, display);
+  if (row.type === 'local') { const delivery = document.createElement('div'); delivery.className = 'rd-delivery'; delivery.textContent = I18N.t('interaction.' + row.state); node.append(delivery); }
   return node;
 }
 export function reflectWaiting(selId, tasks, fleet) {
   $("read-banner")?.classList.toggle("show", active?.id === selId && targetWaiting(selId, tasks, fleet)
     && !document.body.classList.contains("mode-live"));
-}
-
-// ---- tiny markdown: fenced code, inline code, HTML-escaped, newlines preserved ----
-function esc(s) { return String(s == null ? "" : s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
-function mdLite(text) {
-  const parts = String(text ?? "").split("```");
-  let html = "";
-  for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 1) {
-      const code = parts[i].replace(/^[a-zA-Z0-9_+-]*\n/, "");   // drop an optional language line
-      html += `<pre class="rd-code"><code>${esc(code)}</code></pre>`;
-    } else {
-      html += `<span class="rd-p">${esc(parts[i]).replace(/`([^`\n]+)`/g, "<code>$1</code>")}</span>`;
-    }
-  }
-  return html;
 }

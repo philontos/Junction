@@ -225,7 +225,7 @@ function taskForList(task: Task, live?: Partial<TaskLive>, references?: unknown,
     kind: task.kind,
     cwd: task.cwd,
     agent: task.agent,
-    ...(task.agent === "codex" && task.kind !== "local" && live?.interaction === "junction-agent/1" ? { interaction: live.interaction } : {}),
+    ...(task.kind !== "local" && live?.interaction === "junction-agent/1" ? { interaction: live.interaction } : {}),
     references: referencesForList(references),
     ...(handoff && ["preparing", "started", "failed"].includes(handoff.launch) && ["repo", "directory"].includes(handoff.mode)
       ? { handoff: { launch: handoff.launch, mode: handoff.mode, issues: Number.isSafeInteger(handoff.issues) && handoff.issues >= 0 ? handoff.issues : 0 } } : {}),

@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
 import { Duplex } from "node:stream";
 import WebSocket from "ws";
+import { AgentOperationError } from './session.js';
 
-export class RpcError extends Error {
-  constructor(message: string, public uncertain = false) { super(message); }
-}
+export class RpcError extends AgentOperationError {}
 
 // `app-server proxy` is a byte tunnel to the local control socket, not JSONL.
 // WebSocket performs its HTTP upgrade over that tunnel. Killing this owned

@@ -1,3 +1,5 @@
+import { projectContext, updateContextFields } from "../../../../../packages/agent-adapters/node/browser/context-model.js";
+import { markdown } from "./context-markdown.js";
 import { nodePath } from "../core/dom.js";
 import { transcriptSummary, transcriptBody } from "./transcript-card.js";
 
@@ -11,15 +13,8 @@ export const deliveryLabel = state => ({ pending: "发送中…", delivered: "�
 export const runLabel = state => ({ active: "执行中", idle: "就绪", systemError: "执行异常", notLoaded: "未加载", connecting: "连接中" }[state] || state || "—");
 
 function textBlock(text, code = false) {
-  const node = element(code ? "pre" : "div", code ? "rd-out rd-blkbody" : "rd-text ag-text");
-  if (code) { node.textContent = text; return node; }
-  // No HTML from providers enters the page. Fences are enough to keep code
-  // readable without reparsing the entire transcript on each streaming token.
-  String(text || "").split("```").forEach((part, index) => {
-    node.append(element(index % 2 ? "pre" : "span", index % 2 ? "rd-code" : "rd-p",
-      index % 2 ? part.replace(/^[a-zA-Z0-9_+-]*\n/, "") : part));
-  });
-  return node;
+  if (code) return element('pre', 'rd-out rd-blkbody', text);
+  const node = markdown(text); node.classList.add('rd-text', 'ag-text'); return node;
 }
 function contentField(s, row, field, code) {
   const section = element("div"), text = row[field] || "", output = textBlock(text, code);
@@ -31,14 +26,14 @@ function contentField(s, row, field, code) {
         // Read the current item afresh. A completed tool result may replace the
         // streaming aggregate; don't combine offsets from two different copies.
         const result = await s.channel.request("detail", { id: row.id, turnId: row.turnId, field, offset: 0 });
-        row[field] = result.text; row[field + "Length"] = result.total; row.version++;
+        row[field] = result.text; row[field + "Length"] = result.total; row.context = updateContextFields(row.context, row.text, row.detail || ""); row.version++;
         let offset = result.text.length;
         output.replaceWith(textBlock(result.text, code));
         const next = button("继续读取", async () => {
           next.disabled = true;
           try {
             const page = await s.channel.request("detail", { id: row.id, turnId: row.turnId, field, offset });
-            row[field] += page.text; row[field + "Length"] = page.total; row.version++;
+            row[field] += page.text; row[field + "Length"] = page.total; row.context = updateContextFields(row.context, row.text, row.detail || ""); row.version++;
             section.insertBefore(textBlock(page.text, code), next); offset += page.text.length;
             next.textContent = offset < page.total ? `继续读取（${offset.toLocaleString()} / ${page.total.toLocaleString()}）` : "已显示全部内容";
             if (offset >= page.total) next.remove();
@@ -53,17 +48,21 @@ function contentField(s, row, field, code) {
   return section;
 }
 
+function hasBody(row) {
+  return !!((row.text || "").trim() || (row.detail || "").trim()
+    || row.textLength > (row.text || "").length || row.detailLength > (row.detail || "").length);
+}
+
 export function hasAgentContent(row) {
   // Reasoning events can carry no public text. Keep them in the channel model
   // so later deltas can fill them, but don't render empty expandable cards.
-  return row.kind !== "thinking" || !!((row.text || "").trim() || (row.detail || "").trim()
-    || row.textLength > (row.text || "").length || row.detailLength > (row.detail || "").length || row.images?.length);
+  return row.kind !== "thinking" || hasBody(row) || !!row.images?.length;
 }
 
 export function renderAgentRow(s, row) {
   const node = element("article", "rd-row ag-row"); node.dataset.item = row.id;
   if (row.kind === "user" || row.kind === "assistant") {
-    node.append(element("div", "rd-role " + row.kind, row.kind === "user" ? "你" : row.title || s.target.agent));
+    if (s.showRole !== false) node.append(element("div", "rd-role " + row.kind, row.kind === "user" ? "你" : row.title || s.target.agent));
     const content = contentField(s, row, "text", false);
     if (row.kind === "user") content.className = "rd-bubble";
     node.append(content);
@@ -76,7 +75,9 @@ export function renderAgentRow(s, row) {
     if (row.detail) {
       const details = element("details", "rd-blk"); details.append(element("summary", "", "补充内容"), contentField(s, row, "detail", true)); node.append(details);
     }
-  } else {
+  } else if (!row.images?.length || hasBody(row)) {
+    // Images already render below. Only offer expansion when there is text or
+    // paged detail to read; an image alone needs no duplicate empty card.
     const details = element("details", "rd-blk"); details.open = !!row.open;
     const summary = transcriptSummary(row.title || row.nativeType || "输出", (row.kind === "tool" ? row.text : "").slice(0, 120),
       row.status === "inProgress" ? "执行中" : row.status === "failed" ? "失败" : "", row.status === "failed" ? "bad" : "");
@@ -92,6 +93,7 @@ export function renderAgentRow(s, row) {
   }
   for (let i = 0; i < (row.images?.length || 0); i++) {
     const query = new URLSearchParams({ item: row.id, turn: row.turnId, index: String(i) });
+    if (s.sideId) query.set("side", s.sideId);
     const url = nodePath(`/api/tasks/${s.id}/agent-image?${query}`), link = element("a", "ag-image");
     link.href = url; link.target = "_blank"; link.rel = "noopener";
     const image = element("img"); image.src = url; image.loading = "lazy"; image.alt = "会话图片";
@@ -143,7 +145,7 @@ export function interactionForm(s, interaction) {
   const feedback = element("div", "rd-delivery"), actions = element("div", "ag-options");
   function answer(choice) {
     if (choice === "accept" && !card.reportValidity()) return;
-    const value = interaction.kind === "questions" ? { answers: {} } : { choice, content: {} };
+    const value = interaction.kind === "questions" ? { choice, answers: {} } : { choice, content: {} };
     for (const [key, { input, spec }] of fields) {
       const v = spec.type === "boolean" ? input.checked : ["number", "integer"].includes(spec.type) && input.value !== "" ? Number(input.value) : input.value;
       (value.answers || value.content)[key] = v;
@@ -163,4 +165,22 @@ export function interactionForm(s, interaction) {
     feedback.textContent = command.error || (command.state === "delivered" ? "已提交，等待确认…" : deliveryLabel(command.state));
     if (command.state === "failed") controls.forEach(control => control.disabled = false);
   } };
+}
+
+// The archive supplies content/provenance, never execution callbacks or local
+// file URLs. Attachments without node-owned bytes remain explicit references.
+export function renderContextMessage(message) {
+  const fragment = document.createDocumentFragment();
+  for (const [index, block] of (message.content || []).entries()) {
+    let projected = block;
+    if (block.kind === 'attachment') projected = { kind: 'unknown', name: '附件引用', output: block.resource || { availability: 'unknown' } };
+    const row = projectContext({ ...message, id: message.id + ':' + index, content: [projected] }, { status: block.is_error ? 'failed' : '' });
+    if (!hasAgentContent(row)) continue;
+    const node = renderAgentRow({ showRole: false, target: { agent: 'Agent' } }, row);
+    node.classList.add('jx-context-content');
+    node.querySelectorAll('.rd-blk').forEach(fold => fold.classList.add('jx-tool-record'));
+    if (block.pair_status && block.pair_status !== 'matched') node.append(element('small', 'jx-note', '调用关联未完整确认'));
+    fragment.append(node);
+  }
+  return fragment;
 }

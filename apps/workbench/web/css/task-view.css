@@ -10,7 +10,7 @@
 .terminal-menu-preview .xterm { padding: 0; }
 #term-read { position: relative; }
 .read-session { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
-  padding: 18px 20px; scrollbar-gutter: stable; }
+  -webkit-overflow-scrolling: touch; scroll-behavior: auto; padding: 18px 20px; scrollbar-gutter: stable; }
 .read-session[hidden] { display: none; }
 .rd-row { display: flow-root; padding-bottom: 10px; overflow-anchor: none; }
 .rd-delivery { color: var(--faint); font-size: 11px; padding-top: 4px; }

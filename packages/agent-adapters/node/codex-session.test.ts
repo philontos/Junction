@@ -19,6 +19,7 @@ async function fixture(t: any, cwdOverride?: string) {
       if (method === "thread/resume") return { model: "a", reasoningEffort: "low", thread: { status: { type: "idle" } } };
       if (method === "thread/turns/list") return { data: turns };
       if (method === "turn/start") return { turn: { id: "active-turn" } };
+      if (method === "thread/fork") return { thread: { id: "side", cwd }, model: "a", reasoningEffort: "low" };
       if (method === "model/list") return { data: [{ model: "a", displayName: "A", supportedReasoningEfforts: [{ reasoningEffort: "high" }] }] };
       if (method === "thread/items/list") return { data: [{ turnId: "one", item: { id: "first", type: "agentMessage", text: "first" } },
         { turnId: "one", item: { id: "second", type: "agentMessage", text: "second" } }], nextCursor: "next" };
@@ -78,4 +79,28 @@ test("normalization preserves long tool results and unknown items instead of sil
   assert.equal(tool.detail, output); assert.equal(tool.text, "fixture command");
   const unknown = { id: "unknown", type: "futureKind", content: { important: "data" } };
   assert.deepEqual(JSON.parse(codexItem(unknown, "turn").detail!), unknown);
+});
+test("side conversations inherit context without steering the parent; content, approvals and stop stay scoped", async t => {
+  const f = await fixture(t); await f.session.open();
+  f.receive({ method: "turn/started", params: { threadId: "owned", turn: { id: "parent-active" } } });
+  const events: any[] = [], child = await f.session.forkSide(event => events.push(event));
+  t.after(() => child.close());
+  assert.deepEqual(f.calls.find(c => c.method === "thread/fork")?.params,
+    { threadId: "owned", ephemeral: true, excludeTurns: true });
+  const boundary = f.calls.find(c => c.method === "thread/inject_items")!;
+  assert.equal(boundary.params.threadId, "side"); assert.match(boundary.params.items[0].content[0].text, /reference context/);
+  assert.equal(f.session.state.turnId, "parent-active");
+  await child.submit("side-question", "Question only", []);
+  assert.equal(f.calls.at(-1)?.method, "turn/start"); assert.equal(f.calls.at(-1)?.params.threadId, "side");
+  f.receive({ method: "turn/started", params: { threadId: "side", turn: { id: "side-turn" } } });
+  f.receive({ method: "item/completed", params: { threadId: "side", turnId: "inherited", item: { id: "old", type: "agentMessage", text: "parent history" } } });
+  f.receive({ method: "item/completed", params: { threadId: "side", turnId: "side-turn", item: { id: "answer", type: "agentMessage", text: "side answer" } } });
+  assert.deepEqual((await child.history()).items.map(i => i.text), ["side answer"]);
+  assert.ok(!f.events.some(e => e.type === "item" && e.item.id === "answer"));
+  f.receive({ id: "side-approval", method: "item/commandExecution/requestApproval", params: { threadId: "side", turnId: "side-turn", command: "fixture" } });
+  assert.equal(child.interactions.size, 1); assert.equal(f.session.interactions.size, 0);
+  await child.answer("side-approval", { choice: "decline" });
+  await child.interrupt(); assert.deepEqual(f.calls.at(-1)?.params, { threadId: "side", turnId: "side-turn" });
+  assert.equal(f.session.state.turnId, "parent-active");
+  await assert.rejects(child.forkSide!(() => {}), /返回主对话/);
 });

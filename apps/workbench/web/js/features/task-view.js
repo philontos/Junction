@@ -19,6 +19,7 @@ const get = id => {
   if (!tasks.has(id)) tasks.set(id, { draft: "", start: 0, end: 0, mode: "live", readable: false, recovery: new Map(), keys: new Map(), sent: new Map() });
   return tasks.get(id);
 };
+const recoveryEntry = state => [...state.recovery].find(([, item]) => (item.scope || "") === (state.scope || ""));
 
 function capture() {
   if (active === null || !field) return;
@@ -63,13 +64,13 @@ function paintStatus() {
   paintAction();
   const state = get(active), transport = interactionState(active);
   if (state.unified) {
-    const current = agentState(active), issue = state.recovery.values().next().value;
+    const current = agentState(active), issue = recoveryEntry(state)?.[1];
     const label = current.error || (issue ? I18N.t("interaction." + issue.state) : !current.connected ? "连接中…" : current.pending ? "处理中…" : current.running ? "执行中" : "");
     if (status.textContent !== label) status.textContent = label;
     status.title = status.textContent; status.dataset.state = current.error || issue ? "failed" : "";
     recovery.hidden = !issue; return;
   }
-  const issue = state.recovery.values().next().value;
+  const issue = recoveryEntry(state)?.[1];
   const code = issue?.state || transport.error || (!transport.connected ? "connecting" : transport.pending ? "pending" : "");
   const label = code ? I18N.t("interaction." + code) : "";
   if (status.textContent !== label) status.textContent = label;
@@ -129,7 +130,7 @@ function submit(kind = "submit") {
     if (tokens.some(token => !token)) { status.textContent = "图片上传尚未完成，请重新添加图片。"; return; }
     const result = submitAgent(id, state.draft, tokens);
     if (!result) return;
-    if (result.id) state.sent.set(result.id, { text: state.draft, images: saved });
+    if (result.id) state.sent.set(result.id, { text: state.draft, images: saved, scope: state.scope || "" });
     state.draft = ""; state.start = state.end = 0; images.clear(id); field.value = ""; grow();
     field.focus({ preventScroll: true }); return;
   }
@@ -165,6 +166,20 @@ export function initTaskView() {
   field = $("ti-field"); status = $("term-status"); recovery = $("ti-recover");
   initAgentViews({
     change(id) { if (id === active) paintStatus(); },
+    scope(id, scope) {
+      const state = get(id);
+      if ((state.scope || "") === scope) return;
+      if (id === active) capture();
+      state.scopeDrafts ||= new Map();
+      state.scopeDrafts.set(state.scope || "", { draft: state.draft, start: state.start, end: state.end, images: images.snapshot(id) });
+      images.clear(id); state.scope = scope;
+      const saved = state.scopeDrafts.get(scope) || { draft: "", start: 0, end: 0, images: [] };
+      state.draft = saved.draft; state.start = saved.start; state.end = saved.end;
+      images.restore(id, saved.images.filter(image => image.attachment));
+      const pending = saved.images.filter(image => !image.attachment).map(image => image.file);
+      if (pending.length) images.add(id, pending);
+      if (id === active) { field.value = state.draft; field.setSelectionRange(state.start, state.end); paintImages(); grow(); }
+    },
     append(id, text) {
       if (id === active) capture();
       const state = get(id); state.draft = [state.draft, text].filter(Boolean).join("\n"); state.start = state.end = state.draft.length;
@@ -176,7 +191,7 @@ export function initTaskView() {
     },
     receipt(id, result) {
       const state = get(id), sent = state.sent.get(result.id);
-      if (result.operation === "submit") {
+      if (result.operation === "submit" || result.operation === "side") {
         if (result.state === "delivered") { state.sent.delete(result.id); state.recovery.delete(result.id); }
         else if (sent && ["failed", "unknown"].includes(result.state)) state.recovery.set(result.id, { ...sent, state: result.state });
       }
@@ -240,7 +255,7 @@ export function initTaskView() {
   });
   recovery.addEventListener("click", () => {
     if (active === null) return;
-    const state = get(active), item = state.recovery.entries().next().value;
+    const state = get(active), item = recoveryEntry(state);
     if (!item) return;
     if (item[1].images?.length && !images.restore(active, item[1].images)) { status.textContent = I18N.t("image.limit"); return; }
     field.value = field.value ? field.value + "\n" + item[1].text : item[1].text;

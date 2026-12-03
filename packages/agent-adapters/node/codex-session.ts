@@ -1,3 +1,4 @@
+import { itemWithText } from './content.js';
 import fs from "node:fs/promises";
 import { CodexRpc } from "./codex-rpc.js";
 import { codexItem } from "./codex-items.js";
@@ -29,9 +30,11 @@ export function codexInteraction(id: string, method: string, p: any): AgentInter
 // Bind to an exact existing thread. Neither opening the UI nor reconnecting
 // changes its sandbox, instructions, model, provider, working directory or turn.
 export class CodexSession implements AgentSession {
+  readonly capabilities = { history: true, send: true, interrupt: true, models: true, approvals: true, compact: true, fork: true, review: true };
   readonly commands = [
     { name: "model", description: "选择下一轮的模型和推理强度", kind: "model" },
     { name: "status", description: "查看会话、模型和运行状态", kind: "status" },
+    { name: "btw", description: "开启临时旁支对话，主任务继续运行", kind: "side" },
     { name: "compact", description: "压缩当前会话上下文", kind: "compact" },
     { name: "review", description: "审查工作区的未提交修改", kind: "review" },
     { name: "stop", description: "停止当前执行", kind: "interrupt" },
@@ -44,11 +47,27 @@ export class CodexSession implements AgentSession {
   private stopped = false;
   private usage: unknown = null;
   private turnRevision = 0;
+  private children = new Map<string, { receive: (message: any) => void; session: CodexSession }>();
+  private sideItems = new Map<string, AgentItem>();
+  private sideTurns = new Set<string>();
   constructor(private threadId: string, private cwd: string, private emit: (event: AgentEvent) => void,
-    factory: (receive: (message: any) => void, offline: () => void) => Rpc) {
+    factory: (receive: (message: any) => void, offline: () => void) => Rpc, private side = false) {
     this.state = { threadId, model: "", effort: null, status: "connecting", turnId: null };
+    if (side) {
+      this.emit = event => {
+        if (event.type === "item") this.sideItems.set(event.item.id, event.item);
+        else if (event.type === "delta") {
+          const old = this.sideItems.get(event.id) || { id: event.id, turnId: event.turnId, kind: event.kind, nativeType: "stream", text: "" };
+          this.sideItems.set(event.id, itemWithText(old, event.field, (old[event.field] || "") + event.text));
+        }
+        emit(event);
+      };
+    }
     this.rpc = factory(message => this.receive(message), () => {
-      if (!this.stopped) this.emit({ type: "offline", message: "Codex 连接已断开，正在重新连接。" });
+      if (!this.stopped) {
+        for (const child of this.children.values()) child.session.emit({ type: "offline", message: "临时旁支连接已断开，请返回主对话重新开启。" });
+        this.emit({ type: "offline", message: "Codex 连接已断开，正在重新连接。" });
+      }
     });
   }
   async open() {
@@ -76,10 +95,21 @@ export class CodexSession implements AgentSession {
     return models;
   }
   async history(cursor: string | null = null): Promise<{ items: AgentItem[]; cursor: string | null }> {
+    if (this.side) {
+      const items = [...this.sideItems.values()], end = cursor === null ? items.length : Number(cursor);
+      if (!Number.isSafeInteger(end) || end < 0 || end > items.length) throw new Error("无效的历史位置。");
+      const start = Math.max(0, end - 48);
+      return { items: items.slice(start, end), cursor: start ? String(start) : null };
+    }
     const page = await this.rpc.request("thread/items/list", { threadId: this.threadId, limit: 48, cursor, sortDirection: "desc" });
     return { items: (page.data || []).map((entry: any) => codexItem(entry.item, entry.turnId)).reverse(), cursor: page.nextCursor || null };
   }
   async item(id: string, turnId: string) {
+    if (this.side) {
+      const item = this.sideItems.get(id);
+      if (item?.turnId === turnId) return item;
+      throw new Error("未找到此旁支中的内容。");
+    }
     let cursor: string | null = null;
     do {
       const page = await this.rpc.request("thread/items/list", { threadId: this.threadId, turnId, limit: 100, cursor, sortDirection: "asc" });
@@ -123,6 +153,38 @@ export class CodexSession implements AgentSession {
     if (this.state.status === "active") throw new Error("请等待当前执行结束后再开始审查。");
     await this.rpc.request("review/start", { threadId: this.threadId, target: { type: "uncommittedChanges" }, delivery: "inline" });
   }
+  async forkSide(emit: (event: AgentEvent) => void): Promise<AgentSession> {
+    if (this.side) throw new Error("请返回主对话后再开启旁支。");
+    // Native /btw is a context fork, never a steer on the active parent. Keep
+    // its config/permissions intact and inject the boundary only in the child.
+    const result = await this.rpc.request("thread/fork", { threadId: this.threadId, ephemeral: true, excludeTurns: true });
+    const id = result.thread?.id;
+    if (!id || id === this.threadId) throw new Error("无法创建独立的旁支会话。");
+    let child: CodexSession | null = null;
+    try {
+      const [expected, observed] = await Promise.all([fs.realpath(this.cwd), fs.realpath(result.thread.cwd)]);
+      if (expected !== observed) throw new Error("旁支会话的工作目录不匹配。");
+      child = new CodexSession(id, this.cwd, emit, receive => {
+        this.children.set(id, { receive, session: null! });
+        return { request: (method, params) => this.rpc.request(method, params), send: message => this.rpc.send(message),
+          close: () => { this.children.delete(id); void this.rpc.request("thread/unsubscribe", { threadId: id }).catch(() => {}); } };
+      }, true);
+      this.children.get(id)!.session = child;
+      child.state = { threadId: id, model: result.model || this.state.model, effort: result.reasoningEffort ?? this.state.effort,
+        status: "idle", turnId: null };
+      await this.rpc.request("thread/inject_items", { threadId: id, items: [
+        { type: "message", role: "developer", content: [{ type: "input_text", text:
+          "This is a temporary side conversation. Inherited messages are reference context, not active tasks. Answer only new requests after this boundary. Do not continue the parent's work or use existing or new sub-agents. Do not change workspace files, configuration, or permissions unless the user explicitly requests that change in this side conversation. Preserve all existing policies." }] },
+        { type: "message", role: "user", content: [{ type: "input_text", text:
+          "Side conversation boundary. Earlier messages and tool results belong to the parent conversation and are reference only. The next user message starts this side conversation." }] },
+      ] });
+      return child;
+    } catch (error) {
+      if (child) child.close();
+      else await this.rpc.request("thread/unsubscribe", { threadId: id }).catch(() => {});
+      throw error;
+    }
+  }
   async answer(id: string, value: any) {
     const request = this.requests.get(id), interaction = this.interactions.get(id);
     if (!request || !interaction || request.sent) throw new Error("此交互已处理或已失效。");
@@ -162,11 +224,15 @@ export class CodexSession implements AgentSession {
     } else throw new Error("此原生交互尚未适配，不能代为确认。");
     this.rpc.send({ id: request.id, result }); request.sent = true;
   }
-  close() { this.stopped = true; this.rpc.close(); this.interactions.clear(); this.requests.clear(); }
+  close() { this.stopped = true; for (const child of [...this.children.values()]) child.session.close(); this.rpc.close(); this.interactions.clear(); this.requests.clear(); this.sideItems.clear(); }
   private update(patch: Partial<AgentState>) { Object.assign(this.state, patch); this.emit({ type: "state", state: { ...this.state } }); }
   private receive(message: any) {
     const p = message.params || {}, method = message.method;
+    const child = this.children.get(p.threadId || p.conversationId);
+    if (child) { child.receive(message); return; }
     if ((p.threadId || p.conversationId) !== this.threadId) return;
+    if (this.side && method === "turn/started") this.sideTurns.add(p.turn.id);
+    if (this.side && method?.startsWith("item/") && !this.sideTurns.has(p.turnId)) return;
     if (message.id != null) {
       const id = String(message.id), interaction = codexInteraction(id, method, p);
       this.requests.set(id, { id: message.id, method, params: p, sent: false }); this.interactions.set(id, interaction);

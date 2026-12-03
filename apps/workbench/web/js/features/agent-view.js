@@ -7,28 +7,37 @@ import { statusContent } from "./agent-status.js";
 
 const sessions = new Map();
 let active = null, mount, menu, field, hooks = {};
+const allSessions = () => [...sessions.values()].flatMap(s => s.side ? [s, s.side] : [s]);
+const sessionFor = id => active?.id === id ? active : sessions.get(id);
 export function initAgentViews(callbacks) {
   hooks = callbacks; field = $("ti-field");
   mount = element("div", "ag-mount"); mount.id = "agent-view"; $("term").before(mount);
   menu = createAgentMenu($("term-input"), field);
-  window.addEventListener("online", () => { for (const s of sessions.values()) disconnect(s); if (active) connect(active); });
+  window.addEventListener("online", () => { for (const s of allSessions()) disconnect(s); if (active) connect(active); });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") { for (const s of sessions.values()) disconnect(s); }
+    if (document.visibilityState === "hidden") { for (const s of allSessions()) disconnect(s); }
     else if (active) connect(active);
   });
 }
-function create(id, target) {
-  const root = element("section", "ag-session"), historyButton = button("加载更早的内容", () => s.channel.history(true));
+function create(id, target, parent = null, sideId = null) {
+  const root = element("section", "ag-session"), historyStatus = element("div", "ag-history-status", "正在加载历史…");
+  historyStatus.hidden = true; historyStatus.setAttribute("role", "status");
   const viewport = element("div", "read-session ag-scroll"), scrollWrap = element("div", "ag-scroll-wrap"), forms = element("div", "ag-forms");
   const notice = element("div", "ag-notice"), note = element("span"), retry = button("重试", () => {
-    if (s.channel.state.connected) { s.channel.dismiss(); void s.channel.history(); }
+    if (s.channel.state.connected) { s.channel.dismiss(); void s.channel.history(!!s.channel.state.failedHistoryOlder); }
     else { disconnect(s); connect(s); }
   });
   notice.append(note, retry); notice.setAttribute("role", "status");
   const jump = button("", () => s.view.latest(), "ag-jump"); jump.hidden = true; jump.title = "回到最新内容"; jump.setAttribute("aria-label", jump.title); jump.innerHTML = '<span class="j-icon" data-icon="arrow-down" aria-hidden="true"></span>';
   const panel = element("div", "ag-panel"); panel.hidden = true;
-  scrollWrap.append(viewport, jump); root.append(historyButton, scrollWrap, panel, forms, notice); mount.append(root);
-  const s = { id, target, root, viewport, historyButton, forms, notice, note, retry, jump, panel,
+  if (parent) {
+    const bar = element("div", "ag-side-header");
+    bar.append(button("← 主对话", () => selectSession(parent)), element("span", "", "临时旁支")); root.append(bar);
+  }
+  viewport.tabIndex = 0;
+  scrollWrap.append(viewport, historyStatus, jump); root.append(scrollWrap, panel, forms, notice); mount.append(root);
+  root.hidden = true;
+  const s = { id, target, parent, sideId, root, viewport, historyStatus, forms, notice, note, retry, jump, panel,
     appendDraft(text) { hooks.append?.(id, text); },
     interactionNodes: new Map(), ws: null, timer: null, timeout: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
   s.channel = createAgentChannel({ change: (_state, kind) => {
@@ -37,9 +46,36 @@ function create(id, target) {
   }, receipt: receipt => {
     const echo = s.channel.state.rows.find(row => row.commandId === receipt.id); if (echo) echo.version++;
     hooks.receipt?.(s.id, receipt);
+    if (!parent && receipt.operation === "side" && receipt.state === "delivered" && receipt.result?.sideId) openSide(s, receipt.result.sideId, receipt.id);
   } });
-  s.view = createTranscriptView(viewport, row => renderAgentRow(s, row), following => { jump.hidden = following; });
+  s.view = createTranscriptView(viewport, row => renderAgentRow(s, row), following => { jump.hidden = following; }, () => {
+    const state = s.channel.state;
+    if (!s.shown || !state.connected || !state.loaded || !state.cursor || state.loading || state.error) return false;
+    void s.channel.history(true); return true;
+  });
   return s;
+}
+function selectSession(s) {
+  if (active && active !== s) { active.root.hidden = true; active.shown = false; }
+  active = s;
+  (s.parent || s).showSide = !!s.parent;
+  s.shown = true; s.lastUsed = Date.now(); s.root.hidden = false;
+  if (s.parent) s.parent.lastUsed = s.lastUsed;
+  hooks.scope?.(s.id, s.sideId || "");
+  document.body.classList.add("agent-unified"); s.view.show(); schedule(s); connect(s);
+}
+function openSide(parent, sideId, operationId) {
+  parent.openedSides ||= new Set();
+  if (parent.disposed || parent.openedSides.has(operationId)) return;
+  parent.openedSides.add(operationId);
+  if (parent.openedSides.size > 128) parent.openedSides.delete(parent.openedSides.values().next().value);
+  if (parent.side?.sideId !== sideId) {
+    if (parent.side) destroy(parent.side);
+    const query = new URLSearchParams(parent.target.query); query.set("side", sideId);
+    parent.side = create(parent.id, { ...parent.target, query: query.toString() }, parent, sideId);
+  }
+  parent.showSide = true;
+  if (active?.id === parent.id && active !== parent.side) selectSession(parent.side);
 }
 function schedule(s) {
   if (!s.shown || s.frame !== null || s.disposed) return;
@@ -48,8 +84,7 @@ function schedule(s) {
 function paint(s) {
   const state = s.channel.state;
   if (s.contentDirty) { s.contentDirty = false; s.view.update(state.rows.filter(hasAgentContent)); }
-  s.historyButton.hidden = !state.cursor;
-  s.historyButton.disabled = state.loading; s.historyButton.textContent = state.loading ? "读取中…" : "加载更早的内容";
+  s.historyStatus.hidden = !(state.loading && state.loaded && state.cursor);
   s.note.textContent = state.error || (!state.connected ? "正在连接会话…" : !state.loaded ? "正在读取会话…" : !state.rows.length ? "会话已连接，可以开始输入。" : "");
   s.notice.hidden = !s.note.textContent; s.retry.hidden = !state.error;
   for (const [id, form] of s.interactionNodes) if (!s.channel.interactions.has(id)) { form.node.remove(); s.interactionNodes.delete(id); }
@@ -80,6 +115,7 @@ function connect(s) {
   ws.onmessage = event => {
     if (!current()) return;
     let frame; try { frame = JSON.parse(event.data); } catch { s.channel.receive(event.data); return; }
+    if (frame.type === "side" && !s.parent && s.channel.commands.has(frame.id)) openSide(s, frame.sideId, frame.id);
     s.channel.receive(frame);
     if (s.channel.state.connected) { s.retryDelay = 500; s.startupAttempts = 0; }
     else if (frame.type === "unavailable" && frame.retryable && s.startupAttempts < 3) {
@@ -103,8 +139,7 @@ export function openAgentView(id, target) {
   let s = sessions.get(id);
   if (s && s.target.query !== target.query) { disposeAgentView(id); s = null; }
   if (!s) { s = create(id, target); sessions.set(id, s); }
-  active = s; s.shown = true; s.lastUsed = Date.now(); s.root.hidden = false;
-  document.body.classList.add("agent-unified"); s.view.show(); schedule(s); connect(s);
+  selectSession(s.showSide && s.side ? s.side : s);
   for (const old of [...sessions.values()].sort((a, b) => a.lastUsed - b.lastUsed)) {
     if (sessions.size <= 6) break;
     if (old !== s) disposeAgentView(old.id);
@@ -118,19 +153,22 @@ export function closeAgentView() {
 }
 export function disposeAgentView(id) {
   const s = sessions.get(id); if (!s) return;
-  if (active === s) closeAgentView();
+  if (active?.id === id) closeAgentView();
+  if (s.side) destroy(s.side);
+  destroy(s); sessions.delete(id);
+}
+function destroy(s) {
   s.disposed = true; disconnect(s); s.view.dispose(); s.root.remove();
   if (s.frame !== null) cancelAnimationFrame(s.frame);
-  sessions.delete(id);
 }
 export function agentState(id) {
-  const s = sessions.get(id), state = s?.channel.state;
+  const s = sessionFor(id), state = s?.channel.state;
   return { connected: !!state?.connected, error: state?.error || "", pending: [...(s?.channel.commands.values() || [])].filter(c => c.state === "pending").length,
     running: state?.runtime?.status === "active", label: runLabel(state?.runtime?.status),
     stopping: [...(s?.channel.commands.values() || [])].some(c => c.operation === "interrupt" && c.state === "pending") };
 }
 export function stopAgent(id) {
-  const s = sessions.get(id), state = agentState(id);
+  const s = sessionFor(id), state = agentState(id);
   if (!s || !state.connected || !state.running || state.stopping) return null;
   return s.channel.command("interrupt", {});
 }
@@ -152,6 +190,7 @@ function runCommand(s, command) {
   menu.hide();
   if (command.kind === "model") { showModels(s); return true; }
   if (command.kind === "help") { showCommands(s, ""); return true; }
+  if (command.kind === "side") return !!s.channel.command("side", { text: "", images: [] });
   if (command.kind === "interrupt") return !!stopAgent(s.id);
   if (command.kind === "status") {
     s.panel.hidden = false;
@@ -183,10 +222,14 @@ export function agentKey(event) {
   return false;
 }
 export function submitAgent(id, text, images) {
-  const s = sessions.get(id); if (!s) return null;
+  const s = sessionFor(id); if (!s) return null;
   if (text.trimStart().startsWith("/")) {
-    const match = /^\/([\w-]+)\s*$/.exec(text.trim()), command = match && s.channel.state.commands.find(c => c.name === match[1]);
-    if (!command || images.length) {
+    const match = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim()), command = match && s.channel.state.commands.find(c => c.name === match[1]);
+    if (command?.kind === "side") {
+      const operationId = s.channel.command("side", { text: match[2] || "", images });
+      return operationId ? { id: operationId } : null;
+    }
+    if (!command || match[2]?.trim() || images.length) {
       s.channel.receive({ type: "notice", message: "此指令或参数尚未接入。输入 /help 查看可用指令；内容未发送给模型。" }); return null;
     }
     return runCommand(s, command) ? { command: true } : null;

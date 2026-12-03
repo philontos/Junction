@@ -1,3 +1,4 @@
+import { projectContext, updateContextFields } from "../../../../../packages/agent-adapters/node/browser/context-model.js";
 // Browser-owned conversation state. Commands are queried after a reconnect,
 // never replayed; rendering and local editing do not depend on their receipts.
 export const AGENT_PROTOCOL = "junction-agent/1";
@@ -33,6 +34,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     });
   }
   function upsert(item, live = true) {
+    if (item.context) item = { ...item, ...projectContext(item.context), title: item.title || projectContext(item.context).title };
     const old = items.get(item.id);
     if (old) { const open = old.open; Object.assign(old, item, { open, version: old.version + 1, sequence: ++sequence }); }
     else {
@@ -74,9 +76,9 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
         const live = state.rows.filter(row => !row.local), local = state.rows.filter(row => row.local);
         state.rows = live.concat(incoming, local);
       }
-      state.cursor = older || !state.loaded ? page.cursor : previousCursor; state.loaded = true;
+      state.cursor = older || !state.loaded ? page.cursor : previousCursor; state.loaded = true; state.failedHistoryOlder = false;
       notify(older ? "prepend" : "history");
-    } catch (error) { if (epoch === generation) { state.error = error.message; notify("error"); } }
+    } catch (error) { if (epoch === generation) { state.error = error.message; state.failedHistoryOlder = older; notify("error"); } }
     finally { if (epoch === generation) { state.loading = false; notify("loading"); } }
   }
   function receive(raw) {
@@ -85,7 +87,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     if (frame.type === "ready") {
       if (state.runtime && state.runtime.threadId !== frame.state.threadId) { items.clear(); state.rows = []; state.cursor = null; state.loaded = false; }
       state.connected = true; state.error = ""; state.runtime = frame.state;
-      state.models = frame.models; state.commands = frame.commands; state.selection = frame.selection;
+      state.models = frame.models; state.commands = frame.commands; state.capabilities = frame.capabilities || {}; state.selection = frame.selection;
       interactions.clear(); for (const interaction of frame.interactions || []) interactions.set(interaction.id, interaction);
       const ids = [...commands.values()].filter(c => ["pending", "unknown"].includes(c.state)).map(c => c.id);
       if (ids.length) { try { queryReceipts(ids); } catch { close(); return; } }
@@ -104,6 +106,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     else if (frame.type === "delta") {
       if (!items.has(frame.id)) upsert({ id: frame.id, turnId: frame.turnId, kind: frame.kind, nativeType: "stream", text: "" });
       const item = items.get(frame.id); item[frame.field] = (item[frame.field] || "") + frame.text;
+      item.context = updateContextFields(item.context, item.text, item.detail || "");
       item[frame.field + "Length"] = frame.length; item.sequence = ++sequence; item.version++; notify("content");
     } else if (frame.type === "state") { state.runtime = frame.state; notify("state"); }
     else if (frame.type === "selection") { state.selection = frame.selection; state.models = frame.models; notify("selection"); }

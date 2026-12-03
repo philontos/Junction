@@ -2,9 +2,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import type { AgentEvent, AgentItem, AgentModel, AgentSession } from "@junction/agent-adapters/session";
-import { CodexSession } from "@junction/agent-adapters/codex-session";
-import { CodexRpc, RpcError } from "@junction/agent-adapters/codex-rpc";
-import { readCodexBinding } from "@junction/agent-adapters/codex-binding";
+import { interactiveBinding } from "@junction/agent-adapters/interactive";
+import { AgentOperationError } from "@junction/agent-adapters/session";
+import { itemWithText, previewContext } from "@junction/agent-adapters/content";
+import { asAgentKind } from "@junction/agent-adapters";
 import type { Runner } from "../fleet/runner.js";
 import type { Task } from "../core/db.js";
 import { taskCwd } from "../task/workspace.js";
@@ -14,6 +15,7 @@ export const AGENT_PROTOCOL = "junction-agent/1";
 type Selection = { model: string; effort: string | null };
 type Receipt = { type: "receipt"; id: string; state: "pending" | "delivered" | "failed" | "unknown"; error?: string; result?: unknown };
 export const previewItem = (item: AgentItem) => ({ ...item, text: item.text.slice(0, 16000), detail: item.detail?.slice(0, 16000),
+  context: previewContext(item, item.text.slice(0, 16000), (item.detail || '').slice(0, 16000)),
   textLength: item.text.length, detailLength: item.detail?.length || 0,
   images: item.images?.map(() => ({})) }); // Owner-local paths and data URLs stay on the node.
 
@@ -30,11 +32,13 @@ export class AgentTaskSession {
   private contentBytes = 0;
   private queue = Promise.resolve();
   private closed = false;
+  private side: { id: string; session: AgentTaskSession } | null = null;
   touched = Date.now();
-  get retained() { return this.listeners.size > 0 || [...this.records.values()].some(r => r.receipt.state === "pending"); }
+  get retained(): boolean { return this.listeners.size > 0 || [...this.records.values()].some(r => r.receipt.state === "pending")
+    || !!this.side && (this.side.session.retained || this.side.session.adapter.state.status === "active"); }
   private settingsFile: string;
   constructor(readonly task: Task, private runner: Runner, threadId: string,
-    factory: (emit: (event: AgentEvent) => void) => AgentSession) {
+    factory: (emit: (event: AgentEvent) => void) => AgentSession, private isSide = false) {
     this.settingsFile = path.join(runner.dataDir, "tasks", String(task.id), "agent-selection.json");
     this.adapter = factory(event => this.event(event));
   }
@@ -48,10 +52,15 @@ export class AgentTaskSession {
     if (this.selection && !this.catalog.some(m => m.id === this.selection!.model && (!this.selection!.effort || m.efforts.includes(this.selection!.effort)))) this.selection = null;
   }
   get online() { return !this.closed; }
+  sideSession(id: string) {
+    if (!this.side || this.side.id !== id || !this.side.session.online) throw new Error("此临时旁支已结束，请从主对话重新开启。");
+    return this.side.session;
+  }
   snapshot() { return { state: this.adapter.state, selection: this.selection, models: this.catalog,
-    interactions: [...this.adapter.interactions.values()], commands: this.adapter.commands }; }
+    interactions: [...this.adapter.interactions.values()], commands: this.adapter.commands.filter(command => !this.isSide || command.kind !== "side"),
+    capabilities: this.adapter.capabilities || {}, sideId: this.side?.id || null }; }
   listen(fn: (event: object) => void) { this.touched = Date.now(); this.listeners.add(fn); return () => { this.touched = Date.now(); this.listeners.delete(fn); }; }
-  close() { this.closed = true; this.adapter.close(); this.listeners.clear(); this.content.clear(); this.contentBytes = 0; }
+  close() { this.closed = true; this.side?.session.close(); this.side = null; this.adapter.close(); this.listeners.clear(); this.content.clear(); this.contentBytes = 0; }
   private emit(event: object) { for (const listener of this.listeners) listener(event); }
   private remember(item: AgentItem) {
     const old = this.content.get(item.id);
@@ -70,7 +79,7 @@ export class AgentTaskSession {
       const previous = item[event.field] || "";
       // Keep the full content; only the preview is bounded. Final item events
       // replace streaming aggregates with the provider's authoritative value.
-      this.remember({ ...item, [event.field]: previous + event.text });
+      this.remember(itemWithText(item, event.field, previous + event.text));
       this.emit({ ...event, text: event.text.slice(0, Math.max(0, 16000 - previous.length)), length: previous.length + event.text.length });
     } else {
       if (event.type === "offline") this.closed = true;
@@ -106,10 +115,10 @@ export class AgentTaskSession {
     const run = async () => {
       try {
         if (!alive() || this.closed) throw new Error("连接已断开，操作未发送。");
-        await this.perform(id, operation, args);
-        entry.receipt = { type: "receipt", id, state: "delivered" };
+        const result = await this.perform(id, operation, args);
+        entry.receipt = { type: "receipt", id, state: "delivered", ...(result ? { result } : {}) };
       } catch (error) {
-        entry.receipt = { type: "receipt", id, state: error instanceof RpcError && error.uncertain ? "unknown" : "failed", error: error instanceof Error ? error.message : "操作失败" };
+        entry.receipt = { type: "receipt", id, state: error instanceof AgentOperationError && error.uncertain ? "unknown" : "failed", error: error instanceof Error ? error.message : "操作失败" };
       }
       this.emit(entry.receipt);
     };
@@ -119,17 +128,32 @@ export class AgentTaskSession {
     return entry.receipt;
   }
   private async perform(id: string, operation: string, args: any) {
-    if (operation === "submit") {
+    const capability = ({ submit: "send", side: "fork", model: "models", interrupt: "interrupt", compact: "compact", review: "review", answer: "approvals" } as const)[operation as "submit"];
+    if (capability && this.adapter.capabilities?.[capability] === false) throw new Error("此 Agent 尚未提供该能力。输入 /help 查看可用指令。");
+    if (operation === "submit" || operation === "side") {
       if (typeof args?.text !== "string" || args.text.length > 256000 || !Array.isArray(args.images) || args.images.length > 8) throw new Error("提交内容无效。");
       const images: string[] = [];
       for (const name of args.images) {
         if (typeof name !== "string" || !/^paste-[\w-]+\.(png|jpe?g|webp|gif)$/.test(name)) throw new Error("图片附件无效。");
         const base = pasteTargetBase(this.task);
         if (!base) throw new Error("任务没有附件目录。");
-        const file = pastedDest(base, name, "codex");
+        const file = pastedDest(base, name, asAgentKind(this.task.agent));
         const stat = await fs.lstat(file);
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 25 * 1024 * 1024) throw new Error("图片附件不可用。");
         images.push(file);
+      }
+      if (operation === "side") {
+        if (this.isSide || !this.adapter.forkSide) throw new Error("此会话尚不支持旁支对话。");
+        if (!this.side?.session.online) {
+          let child: AgentTaskSession | null = null; const buffered: AgentEvent[] = [];
+          const adapter = await this.adapter.forkSide(event => child ? child.event(event) : buffered.push(event));
+          child = new AgentTaskSession(this.task, this.runner, adapter.state.threadId, () => adapter, true);
+          child.catalog = this.catalog; for (const event of buffered) child.event(event);
+          this.side = { id, session: child };
+        }
+        if (args.text.trim() || images.length) await this.side.session.adapter.submit(id, args.text, images, this.side.session.selection || undefined);
+        this.emit({ type: "side", id, sideId: this.side.id });
+        return { sideId: this.side.id };
       }
       await this.adapter.submit(id, args.text, images, this.selection || undefined);
     } else if (operation === "model") {
@@ -137,9 +161,11 @@ export class AgentTaskSession {
       const model = catalog.find(m => m.id === args?.model);
       if (!model || (args.effort != null && !model.efforts.includes(args.effort))) throw new Error("当前账号不支持此模型或推理强度。");
       const selection = { model: model.id, effort: args.effort || model.defaultEffort || null };
-      await fs.mkdir(path.dirname(this.settingsFile), { recursive: true, mode: 0o700 });
-      await fs.writeFile(this.settingsFile + ".next", JSON.stringify({ threadId: this.adapter.state.threadId, ...selection }), { mode: 0o600 });
-      await fs.rename(this.settingsFile + ".next", this.settingsFile);
+      if (!this.isSide) {
+        await fs.mkdir(path.dirname(this.settingsFile), { recursive: true, mode: 0o700 });
+        await fs.writeFile(this.settingsFile + ".next", JSON.stringify({ threadId: this.adapter.state.threadId, ...selection }), { mode: 0o600 });
+        await fs.rename(this.settingsFile + ".next", this.settingsFile);
+      }
       this.catalog = catalog; this.selection = selection;
       this.emit({ type: "selection", selection, models: catalog });
     } else if (operation === "interrupt") await this.adapter.interrupt();
@@ -161,17 +187,16 @@ export function createAgentSessions(runner: Runner) {
   }, 60000);
   prune.unref();
   return async (task: Task): Promise<AgentTaskSession> => {
-    if (runner.kind !== "local" || task.agent !== "codex" || task.kind === "local") throw new Error("此任务尚未接入统一会话界面。");
+    if (runner.kind !== "local" || task.kind === "local") throw new Error("此任务尚未接入统一会话界面。");
     const key = `${task.id}:${task.session}:${task.created_at}`;
     const existing = sessions.get(key);
     if (existing) { const session = await existing; if (session.online) return session; session.close(); sessions.delete(key); }
     if (sessions.size >= 32) throw new Error("打开的会话过多，请关闭不用的任务后重试。");
     const opening = (async () => {
-      const binding = await readCodexBinding(runner.dataDir, task.session, taskCwd(task));
+      const binding = await interactiveBinding(task.agent, runner.dataDir, task.session, taskCwd(task));
       if (!binding) throw new Error("此旧任务仍使用原终端；新建或恢复任务后可使用统一交互。");
       const threadId = binding.threadId;
-      const session = new AgentTaskSession(task, runner, threadId, emit => new CodexSession(threadId, taskCwd(task), emit,
-        (receive, offline) => new CodexRpc(receive, offline, binding)));
+      const session = new AgentTaskSession(task, runner, threadId, emit => binding.create(emit));
       try { await session.open(); return session; } catch (error) { session.close(); throw error; }
     })();
     sessions.set(key, opening);

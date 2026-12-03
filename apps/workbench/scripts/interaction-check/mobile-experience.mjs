@@ -95,15 +95,15 @@ async function checkScrolling(mode, id) {
   await cdp.evaluate(`document.querySelector(${JSON.stringify(jump(mode))}).click();true`); await pause(180);
   assert.ok((await info(mode)).gap <= 1, `${mode}: explicit jump remains available`);
   if (mode === 'agent') {
-    await scroll(mode, '800'); await pause(180);
+    await scroll(mode, '0');
+    await wait("!document.querySelector('.ag-session:not([hidden]) .ag-history-status').hidden");
     const anchor = () => cdp.evaluate(`(() => {
       const v = document.querySelector('.ag-session:not([hidden]) .ag-scroll'), top = v.getBoundingClientRect().top;
       const row = [...v.querySelectorAll('.ag-row')].find(row => row.getBoundingClientRect().bottom > top + 15);
       return { id: row.dataset.item, offset: row.getBoundingClientRect().top - top };
     })()`);
     const before = await anchor();
-    await cdp.evaluate("document.querySelector('.ag-session:not([hidden]) > button').click();true");
-    await wait("!document.querySelector('.ag-session:not([hidden]) > button').disabled"); await pause(180);
+    await wait("document.querySelector('.ag-session:not([hidden]) .ag-history-status').hidden"); await pause(250);
     const after = await anchor();
     assert.equal(after.id, before.id, 'prepending history keeps the same visible item');
     assert.ok(Math.abs(after.offset - before.offset) <= 1, 'prepending history keeps the same reading offset');
