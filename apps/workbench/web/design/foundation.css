@@ -1,0 +1,14 @@
+/* Existing button metrics and states, shared without changing product layout. */
+button { font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.4; padding: 4px 11px; border-radius: 6px; cursor: pointer; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); transition: background .12s, border-color .12s; touch-action: manipulation; }
+button:hover { background: var(--surface-3); }
+button.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+button.primary:hover { background: var(--accent-strong-h); border-color: var(--accent-strong-h); }
+button.accent { background: #d977571f; border-color: #d9775755; color: var(--accent-text); }
+button.accent:hover { background: #d9775730; border-color: #d9775799; }
+button.sec { background: var(--surface-2); }
+button.danger { background: var(--surface-2); border-color: var(--border); color: var(--red-text); }
+button.danger:hover { background: #f8514914; border-color: #f85149aa; }
+
+@media (prefers-reduced-motion: reduce) {
+  button, button::before, button::after { transition-duration: 0s !important; }
+}

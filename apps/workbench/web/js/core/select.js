@@ -9,7 +9,7 @@ const escapeLabel = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&
 
 export function csMount(id, onChange) {
   const root = $(id);
-  root.innerHTML = `<button type="button" class="cs-trigger"><span class="cs-label ph"></span><span class="cs-caret">▾</span></button><div class="cs-menu" hidden></div>`;
+  root.innerHTML = `<button type="button" class="cs-trigger"><span class="cs-label ph"></span><span class="cs-caret" aria-hidden="true"></span></button><div class="cs-menu" hidden></div>`;
   const trigger = root.querySelector(".cs-trigger"),
         label = root.querySelector(".cs-label"),
         menu = root.querySelector(".cs-menu");
@@ -21,7 +21,7 @@ export function csMount(id, onChange) {
     label.textContent = cur ? cur.label : self.ph;
     label.classList.toggle("ph", !cur);
     menu.innerHTML = self.options.length
-      ? self.options.map(o => `<div class="cs-opt ${o.value === self.value ? "sel" : ""}" data-v="${encodeURIComponent(o.value)}">${escapeLabel(o.label)}<span class="ck">✓</span></div>`).join("")
+      ? self.options.map(o => `<div class="cs-opt ${o.value === self.value ? "sel" : ""}" data-v="${encodeURIComponent(o.value)}">${escapeLabel(o.label)}<span class="ck"><span class="j-icon" data-icon="check" aria-hidden="true"></span></span></div>`).join("")
       : `<div class="cs-empty">${t("cs.empty")}</div>`;
   }
   self.repaint = paint;

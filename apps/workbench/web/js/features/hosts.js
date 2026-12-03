@@ -240,22 +240,22 @@ function fleetCard(hostId, tk, orderKey = null) {
   // → defaults to claude. Colour only, no text label.
   const agent = typeof tk.agent === "string" && /^[a-z][a-z0-9_-]*$/.test(tk.agent) ? tk.agent : "claude";
   const meta = tk.kind === "local" || tk.kind === "directory"
-    ? `<div class="muted">📂 <code>${esc(tk.cwd || "~")}</code> <span class="tag-local">${tk.kind === "directory" ? agent : t("local.tag")}</span></div>`
+    ? `<div class="muted"><span class="j-icon" data-icon="folder" aria-hidden="true"></span> <code>${esc(tk.cwd || "~")}</code> <span class="tag-local">${tk.kind === "directory" ? agent : t("local.tag")}</span></div>`
     : `<div class="muted">${tk.base_branch} → <code>${tk.work_branch}</code></div>`;
   const lifecycle = taskLifecycle(tk);
   let icon, note = "";
   if (lifecycle.action === "stop") {
     icon = { glyph: `<span class="stop-ico" aria-hidden="true"></span>`, cls: " stop", title: t("task.stopTitle"), fn: `stopNodeTask(${hostId},${tk.id})` };
   } else if (lifecycle.action === "removeWorktree") {
-    icon = { glyph: "🗑", cls: "", title: t("task.removeWorktree"), fn: `removeNodeWt(${hostId},${tk.id})` };
+    icon = { glyph: `<span class="j-icon" data-icon="trash" aria-hidden="true"></span>`, cls: "", title: t("task.removeWorktree"), fn: `removeNodeWt(${hostId},${tk.id})` };
     note = `<div class="muted">${t("task.worktreeKept")}</div>`;
   } else {
-    icon = { glyph: "🗑", cls: "", title: t("task.deleteRecord"), fn: `deleteNodeTask(${hostId},${tk.id})` };
+    icon = { glyph: `<span class="j-icon" data-icon="trash" aria-hidden="true"></span>`, cls: "", title: t("task.deleteRecord"), fn: `deleteNodeTask(${hostId},${tk.id})` };
   }
   const runtime = taskRuntimePresentation(tk, t);
   if (lifecycle.active && runtime.detail) note = `<div class="muted">${esc(runtime.detail)}</div>`;
   const resumeBtn = lifecycle.resumable
-    ? `<button class="t-resume" title="${t("task.resumeTitle")}" onclick="event.stopPropagation();resumeNodeTask(${hostId},${tk.id})">⟳ ${t("task.resume")}</button>`
+    ? `<button class="t-resume" title="${t("task.resumeTitle")}" onclick="event.stopPropagation();resumeNodeTask(${hostId},${tk.id})"><span class="j-icon" data-icon="refresh" aria-hidden="true"></span> ${t("task.resume")}</button>`
     : "";
   const open = lifecycle.connectable ? ` clickable" onclick="connectNode(${hostId},${tk.id})` : "";
   const drag = orderKey && tk.kind === "repo" && tk.status !== "cleaned"
@@ -321,7 +321,7 @@ function blockedHosts() {
 function renderRail(hosts, blocked) {
   const icon = h => {
     const online = h.kind === "local" || h.status === "online";
-    const glyph = h.kind === "local" ? "🖥" : "▦";
+    const glyph = h.kind === "local" ? `<span class="j-icon" data-icon="monitor" aria-hidden="true"></span>` : `<span class="j-icon" data-icon="server" aria-hidden="true"></span>`;
     // offline wins (you can't act on it); else amber if a task here needs you; else green
     const waiting = online && blocked.has(h.id);
     const dotClass = !online ? "off" : waiting ? "waiting" : "on";
@@ -330,7 +330,7 @@ function renderRail(hosts, blocked) {
     return `<button class="rchip${h.id === state.activeHostId ? " active" : ""}" title="${title}" onclick="selectHost(${h.id})"><span class="rdot ${dotClass}"></span>${glyph}</button>`;
   };
   $("m-rail").innerHTML = hosts.map(icon).join("")
-    + `<button class="rchip add" title="${t("discovery.title")}" onclick="openDiscoveryModal()">＋</button>`;
+    + `<button class="rchip add" title="${t("discovery.title")}" onclick="openDiscoveryModal()"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button>`;
 }
 // duringAutoFollow: on mobile, tapping a machine chip must stay on the LIST view.
 // followHostTask re-attaches the dock to that machine's last task (to keep it
@@ -439,33 +439,33 @@ function renderListHtml() {
   const remoteReady = !isLocal && fl?.ok && !fl.needsUpdate;
 
   const gear = isLocal ? ""
-    : `<button class="mh-gear" title="${t("host.manage")}" onclick="event.stopPropagation();toggleHostMenu(${h.id})">⚙</button>`;
+    : `<button class="mh-gear" title="${t("host.manage")}" onclick="event.stopPropagation();toggleHostMenu(${h.id})"><span class="j-icon" data-icon="settings" aria-hidden="true"></span></button>`;
   const selfUpdate = isLocal
     ? `<button id="self-update" class="mh-self-update${selfUpdating ? " updating" : ""}" title="${t("system.updateTitle")}" aria-label="${t("system.updateTitle")}" onclick="updateSelf()" ${selfUpdating ? "disabled" : ""}><span class="sync-icon" aria-hidden="true"></span></button>`
     : "";
   const canAddRepo = isLocal || remoteReady;
-  const newRepo = `<button class="mh-act mh-add-repo" ${canAddRepo ? "" : "disabled"} onclick="openRepoModal(${h.id})">＋${t("repo.repoWord")}</button>`;
-  const newTask = isLocal ? `<button class="mh-act mh-new-task" onclick="openTaskModal()">＋${t("task.new")}</button>` : "";
+  const newRepo = `<button class="mh-act mh-add-repo" ${canAddRepo ? "" : "disabled"} onclick="openRepoModal(${h.id})"><span class="j-icon" data-icon="plus" aria-hidden="true"></span>${t("repo.repoWord")}</button>`;
+  const newTask = isLocal ? `<button class="mh-act mh-new-task" onclick="openTaskModal()"><span class="j-icon" data-icon="plus" aria-hidden="true"></span>${t("task.new")}</button>` : "";
   // fleet/bootstrap status for this remote machine: bootstrapped+reachable shows a
   // live task count; reachable-but-not-installed offers a one-click Bootstrap; an
   // unreachable/erroring node says so. Read from the last /api/fleet snapshot.
   let fleetRow = "";
   if (!isLocal) {
     if (bootstrappingHosts.has(h.id)) {
-      fleetRow = `<div class="mh-fleet">⏳ ${t("host.installing")}</div>`;
+      fleetRow = `<div class="mh-fleet"><span class="j-icon" data-icon="clock" aria-hidden="true"></span> ${t("host.installing")}</div>`;
     } else if (h.connection_source === "tailscale" && h.ssh_ready === 0) {
-      fleetRow = `<div class="mh-fleet off">⚠ ${t("host.sshPending")}</div>`;
+      fleetRow = `<div class="mh-fleet off"><span class="j-icon" data-icon="warning" aria-hidden="true"></span> ${t("host.sshPending")}</div>`;
     } else if (fl?.ok && fl.needsUpdate) {
-      fleetRow = `<div class="mh-fleet off">⚠ ${t("host.outdated")}</div>`;
+      fleetRow = `<div class="mh-fleet off"><span class="j-icon" data-icon="warning" aria-hidden="true"></span> ${t("host.outdated")}</div>`;
     } else if (fl?.ok) {
-      fleetRow = `<div class="mh-fleet">🛰 ${t("host.liveTasks", { n: fl.tasks?.length ?? 0 })}</div>`;
+      fleetRow = `<div class="mh-fleet"><span class="j-icon" data-icon="server" aria-hidden="true"></span> ${t("host.liveTasks", { n: fl.tasks?.length ?? 0 })}</div>`;
     } else if (fl?.reason === "notBootstrapped") {
-      fleetRow = `<button class="mh-boot" onclick="bootstrapHost(${h.id})">⬇ ${t("host.bootstrap")}</button>`;
+      fleetRow = `<button class="mh-boot" onclick="bootstrapHost(${h.id})"><span class="j-icon" data-icon="download" aria-hidden="true"></span> ${t("host.bootstrap")}</button>`;
     } else if (fl) {
-      fleetRow = `<div class="mh-fleet off">⚠ ${t("host." + (fl.reason || "error"))}</div>`;
+      fleetRow = `<div class="mh-fleet off"><span class="j-icon" data-icon="warning" aria-hidden="true"></span> ${t("host." + (fl.reason || "error"))}</div>`;
     } else {
       // no fleet snapshot yet for this remote → still let the user kick off install
-      fleetRow = `<button class="mh-boot" onclick="bootstrapHost(${h.id})">⬇ ${t("host.bootstrap")}</button>`;
+      fleetRow = `<button class="mh-boot" onclick="bootstrapHost(${h.id})"><span class="j-icon" data-icon="download" aria-hidden="true"></span> ${t("host.bootstrap")}</button>`;
     }
   }
   // an installed + reachable node can be updated in place (git pull its src)
@@ -479,7 +479,7 @@ function renderListHtml() {
     </div>` : "";
   const cloud=!!nodeBase() || document.body.classList.contains('cloud-workspace');
   const title=isLocal ? t(cloud ? "workspace.tasks" : "host.local") : cloud ? `SSH · ${h.name}` : h.name;
-  const header = `<div class="mh${isLocal ? " mh-local" : ""}">${cloud && isLocal ? "" : `<span class="mh-ic">${isLocal ? "🖥" : "▦"}</span>`}<span class="mh-name" title="${esc(title)}">${esc(title)}</span>${gear}${selfUpdate}${newTask}${newRepo}${menu}</div>`;
+  const header = `<div class="mh${isLocal ? " mh-local" : ""}">${cloud && isLocal ? "" : `<span class="mh-ic">${isLocal ? `<span class="j-icon" data-icon="monitor" aria-hidden="true"></span>` : `<span class="j-icon" data-icon="server" aria-hidden="true"></span>`}</span>`}<span class="mh-name" title="${esc(title)}">${esc(title)}</span>${gear}${selfUpdate}${newTask}${newRepo}${menu}</div>`;
   let content = "";
   if (isLocal) {
     const repoBlocks = state.repos.map(r => {
@@ -497,7 +497,7 @@ function renderListHtml() {
     const shells = tasks.filter(tk => tk.kind === "local" && tk.status !== "cleaned" && !isShadowedByPending(tk));
     const shellCards = pendingShellCards(h.id).map(pendingCard).join("") + shells.map(tk => taskCard(tk, true)).join("");
     const shellBlock = `<div class="grp open grp-shells${shellCards ? "" : " is-empty"}"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>
-        <button class="grp-act shell-new" title="${t("local.new")}" onclick="event.stopPropagation();addLocalTask()">＋</button></div>
+        <button class="grp-act shell-new" title="${t("local.new")}" onclick="event.stopPropagation();addLocalTask()"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button></div>
         ${shellCards || `<div class="grp-empty">${t("local.none")}</div>`}</div>`;
     const archived = tasks.filter(tk => tk.status === "cleaned");
     const archBlock = `<div class="grp grp-archived${archived.length ? "" : " is-empty"}${archivedOpen ? " open" : ""}"><div class="grp-head" onclick="toggleArchived()">
@@ -518,19 +518,19 @@ function renderListHtml() {
       const cards = pend + mine.map(tk => fleetCard(h.id, tk, orderKey)).join("");
       const code = canCode && ready
         ? `<button class="grp-code" title="${t("code.open")}" onclick="event.stopPropagation();openRepoCode(${r.id},${h.id})"><span class="code-ico" aria-hidden="true"></span></button>` : "";
-      const del = remoteReady ? `<button class="grp-del" title="${t("repo.delTitle")}" onclick="event.stopPropagation();delNodeRepo(${h.id},${r.id})">🗑</button>` : "";
-      const add = remoteReady && ready ? `<button class="grp-act" title="${t("node.newTask")}" onclick="event.stopPropagation();openNodeTaskModal(${h.id},${r.id})">＋</button>` : "";
+      const del = remoteReady ? `<button class="grp-del" title="${t("repo.delTitle")}" onclick="event.stopPropagation();delNodeRepo(${h.id},${r.id})"><span class="j-icon" data-icon="trash" aria-hidden="true"></span></button>` : "";
+      const add = remoteReady && ready ? `<button class="grp-act" title="${t("node.newTask")}" onclick="event.stopPropagation();openNodeTaskModal(${h.id},${r.id})"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button>` : "";
       const status = r.status && r.status !== "ready" ? `<span class="grp-status ${r.status === "error" ? "error" : ""}">${esc(r.status)}</span>` : "";
-      return `<div class="grp open"><div class="grp-head repo-head" role="button" tabindex="0" title="${esc(t("repo.infoOpen"))}" onclick="openRepoDetails(${Number(r.id)},${h.id})" onkeydown="openRepoDetailsKey(event,${Number(r.id)},${h.id})"><span class="grp-name">📦 ${esc(r.name)}</span><span class="grp-repo-id">#${Number(r.id)}</span>${status}${code}${del}${add}</div>
+      return `<div class="grp open"><div class="grp-head repo-head" role="button" tabindex="0" title="${esc(t("repo.infoOpen"))}" onclick="openRepoDetails(${Number(r.id)},${h.id})" onkeydown="openRepoDetailsKey(event,${Number(r.id)},${h.id})"><span class="grp-name"><span class="j-icon" data-icon="repository" aria-hidden="true"></span> ${esc(r.name)}</span><span class="grp-repo-id">#${Number(r.id)}</span>${status}${code}${del}${add}</div>
         ${cards || `<div class="grp-empty">${t("repo.noTasks")}</div>`}${r.error ? `<div class="grp-error-detail">${esc(r.error)}</div>` : ""}</div>`;
     }).join("") || `<div class="muted mempty">${t("host.noRepos")}</div>`;
     const nodeShells = live.filter(tk => tk.kind === "local" && !isShadowedByNodePending(h.id, tk));
     const shellCards = pendingShellCards(h.id).map(pendingCard).join("") + nodeShells.map(tk => fleetCard(h.id, tk)).join("");
-    const addShell = remoteReady ? `<button class="grp-act shell-new" title="${t("local.new")}" onclick="event.stopPropagation();addNodeShell(${h.id})">＋</button>` : "";
+    const addShell = remoteReady ? `<button class="grp-act shell-new" title="${t("local.new")}" onclick="event.stopPropagation();addNodeShell(${h.id})"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button>` : "";
     const shellGroup = `<div class="grp open grp-shells${shellCards ? "" : " is-empty"}"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>${addShell}</div>${shellCards || `<div class="grp-empty">${t("local.none")}</div>`}</div>`;
     const orphans = live.filter(tk => tk.kind === "repo" && !known.has(tk.repo_id));
     const orphanGroup = orphans.length
-      ? `<div class="grp open"><div class="grp-head static"><span class="grp-name">🛰 ${t("node.group")}</span></div>${orphans.map(tk => fleetCard(h.id, tk)).join("")}</div>` : "";
+      ? `<div class="grp open"><div class="grp-head static"><span class="grp-name"><span class="j-icon" data-icon="server" aria-hidden="true"></span> ${t("node.group")}</span></div>${orphans.map(tk => fleetCard(h.id, tk)).join("")}</div>` : "";
     const archived = all.filter(tk => tk.status === "cleaned");
     const archBlock = `<div class="grp${archivedOpen ? " open" : ""}"><div class="grp-head" onclick="toggleArchived()">
         <span class="grp-name">${t("list.archived")}</span><span class="muted">${archived.length ? `(${archived.length})` : ""}</span></div>
@@ -540,7 +540,7 @@ function renderListHtml() {
     content = directoryGroup + repoGroups + shellGroup + orphanGroup + archBlock;
   } else {
     const reason = fl?.reason === "notBootstrapped" ? "notBootstrapped" : (fl?.reason || "error");
-    content = `<div class="grp open"><div class="grp-head static"><span class="grp-name">🛰 ${t("node.group")}</span></div><div class="grp-empty">⚠ ${t("host." + reason)}</div></div>`;
+    content = `<div class="grp open"><div class="grp-head static"><span class="grp-name"><span class="j-icon" data-icon="server" aria-hidden="true"></span> ${t("node.group")}</span></div><div class="grp-empty"><span class="j-icon" data-icon="warning" aria-hidden="true"></span> ${t("host." + reason)}</div></div>`;
   }
 
   const html = header + content;
@@ -604,7 +604,7 @@ function renderDiscovery() {
         ? `<button class="primary" ${busy ? "disabled" : ""} onclick="connectDiscoveredAt(${peerIndex})">${busy ? t("discovery.connecting") : t("discovery.connect")}</button>`
         : `<button disabled>${t("discovery.unavailable")}</button>`;
     return `<div class="discovery-peer">
-      <div class="discovery-machine">🖥</div>
+      <div class="discovery-machine"><span class="j-icon" data-icon="monitor" aria-hidden="true"></span></div>
       <div class="discovery-main">
         <div class="discovery-name">${esc(peer.name)}</div>
         <div class="discovery-address">${esc(peer.dns_name || peer.ip || "")}</div>

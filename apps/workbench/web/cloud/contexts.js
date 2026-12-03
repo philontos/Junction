@@ -27,8 +27,8 @@ export function openContextSpace(user) {
 function chooseDevice(user, meta, target, actions, valid) {
   const reference = { context: meta.id, revision: meta.revision.id };
   const note = document.createElement('p'); note.className = 'jx-note';
-  const submit = document.createElement('button'); submit.id = 'jx-task-submit'; submit.className = 'primary';
-  submit.textContent = '在此设备继续 →'; submit.disabled = true; actions.append(submit);
+  const submit = document.createElement('button'); submit.id = 'jx-task-submit'; submit.className = 'primary j-icon-after'; submit.dataset.icon = 'arrow-right';
+  submit.textContent = '在此设备继续'; submit.disabled = true; actions.append(submit);
   if (meta.revision.status === 'failed') { note.textContent = '这份记录解析失败，暂时无法继续任务。'; target.append(note); return; }
   const label = document.createElement('label'); label.className = 'jx-field'; label.textContent = '执行设备';
   const select = document.createElement('select'); select.setAttribute('aria-label', '执行设备'); select.disabled = true;

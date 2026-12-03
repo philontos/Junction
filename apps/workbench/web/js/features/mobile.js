@@ -174,8 +174,8 @@ export function reflectKeysWaiting(tasks) {
 
 // Bind the terminal view to the VISUAL viewport, not the layout viewport. On iOS
 // the soft keyboard overlays the page without resizing the layout viewport, so a
-// bottom-anchored input bar would hide behind it. Publishing visualViewport's
-// Use native viewport geometry, never a guessed keyboard height, focus timer or
+// bottom-anchored input bar would hide behind it. Use native viewport geometry,
+// never a guessed keyboard height, focus timer or
 // CSS keyboard animation. WebKit can report resize and pan separately during
 // dismissal; coalesce them and clamp to the layout viewport to avoid briefly
 // placing a full-height page below a stale positive offset.

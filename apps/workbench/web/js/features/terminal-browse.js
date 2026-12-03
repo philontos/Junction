@@ -11,7 +11,7 @@ export function createTerminalBrowse(live, pane, transport, focusComposer = () =
   let fraction = 0, pendingScroll = 0, inertia = null, selectionScroll = null, touch = null, longPress = null;
   const document = pane.ownerDocument;
   const jump = document.createElement("button"), status = document.createElement("div");
-  jump.className = "terminal-browse-return"; jump.type = "button"; jump.textContent = "↓"; jump.hidden = true;
+  jump.className = "terminal-browse-return"; jump.type = "button"; jump.innerHTML = '<span class="j-icon" data-icon="arrow-down" aria-hidden="true"></span>'; jump.hidden = true;
   jump.title = I18N.t("term.browseLive"); jump.setAttribute("aria-label", jump.title);
   status.className = "terminal-browse-status"; status.hidden = true; status.setAttribute("role", "status");
   pane.append(jump, status);

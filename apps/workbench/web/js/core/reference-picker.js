@@ -100,7 +100,7 @@ export function createReferencePicker({ root, catalog: referenceCatalog, support
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "tm-ref-remove";
-      remove.textContent = "×";
+      remove.innerHTML = '<span class="j-icon" data-icon="close" aria-hidden="true"></span>';
       remove.title = t("task.referenceRemove");
       remove.setAttribute("aria-label", t("task.referenceRemove"));
       remove.addEventListener("click", () => {

@@ -23,7 +23,7 @@ test("task code action lives at the right edge of the tmux bar, not on cards", (
 test("stop glyph gets the dark-red outline without framing the whole button", () => {
   const buttonRule = css.match(/\.card-x\.stop\s*\{([^}]*)\}/)?.[1] || "";
   assert.doesNotMatch(buttonRule, /border(?:-color)?\s*:/);
-  assert.match(css, /\.stop-ico\s*\{[^}]*border:\s*1\.25px solid color-mix\(in srgb, var\(--red\) 45%, var\(--border\)\);/s);
+  assert.match(css, /\.stop-ico\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--red\) 45%, var\(--border\)\);[^}]*mask:\s*var\(--icon-stop\)/s);
 });
 
 test("dispatch modal ignores backdrop clicks and keeps explicit cancellation", () => {
@@ -65,9 +65,9 @@ test("local and remote repo tasks share machine-scoped drag ordering", () => {
   assert.match(css, /\.task\[data-order-key\]\s*\{\s*touch-action:\s*pan-y/);
 });
 
-test("desktop dispatch branch picker uses a larger drawn chevron", () => {
+test("desktop dispatch branch picker uses the shared vector inside a larger target", () => {
   assert.match(css, /@media \(min-width: 761px\)\s*\{[\s\S]*?#task-modal #t-base \.cs-caret\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/);
-  assert.match(css, /#task-modal #t-base \.cs-caret::before\s*\{[^}]*border-right:\s*2px solid currentColor;[^}]*border-bottom:\s*2px solid currentColor;/s);
+  assert.match(css, /\.cs-caret::before\s*\{[^}]*mask:\s*var\(--icon-chevron-down\)/s);
 });
 
 test("dispatch supports task-scoped repository references on local and capable remote nodes", () => {

@@ -28,7 +28,7 @@ function create(id, target, parent = null, sideId = null) {
     else { disconnect(s); connect(s); }
   });
   notice.append(note, retry); notice.setAttribute("role", "status");
-  const jump = button("↓", () => s.view.latest(), "ag-jump"); jump.hidden = true; jump.title = "回到最新内容";
+  const jump = button("", () => s.view.latest(), "ag-jump"); jump.hidden = true; jump.title = "回到最新内容"; jump.setAttribute("aria-label", jump.title); jump.innerHTML = '<span class="j-icon" data-icon="arrow-down" aria-hidden="true"></span>';
   const panel = element("div", "ag-panel"); panel.hidden = true;
   if (parent) {
     const bar = element("div", "ag-side-header");
@@ -194,7 +194,7 @@ function runCommand(s, command) {
   if (command.kind === "interrupt") return !!stopAgent(s.id);
   if (command.kind === "status") {
     s.panel.hidden = false;
-    const body = element("div", "", "读取状态中…"), close = button("×", () => { s.panel.hidden = true; }); close.setAttribute("aria-label", "关闭状态");
+    const body = element("div", "", "读取状态中…"), close = button("", () => { s.panel.hidden = true; }); close.setAttribute("aria-label", "关闭状态"); close.innerHTML = '<span class="j-icon" data-icon="close" aria-hidden="true"></span>';
     const header = element("div", "ag-panel-header"), refresh = button("刷新", () => void read());
     header.append(element("strong", "", "会话状态"), refresh, close); s.panel.replaceChildren(header, body);
     const read = async () => {

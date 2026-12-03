@@ -1,6 +1,6 @@
 // Shared by the portal, login transitions and workbench. Load before styles so
 // the first paint uses the incoming theme, even across cloud/loopback origins.
-// Colors live in css/app.css; Theme.onChange also re-skins the xterm canvases.
+// Colors live in design/tokens.css; Theme.onChange also re-skins the xterm canvases.
 
 (function () {
   const KEY = "theme";
@@ -8,9 +8,6 @@
   let initialized = false;
   let memoryTheme = null;
   const valid = value => value === "light" || value === "dark";
-  // browser-chrome color per theme = each theme's --bg (see app.css tokens). Duplicated
-  // here because <meta theme-color> takes a literal, not a CSS var — keep in sync.
-  const CHROME = { dark: "#1a1613", light: "#f5f0e8" };
 
   function current() {
     return document.documentElement.dataset.theme === "light" ? "light" : "dark";
@@ -20,7 +17,8 @@
   // swipe-transition gutters and the address bar in the app background, not white.
   function applyChrome() {
     const m = document.querySelector('meta[name="theme-color"]');
-    if (m) m.content = CHROME[current()];
+    const background = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+    if (m && background) m.content = background;
   }
 
   function apply(next) {
@@ -86,6 +84,7 @@
   window.Theme = Theme;
   init();
   document.addEventListener("DOMContentLoaded", refreshLinks);
+  document.addEventListener("DOMContentLoaded", applyChrome);
   // Include new-tab and context-menu navigation, including dynamically added
   // device links, without intercepting the browser's normal navigation.
   for (const event of ["click", "auxclick", "contextmenu"]) document.addEventListener(event, e => {

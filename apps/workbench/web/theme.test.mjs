@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
+const tokens = fs.readFileSync(new URL('./design/tokens.css', import.meta.url), 'utf8');
+const backgrounds = [...tokens.matchAll(/--bg:\s*(#[0-9a-f]+);/g)].map(match => match[1]);
 const source = fs.readFileSync(new URL('./theme.js', import.meta.url), 'utf8');
 function browser(href, { storage = new Map(), blocked = false, links = [] } = {}) {
   const events = new Map(), meta = {}, changes = [];
@@ -14,6 +16,7 @@ function browser(href, { storage = new Map(), blocked = false, links = [] } = {}
   };
   const sandbox = {
     URL, URLSearchParams, localStorage, location: new URL(href), addEventListener: listen,
+    getComputedStyle: element => ({ getPropertyValue: () => backgrounds[element.dataset.theme === "light" ? 1 : 0] }),
     document: {
       documentElement: { dataset: {} },
       querySelector: () => meta,
@@ -41,7 +44,7 @@ test('incoming theme wins before rendering while login and task parameters survi
   });
   assert.equal(page.Theme.theme, 'light');
   assert.equal(page.document.documentElement.dataset.theme, 'light');
-  assert.equal(page.meta.content, '#f5f0e8');
+  assert.equal(page.meta.content, backgrounds[1]);
   assert.equal(page.storage.get('theme'), 'light');
   assert.equal(page.location.searchParams.get('task'), 'n2:21');
   const fragment = new URLSearchParams(page.location.hash.slice(1));
@@ -74,7 +77,7 @@ test('same-origin tab changes and history restoration update chrome and terminal
   page.storage.set('theme', 'light');
   page.emit('storage', { key: 'theme', storageArea: page.localStorage });
   assert.equal(page.Theme.theme, 'light');
-  assert.equal(page.meta.content, '#f5f0e8');
+  assert.equal(page.meta.content, backgrounds[1]);
   assert.deepEqual(page.changes, ['light']);
   assert.equal(page.writes, 0);
   page.storage.set('theme', 'dark');
@@ -82,7 +85,7 @@ test('same-origin tab changes and history restoration update chrome and terminal
   assert.equal(page.Theme.theme, 'light', 'session storage is unrelated');
   page.emit('pageshow', { persisted: true });
   assert.equal(page.Theme.theme, 'dark');
-  assert.equal(page.meta.content, '#1a1613');
+  assert.equal(page.meta.content, backgrounds[0]);
   assert.deepEqual(page.changes, ['light', 'dark']);
   page.Theme.set('light');
   page.storage.clear();

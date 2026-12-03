@@ -93,10 +93,10 @@ window.addEventListener("unhandledrejection", (e) => {
 
 // ---- i18n wiring ----
 function renderSwitcher() { $("lang-toggle").textContent = I18N.lang === "zh" ? "EN" : "中"; }
-// theme toggle: icon = destination (☀️ → light, 🌙 → dark), title localized.
+// Theme control uses the shared vector family; label describes the destination.
 function renderThemeToggle() {
   const toLight = Theme.theme === "dark";
-  $("theme-toggle").textContent = toLight ? "☀️" : "🌙";
+  $("theme-toggle").innerHTML = toLight ? '<span class="j-icon" data-icon="sun" aria-hidden="true"></span>' : '<span class="j-icon" data-icon="moon" aria-hidden="true"></span>';
   $("theme-toggle").title = t(toLight ? "theme.toLight" : "theme.toDark");
   $("theme-toggle").setAttribute("aria-label", $("theme-toggle").title);
 }

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#1a1613">
+  <title>视觉语言 · Junction</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/junction-favicon.svg">
+  <link rel="stylesheet" href="./tokens.css">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="./gallery.css">
+  <script type="module" src="./gallery.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/" aria-label="Junction 工作台"><img class="dark-mark" src="/assets/junction-wordmark.svg" alt="Junction"><img class="light-mark" src="/assets/junction-wordmark-light.svg" alt="Junction"></a>
+    <nav aria-label="样本导航"><a href="/">工作台</a><a href="/contexts">Context</a><button id="gallery-theme" aria-label="切换主题"></button></nav>
+  </header>
+  <main>
+    <div class="intro"><p class="eyebrow">JUNCTION / VISUAL LANGUAGE</p><h1>一套图标，同一种手感。</h1><p>Logo、导航与操作按钮，共用清晰的矢量语言。<br>延续原来的深褐、暖纸与陶土色。</p></div>
+    <section aria-labelledby="brand-title"><div class="section-head"><h2 id="brand-title">01 / 标识</h2><span>保留 Junction 的 J 与陶土色转角</span></div><div class="brand-samples"><div class="brand-sample brand-on-dark"><img src="/assets/junction-wordmark.svg" alt="深色背景上的 Junction 词标"></div><div class="brand-sample brand-on-light"><img src="/assets/junction-wordmark-light.svg" alt="浅色背景上的 Junction 词标"></div><div class="brand-mark"><img src="/assets/junction-favicon.svg" alt="Junction J 图标"><small>16 · 32 · 64 px</small></div></div><p class="caption">词标与浏览器图标共用一个矢量母版；尺寸变化，轮廓保持清晰。</p></section>
+    <section aria-labelledby="icons-title"><div class="section-head"><h2 id="icons-title">02 / 图标</h2><label class="size-control">尺寸 <input id="icon-size" type="range" min="14" max="64" value="24" step="2"><output id="size-value" for="icon-size">24 px</output></label></div><div class="icon-grid" id="icons"></div><p class="caption">36 个原创矢量图标 · 统一网格与圆头线条 · 放大仍然清晰</p></section>
+    <section aria-labelledby="controls-title"><div class="section-head"><h2 id="controls-title">03 / 交互</h2><span>短促的反馈，安静的层次</span></div><div class="samples">
+      <article class="sample"><h3>继续一段工作</h3><p>从已有的 Context 出发，在所选设备上接续。</p><div class="actions"><button class="primary j-icon-after" data-icon="arrow-right" id="sample-action">继续此任务</button><button class="sec j-icon-before" data-icon="arrow-left" id="sample-reset">返回预览</button></div><div class="icon-actions" aria-label="操作按钮样本"><button class="sec" aria-label="添加任务"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button><button class="sec" aria-label="刷新"><span class="j-icon" data-icon="refresh" aria-hidden="true"></span></button><button class="sec" aria-label="设置"><span class="j-icon" data-icon="settings" aria-hidden="true"></span></button><button class="danger" aria-label="删除"><span class="j-icon" data-icon="trash" aria-hidden="true"></span></button><button class="sec" aria-label="暂不可用" disabled><span class="j-icon" data-icon="close" aria-hidden="true"></span></button></div><p class="caption" id="sample-feedback" role="status">试试点击、悬停，或用 Tab 移动焦点。</p></article>
+      <article class="sample"><h3>清楚表达状态</h3><div class="states"><span><i class="state-dot ready"></i>已就绪</span><span><i class="state-dot waiting"></i>等待确认</span><span><i class="state-dot error"></i>连接失败</span></div><label class="field-label" for="sample-name">任务名称</label><input class="text-field" id="sample-name" placeholder="描述接下来要做的事"></article>
+    </div></section>
+    <section aria-labelledby="palette-title"><div class="section-head"><h2 id="palette-title">04 / 原有配色</h2><span>深褐 · 暖纸 · 陶土</span></div><div class="palette" id="palette"></div></section>
+    <footer>Junction · 一套语言，用于工作台、Context 和设备管理。</footer>
+  </main>
+</body>
+</html>

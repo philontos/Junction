@@ -14,8 +14,10 @@ body.cloud-workspace .wrap { grid-template-columns: 300px minmax(0, 1fr); }
 #cloud-current-ssh { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent-text); font-size: 11px; }
 .cloud-dot { display: inline-block; width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--faint); }
 .cloud-dot.online { background: var(--green); }
-.cloud-caret { width: 6px; height: 6px; margin-left: auto; flex: none; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-2px) rotate(45deg); }
-.cloud-switcher[open] > summary .cloud-caret { transform: translateY(1px) rotate(225deg); }
+.cloud-caret { position: relative; width: 6px; height: 6px; margin-left: auto; flex: none; color: var(--muted); }
+.cloud-caret::before { content: ""; position: absolute; width: 14px; height: 14px; left: -4px; top: -4px; background: currentColor;
+  -webkit-mask: var(--icon-chevron-down) center / contain no-repeat; mask: var(--icon-chevron-down) center / contain no-repeat; }
+.cloud-switcher[open] > summary .cloud-caret { transform: rotate(180deg); }
 .cloud-device-panel { position: absolute; z-index: 80; top: calc(100% + 8px); right: 0; width: 320px;
   max-width: calc(100vw - 24px); max-height: min(560px, calc(100dvh - 110px)); overflow-y: auto; overscroll-behavior: contain;
   padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 36px var(--shadow);
@@ -39,8 +41,10 @@ body.cloud-workspace .wrap { grid-template-columns: 300px minmax(0, 1fr); }
 .cloud-host-option.current { color: var(--accent-text); }
 .cloud-advanced { border-top: 1px solid var(--border); margin-top: 2px; }
 .cloud-advanced > summary { padding: 10px; color: var(--faint); font-size: 11px; }
-.cloud-advanced > summary::after { content: "+"; float: right; }
-.cloud-advanced[open] > summary::after { content: "−"; }
+.cloud-advanced > summary::after { content: ""; float: right; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: var(--icon-chevron-right) center / contain no-repeat;
+  mask: var(--icon-chevron-right) center / contain no-repeat; transition: transform var(--duration-fast) var(--ease-out); }
+.cloud-advanced[open] > summary::after { transform: rotate(90deg); }
 .cloud-advanced > p { margin: 0 10px 6px; color: var(--faint); font-size: 11px; line-height: 1.6; }
 .cloud-switcher :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @keyframes cloud-device-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }

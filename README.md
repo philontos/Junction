@@ -131,6 +131,8 @@ npm run test:claude-native
 npm run build
 ```
 
+视觉层集中在 [`apps/workbench/web/design`](apps/workbench/web/design/README.md)：工作台、Context 和设备管理沿用原有深褐／暖纸主题，保留原有布局与控件尺寸，共用 36 个矢量图标及 Logo 母版。`npm run design:preview` 打开保留顶部设备切换、使用示例数据的真实界面，`/design/gallery.html` 可查看完整图标和控件样本；`npm run test:design` 检查明暗主题、手机布局、主题同步与减少动态效果，并保存截图。
+
 构建产生 `dist/node.tar.gz`、`dist/junction.tar.gz`、SHA-256 和共同的源提交号。分别用于节点/云端网关与 Context 服务，无需把 Python 服务安装到每个节点。
 
 `test:interaction`、`test:terminal-browsing`、`test:terminal-regressions`、`test:agent-view`、`test:mobile-experience`、`test:history-stability`、`test:agent-presentation` 和 `test:side-conversation` 使用临时 Chrome 配置、模拟任务与内存数据，不启动 Agent 或 tmux。移动端体验检查覆盖触摸滚动、持续输出、键盘缩放、发送后跟随和不同屏宽的卡片布局。历史稳定性检查在没有新输出时，用 PC 滚轮和移动端触摸跨越未测量的历史行，逐帧检查文字不反向跳动。展示检查覆盖空思考事件、延迟摘要、发送/停止按钮和结构化状态面板。需要 Chrome，可通过 `CHROME_BIN` 指定路径；`INTERACTION_LATENCY_MS=1500` 可模拟更高延迟。截图保存在 Git 忽略的 `.local/interaction-check/`。`npm run test:side-native` 另用隔离的 `CODEX_HOME`、专属 Codex 服务和回环模拟模型验证真实旁支协议，不请求外部模型，不触碰用户已有服务；可通过 `CODEX_BINARY` / `CODEX_SERVER_BINARY` 指定待验证版本。

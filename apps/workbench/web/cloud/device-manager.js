@@ -11,7 +11,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
   dialog.setAttribute('aria-labelledby', 'device-manager-title');
   dialog.innerHTML = `
     <section id="workspace">
-      <div class="heading"><div><h2 id="device-manager-title">设备</h2><p>连接与管理你的工作设备</p></div><button id="install" class="primary">＋ 连接这台电脑</button><button id="manager-close" class="sec" aria-label="关闭设备管理">×</button></div>
+      <div class="heading"><div><h2 id="device-manager-title">设备</h2><p>连接与管理你的工作设备</p></div><button id="install" class="primary"><span class="j-icon" data-icon="plus" aria-hidden="true"></span> 连接这台电脑</button><button id="manager-close" class="sec" aria-label="关闭设备管理"><span class="j-icon" data-icon="close" aria-hidden="true"></span></button></div>
       <div id="devices" class="devices"><div class="portal-section-loading" role="status"><span class="spinner" aria-hidden="true"></span><span>读取设备…</span></div></div>
       <p id="local-detection" class="note" role="status" hidden>本机识别被浏览器阻止，请允许访问本地网络后重试。<button id="retry-local" class="text" type="button">重新识别</button></p>
       <section id="setup" class="setup" hidden>
@@ -21,7 +21,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
         <div class="setup-status" role="status"><span class="dot waiting"></span><span id="setup-status">等待执行安装命令</span></div>
         <progress id="setup-progress" max="6" value="0" aria-label="安装进度" hidden></progress>
         <p id="setup-detail" class="note">请在 10 分钟内开始；开始后可在 24 小时内继续。</p>
-        <div class="setup-actions"><button id="keep-binding" class="sec" type="button" hidden>保留原账号</button><button id="switch-binding" class="primary" type="button" hidden>切换到当前账号</button><button id="retry-install" class="sec" type="button" hidden>重新生成命令</button><a data-theme-link id="setup-enter" class="enter" hidden>进入工作台 →</a></div>
+        <div class="setup-actions"><button id="keep-binding" class="sec" type="button" hidden>保留原账号</button><button id="switch-binding" class="primary" type="button" hidden>切换到当前账号</button><button id="retry-install" class="sec" type="button" hidden>重新生成命令</button><a data-theme-link id="setup-enter" class="enter j-icon-after" data-icon="arrow-right" hidden>进入工作台</a></div>
         <p id="setup-resume" class="note">中断后再次执行即可继续。系统授权在本机确认；Agent 安装和登录由你选择。</p>
       </section>
       <p class="footnote">任务在所选设备执行，共享 Context 保存在 Junction。</p>
@@ -68,7 +68,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     $('setup-enter').hidden=!view.complete;
     if(view.complete){
       $('setup-enter').href=withContext('/local/open/'+encodeURIComponent(record.device_id), reference());
-      $('setup-enter').textContent='开始工作 →';
+      $('setup-enter').textContent='开始工作';
       $('command').parentElement.hidden=true; $('setup-help').hidden=true;
     }
   }
@@ -83,7 +83,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     navigating = true;
     enter(withContext('/local/open/' + encodeURIComponent(record.device_id), reference()));
   }
-  const computer = '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8M12 16v5"/></svg>';
+  const computer = '<span class="j-icon" data-icon="monitor" aria-hidden="true"></span>';
   async function refresh() {
     if (refreshing || navigating) return;
     refreshing=true;
@@ -117,12 +117,12 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
       if (previous?.dataset.version === key) { cards.push(previous); continue; }
       const card = document.createElement('article'); card.className = 'device';
       card.dataset.deviceId = d.id; card.dataset.version = key;
-      card.innerHTML = `<div class="device-title"><span class="device-icon">${computer}</span><div><div class="device-name"></div><div class="status"><span class="dot ${d.online ? 'online' : ''}"></span>${d.id === local ? '本机 · ' : ''}${d.online ? '在线' : '离线 · 等待节点连接'}</div></div></div><div class="device-actions"><a class="enter ${d.online ? '' : 'offline'}">开始工作 →</a><button class="text">解除绑定</button></div>`;
+      card.innerHTML = `<div class="device-title"><span class="device-icon">${computer}</span><div><div class="device-name"></div><div class="status"><span class="dot ${d.online ? 'online' : ''}"></span>${d.id === local ? '本机 · ' : ''}${d.online ? '在线' : '离线 · 等待节点连接'}</div></div></div><div class="device-actions"><a class="enter j-icon-after ${d.online ? '' : 'offline'}" data-icon="arrow-right">开始工作</a><button class="text">解除绑定</button></div>`;
       card.querySelector('.device-name').textContent = d.name;
       const enter = card.querySelector('a'); enter.dataset.themeLink = '';
       if (d.online) {
         enter.href = withContext(devicePath(d.id, currentUser), reference());
-        if (reference()) enter.textContent = '在此设备继续 →';
+        if (reference()) enter.textContent = '在此设备继续';
         enter.onclick = event => { if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); openDevice(enter.getAttribute('href'), d.id); };
       }
       else { enter.setAttribute('aria-disabled', 'true'); enter.textContent = '设备离线'; }
