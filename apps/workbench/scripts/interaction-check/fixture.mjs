@@ -10,9 +10,25 @@ import { TerminalHistory } from '../../server/session/terminal-history.ts';
 import { browserAssets } from '@junction/agent-adapters/browser';
 import { createAgentFixture } from './agent-fixture.mjs';
 import { workspaceHtml } from '../../server/cloud/workspace.ts';
-export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false } = {}) {
+export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false, contexts = null } = {}) {
   const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [], uploads = [], terminalHistories = new Map();
   const deviceId = portal ? '11111111-1111-1111-1111-111111111111' : 'fixture-device', requests = [];
+  let contextItems = structuredClone(contexts), failContextDelete = false, holdContextList = false;
+  const contextDeletes = [], heldLists = [];
+  if (contexts) for (const prefix of ['/api/junction', '/hub/context']) {
+    app.get(prefix + '/connection', (_req,res) => res.json({ configured:true }));
+    app.get(prefix + '/status', (_req,res) => res.json({ connected:true, user_id:'fixture-user' }));
+    app.get(prefix + '/contexts', (_req,res) => {
+      const value = { items:structuredClone(contextItems), next_cursor:null };
+      if (holdContextList) heldLists.push(() => res.json(value)); else res.json(value);
+    });
+    app.delete(prefix + '/contexts/:id', (req,res) => {
+      contextDeletes.push({ path:req.path, id:req.params.id });
+      if (failContextDelete) { failContextDelete=false; return res.status(503).json({error:'fixture deletion unavailable'}); }
+      if (!contextItems.some(c => c.id === req.params.id && c.owner_id === 'fixture-user')) return res.status(404).json({error:'Not found'});
+      contextItems = contextItems.filter(c => c.id !== req.params.id); res.status(204).end();
+    });
+  }
   let fixtureOrigin;
   if (portal) app.use((req, _res, next) => {
     requests.push({ method: req.method, path: req.path });
@@ -111,7 +127,11 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   fixtureOrigin = `http://127.0.0.1:${server.address().port}`;
-  return {url:fixtureOrigin, writes, tasks, uploads, agent, requests, deviceId,
+  return {url:fixtureOrigin, writes, tasks, uploads, agent, requests, deviceId, contextDeletes,
+    failContextDelete(){failContextDelete=true;},
+    holdContextList(){holdContextList=true;},
+    releaseContextLists(){holdContextList=false;for(const send of heldLists.splice(0))send();},
+    get heldContextLists(){return heldLists.length;},
     failUpload(){failUpload=true;},
     setHistory(id, options){const session=tasks.find(t=>t.id===id).session;terminalHistories.set(session,options);for(const c of connections)if(c.session===session)c.paint('');},
     get watches(){return [...connections].filter(c=>c.watching).length;},

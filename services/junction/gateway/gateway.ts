@@ -145,7 +145,7 @@ export function createGateway(config: GatewayConfig) {
   app.delete('/hub/devices/:id', (req,res) => {csrf(req);store.revoke(req.params.id,user(req).id);broker.disconnect(req.params.id);res.json({ok:true});});
 
   app.use('/hub/context', async (req,res) => {
-    try { await readContext(req, res, config.junctionPort, store.user(user(req).id)!); }
+    try { if (req.method === 'DELETE') csrf(req); await readContext(req, res, config.junctionPort, store.user(user(req).id)!); }
     catch (error) { fail(res, error); }
   });
 

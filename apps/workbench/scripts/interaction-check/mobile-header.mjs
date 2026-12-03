@@ -32,7 +32,8 @@ async function checkMobile() {
   const g = await geometry();
   assert.equal(g.overflow, false);
   assert.ok(g.header.height <= 60, 'one compact header row');
-  assert.ok(Math.abs(g.nav.y - g.device.y) <= 1, 'navigation shares the device row');
+  assert.ok(Math.abs(g.nav.bottom - 844) <= 1, 'primary navigation stays at the bottom');
+  assert.ok(g.body.bottom <= g.nav.y + 1, 'content ends above the tabs instead of being covered');
   assert.ok(g.nav.height >= 44 && g.device.height >= 44, 'touch targets remain usable');
   assert.ok(g.body.width >= g.width - 1, 'no navigation column takes content width');
   if (g.width <= 390) assert.equal(g.namesTruncated, true, 'long device names truncate inside their slot');
@@ -146,6 +147,12 @@ try {
   assert.equal(await cdp.evaluate("document.querySelector('.workspace-surfaces').dataset.view"),'workbench','desktop outside click does not switch views');
   await resize(390); await checkMobile();
   await checkImmersiveChrome('workbench');
+  await cdp.evaluate('connect(48);true');
+  await wait("document.body.classList.contains('view-terminal')");
+  assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('.primary-nav')).display"), 'none', 'task detail gives the full height to the conversation');
+  await cdp.evaluate('mobileBack();true');
+  await wait("!document.body.classList.contains('view-terminal')");
+  await checkMobile();
   // The account/Context portal uses the same compact header, including hidden
   // account state and original navigation handlers after moving its controls.
   await cdp.send('Page.navigate', { url: test.url + '/contexts' });

@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -27,6 +28,7 @@ MAX_IMPORT_BYTES = 32 * 1024 * 1024
 MAX_INLINE_CHARS = 4096
 MAX_CHUNK_CHARS = 16384
 DB_VERSION = 7
+log = logging.getLogger(__name__)
 
 DDL = """
 CREATE TABLE IF NOT EXISTS users (
@@ -798,6 +800,34 @@ class Store:
                     "total_bytes": len(data), "data": base64.b64encode(data[offset:end]).decode("ascii"),
                     "next_offset": end if end < len(data) else None}
 
+    def delete_context(self, user, context_id):
+        """Delete the owner's entire Context; shared copies in other Contexts stay intact."""
+        with self.connection(write=True) as db:
+            self._owner(db, user, context_id)
+            hashes = [row[0] for row in db.execute(
+                "SELECT DISTINCT source_sha256 FROM revisions WHERE context_id=?", (context_id,))]
+            for table in ("publications", "grants", "revision_overviews", "messages", "turns", "diagnostics", "records"):
+                db.execute(f"DELETE FROM {table} WHERE revision_id IN (SELECT id FROM revisions WHERE context_id=?)",
+                           (context_id,))
+            db.execute("DELETE FROM revisions WHERE context_id=?", (context_id,))
+            db.execute("DELETE FROM context_sources WHERE context_id=?", (context_id,))
+            db.execute("DELETE FROM contexts WHERE id=?", (context_id,))
+        # Catalog removal commits first: a failed SQL transaction must never lose
+        # its archive. Serialize cleanup with imports, which archive inside their
+        # write transaction, and only remove bytes no remaining revision uses.
+        try:
+            with self.connection(write=True) as db:
+                for sha in hashes:
+                    if not db.execute("SELECT 1 FROM revisions WHERE source_sha256=? LIMIT 1", (sha,)).fetchone():
+                        file = self.raw_path(sha)
+                        file.unlink(missing_ok=True)
+                        if file.parent.exists():
+                            sync_directory(file.parent)
+        except (OSError, sqlite3.Error):
+            # The Context is already inaccessible. A retained orphan must not turn
+            # a successful deletion into an ambiguous response to the caller.
+            log.warning("Context deleted; unreferenced archive cleanup deferred")
+
     def set_publication(self, user, context_id, revision_id, *, shared=True):
         """Publish a fixed normalized snapshot to all authenticated users of this instance."""
         with self.connection(write=True) as db:
@@ -941,9 +971,15 @@ class Store:
         }
 
     def backup(self, destination: str | Path) -> dict:
+        # Deletion may collect unreferenced originals. Hold the writer lock while
+        # taking the snapshot and copying its files; ordinary reads remain live.
+        with self.connection(write=True):
+            return self._backup_locked(destination)
+
+    def _backup_locked(self, destination: str | Path) -> dict:
         dest = Path(destination).expanduser().resolve()
         dest.mkdir(parents=True, exist_ok=False, mode=0o700)
-        # Immutable originals are retained, so copying referenced files after this snapshot is safe.
+        # Use a separate read connection for SQLite's online backup API.
         with (
             closing(sqlite3.connect(self.db_path)) as source,
             closing(sqlite3.connect(dest / "junction.sqlite3")) as target,

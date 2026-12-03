@@ -3,6 +3,9 @@
 export function initCompactHeader() {
   const header = document.querySelector('body > header'), nav = document.querySelector('.primary-nav');
   if (!header || !nav) return;
+  const taskLabel = document.createElement('span'); taskLabel.className = 'mobile-nav-label';
+  taskLabel.dataset.i18n = 'workspace.tasks';
+  nav.querySelector('#workbench-nav')?.append(taskLabel);
   const menu = document.createElement('details'); menu.className = 'app-menu';
   const toggle = document.createElement('summary'); toggle.textContent = '⋯';
   toggle.dataset.i18nTitle = 'header.more';
@@ -52,8 +55,9 @@ export function initCompactHeader() {
   const layout = () => {
     menu.open = false; if (device) device.open = false;
     header.classList.toggle('compact-header', media.matches);
+    nav.classList.toggle('mobile-tabs', media.matches);
     if (media.matches) {
-      header.insertBefore(nav, menu);
+      document.querySelector('.product-layout').after(nav);
       if (device) header.insertBefore(device, menu);
       for (const control of controls) panel.insertBefore(control, reload);
     } else for (const { node, marker } of places) marker.after(node);

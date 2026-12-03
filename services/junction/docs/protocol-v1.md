@@ -161,3 +161,9 @@ The existing 8192-character extensions budget and raw archive deduplication stil
 The receiver resolves each entry on its selected device, attempts a commit-pinned read-only snapshot and reports failures individually. It must not substitute the current branch tip for a missing pinned commit. The service retains this descriptive extension without executing it.
 
 `junction.share-check/1` optionally records the source Git check, including `dirty` and publication (`published`, `unpublished`, `unknown`, `not_applicable`). This is evidence from the source device, not a promise that another user can access the repository. The receiving node's `junction.continuation/1` report is local execution state, tied to its task and the fixed Context revision; it is not written back into the immutable shared revision.
+
+## Context 删除
+
+`DELETE /v1/contexts/{context_id}` 仅允许所属用户调用，成功返回 204；不存在或非本人返回 404，未认证返回 401。删除整个 Context 的全部版本、发布与授权关系及来源绑定，旧版本读取随即不可用。原设备任务及已接续的任务不受影响，再次共享同一来源会创建新的 Context。
+
+删除目录记录在单个事务中完成；提交后仅回收没有其他版本引用的原件。备份在复制快照及原件期间持有写锁，防止并发删除破坏备份。已有备份按原有保留规则处理，不因网页删除自动擦除；数据格式版本保持兼容。
