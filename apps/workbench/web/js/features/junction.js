@@ -368,7 +368,8 @@ async function openDetail(meta, initialMode = "reader") {
   proceed.disabled = r.status === "failed";
   if (proceed.disabled) proceed.title = L("记录解析失败，暂时无法接续。", "This record could not be parsed and cannot be continued.");
   $("jx-task-submit-slot").append(proceed);
-  const back = button(L("← 返回预览", "← Back to preview"), () => setMode("reader"), "");
+  const back = button(L("返回预览", "Back to preview"), () => setMode("reader"), "j-icon-before");
+  back.dataset.icon = "arrow-left";
   navigation.append(back);
   const positions = { task: 0, reader: 0 }; let currentMode = "reader", continuationReady = false;
   function setMode(mode) {
@@ -475,7 +476,7 @@ function showContinue(meta) {
   fields.append(agentField, field(L("任务标题", "Task title"), title), field(L("补充要求（可选）", "Instructions (optional)"), prompt));
   const refs = el("div", undefined, "tm-ref-sec"); refs.id = "jx-task-references";
   const refHead = el("div", undefined, "tm-ref-head");
-  const refAdd = el("button", I18N.t("task.addReference"), "tm-ref-add"); refAdd.type = "button";
+  const refAdd = el("button", I18N.t("task.addReference"), "tm-ref-add j-icon-before"); refAdd.type = "button"; refAdd.dataset.icon = "plus";
   refHead.append(el("span", I18N.t("task.referencesLabel"), "tm-lbl"), refAdd);
   refs.append(refHead, el("div", undefined, "tm-ref-list"), el("div", undefined, "hint"));
   fields.append(refs);
@@ -632,7 +633,7 @@ export function initJunction(callbacks, options = {}) {
   } catch {}
   const modal = el("div"); modal.id = "junction-modal"; modal.hidden = true;
   modal.innerHTML = `<section class="jx-shell" role="dialog" aria-modal="true" aria-labelledby="jx-heading">
-    <div class="jx-head"><h2 id="jx-heading"></h2><span class="jx-spacer"></span><button id="jx-connect" class="sec"></button><button id="jx-refresh" class="sec"></button><button class="sec" id="jx-close" aria-label="Close">×</button></div>
+    <div class="jx-head"><h2 id="jx-heading"></h2><span class="jx-spacer"></span><button id="jx-connect" class="sec"></button><button id="jx-refresh" class="sec"></button><button class="sec" id="jx-close" aria-label="Close"><span class="j-icon" data-icon="close" aria-hidden="true"></span></button></div>
     <div class="jx-search-bar"><label class="jx-search-field"><span class="jx-search-icon" aria-hidden="true"></span><input id="jx-search" type="search" autocomplete="off" spellcheck="false"></label><span id="jx-count" role="status" aria-live="polite" aria-atomic="true"></span></div>
     <p id="jx-error" class="jx-warning" role="alert" hidden></p>
     <div class="jx-body"><div id="jx-library"><div id="jx-list"></div><button id="jx-more" class="sec" hidden></button></div><div id="jx-library-loading" class="jx-loading" role="status" aria-hidden="true"><div class="spinner" aria-hidden="true"></div><span id="jx-loading-label"></span></div></div>
@@ -662,7 +663,7 @@ export function initJunction(callbacks, options = {}) {
   }
   const taskModal = el("div"); taskModal.id = "jx-task-modal"; taskModal.hidden = true;
   taskModal.innerHTML = `<section class="jx-shell jx-task-shell" role="dialog" aria-modal="true" aria-labelledby="jx-task-heading" tabindex="-1">
-    <div class="jx-head"><h2 id="jx-task-heading"></h2><span class="jx-spacer"></span><button id="jx-task-close" class="sec" type="button">×</button></div>
+    <div class="jx-head"><h2 id="jx-task-heading"></h2><span class="jx-spacer"></span><button id="jx-task-close" class="sec" type="button"><span class="j-icon" data-icon="close" aria-hidden="true"></span></button></div>
     <nav id="jx-task-navigation" class="jx-mode-navigation" aria-label="Context" hidden></nav>
     <p id="jx-task-error" class="jx-warning" role="alert" hidden></p>
     <div id="jx-detail"></div>

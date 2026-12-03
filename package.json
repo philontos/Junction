@@ -36,6 +36,9 @@
     "test:agent-native": "node --import tsx apps/workbench/scripts/interaction-check/native-agent.mjs",
     "test:claude-native": "node --import tsx apps/workbench/scripts/interaction-check/native-claude.mjs",
     "test:claude-view": "node --import tsx apps/workbench/scripts/interaction-check/claude-view.mjs",
-    "test:adapter-contract": "node --import tsx --test packages/agent-adapters/node/content.test.ts packages/agent-adapters/node/claude-lifecycle.test.ts"
+    "test:adapter-contract": "node --import tsx --test packages/agent-adapters/node/content.test.ts packages/agent-adapters/node/claude-lifecycle.test.ts",
+    "design:build": "node apps/workbench/scripts/build-design.mjs",
+    "design:preview": "node --import tsx apps/workbench/scripts/design-preview.mjs",
+    "test:design": "node --import tsx apps/workbench/scripts/interaction-check/design.mjs"
   }
 }

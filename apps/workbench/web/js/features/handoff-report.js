@@ -14,7 +14,7 @@ function surface(title) {
     dialog = el("dialog", null, "jx-preparation-modal"); dialog.setAttribute("aria-labelledby", "jx-preparation-title");
     const header = el("header", null, "jx-preparation-head");
     heading = el("h2"); heading.id = "jx-preparation-title";
-    const close = el("button", "×", "jx-preparation-close"); close.type = "button"; close.setAttribute("aria-label", L("关闭", "Close")); close.onclick = () => dismiss();
+    const close = el("button", "", "jx-preparation-close"); close.innerHTML = '<span class="j-icon" data-icon="close" aria-hidden="true"></span>'; close.type = "button"; close.setAttribute("aria-label", L("关闭", "Close")); close.onclick = () => dismiss();
     header.append(heading, close); content = el("div", null, "jx-preparation-content"); footer = el("footer", null, "jx-preparation-footer");
     dialog.append(header, content, footer); document.body.append(dialog);
     // Keep the receipt visible until an explicit close. Backdrop/Escape never dismiss it.
@@ -56,7 +56,7 @@ export async function showTaskHandoff(taskId, nodeId = null) {
 export function handoffReportButton(task, nodeId = null) {
   if (!task.handoff) return "";
   const label = L("查看启动与环境记录", "View startup and environment report");
-  return `<button class="task-handoff-report" title="${label}" aria-label="${label}" onclick="event.stopPropagation();showTaskHandoff(${Number(task.id)},${nodeId == null ? "null" : Number(nodeId)})"><svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M6 3h8v2H6zM5 4H3v14h14V4h-2M6 9h8M6 12h8M6 15h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
+  return `<button class="task-handoff-report" title="${label}" aria-label="${label}" onclick="event.stopPropagation();showTaskHandoff(${Number(task.id)},${nodeId == null ? "null" : Number(nodeId)})"><span class="j-icon" data-icon="report" aria-hidden="true"></span></button>`;
 }
 export function confirmShareCheck(check) {
   surface(L("共享前检查", "Before sharing"));

@@ -1,63 +1,4 @@
-/* Theme tokens. The DARK values here are the originals — dark mode renders
-   pixel-identical to before. A light override lives in the [data-theme="light"]
-   block below; everything downstream reads var(--…). Only OPAQUE structural
-   colors are tokenized — the translucent accent/red/green washes (e.g.
-   #d977571f) stay literal, since a semi-transparent tint layers correctly over
-   either background. The one background-dependent exception is the salmon accent
-   *text*, which is too light on a pale background, so it is tokenized too. */
-:root {
-  color-scheme: dark;
-  /* surfaces */
-  --bg: #1a1613;            /* base bg, inputs, code, terminal, boot */
-  --surface: #221d18;       /* panels: header, cards, menus, modals, chips */
-  --surface-2: #2a241e;     /* raised: buttons, faint dividers, rename field, toast */
-  --surface-3: #352d24;     /* button hover */
-  --card-hover: #2a231c;    /* clickable card hover */
-  --term-bg: #1a1613;       /* xterm canvas; also masks tiny marker ornaments */
-  /* borders */
-  --border: #352e27;
-  --border-hover: #473d33;  /* custom-select trigger hover */
-  /* text */
-  --text: #ece6dd;
-  --muted: #a89e90;
-  --faint: #7d7367;
-  --faint-2: #6b6356;
-  --placeholder: #5f574c;
-  /* accent (terracotta) */
-  --accent: #d97757;        /* focus ring, rename border */
-  --accent-strong: #c2603f; /* primary button */
-  --accent-strong-h: #cf6b4a;
-  --accent-text: #e09a7d;   /* accent label text */
-  --accent-bar: #e0906f;    /* inset accent bars, links, spinner arcs */
-  --accent-text-hi: #ecae93;/* accent text, hover-brightened */
-  --codex-accent: #6f9f9b;
-  --codex-tint: #6f9f9b12;
-  --codex-tint-hover: #6f9f9b1d;
-  --codex-tint-selected: #6f9f9b24;
-  --kimi-accent: #b48a3a;
-  --kimi-tint: #b48a3a14;
-  --kimi-tint-hover: #b48a3a21;
-  --kimi-tint-selected: #b48a3a2b;
-  /* status */
-  --green: #8aaa66;
-  --green-2: #6f9249;       /* toast success rail */
-  --amber: #e0b341;         /* waiting */
-  --amber-2: #d8a13f;       /* cloning */
-  --red: #f85149;
-  --red-text: #f0837c;      /* danger button text, group error */
-  --red-text-2: #ffa198;    /* repo error line */
-  /* restrained syntax colors for the read-only code explorer */
-  --code-comment: #80776c;
-  --code-keyword: #d98a72;
-  --code-string: #a5b97a;
-  --code-number: #d5ad69;
-  --code-title: #83aaa3;
-  --code-attr: #cda377;
-  --code-meta: #a692c2;
-  /* overlays & shadow */
-  --overlay: #1a1613cc;     /* loading scrim = bg @ alpha */
-  --shadow: #000000bb;      /* menu / toast drop shadow */
-}
+@import "../design/index.css";
 
 /* ==========================================================================
    READ-ONLY CODE EXPLORER
@@ -69,8 +10,8 @@
 .grp-code:hover { color: var(--faint); background: color-mix(in srgb, var(--surface-2) 55%, transparent); border-color: transparent; }
 .grp-code:disabled { opacity: .35; cursor: default; }
 .code-ico { display: block; flex: none; width: 14px; height: 14px; background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M7.25 5 3 10l4.25 5M12.75 5 17 10l-4.25 5M11.5 3.25l-3 13.5' fill='none' stroke='black' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M7.25 5 3 10l4.25 5M12.75 5 17 10l-4.25 5M11.5 3.25l-3 13.5' fill='none' stroke='black' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+  -webkit-mask: var(--icon-code) center / contain no-repeat;
+  mask: var(--icon-code) center / contain no-repeat; }
 #code-modal { z-index: 70; }
 .code-modal-bg { padding: 18px; }
 .modal.code-modal { width: min(1180px, 96vw); max-width: 96vw; height: min(800px, 90vh); padding: 0;
@@ -110,13 +51,13 @@
   color: color-mix(in srgb, var(--accent) 42%, var(--faint)); background: currentColor; opacity: .8;
   transition: color .14s ease, opacity .14s ease, transform .14s ease; }
 .cv-caret { opacity: .7;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M6 3.75 11.4 9 6 14.25' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M6 3.75 11.4 9 6 14.25' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+  -webkit-mask: var(--icon-chevron-right) center / 14px 14px no-repeat;
+  mask: var(--icon-chevron-right) center / 14px 14px no-repeat;
   transform: rotate(0deg); }
 .cv-caret.open { transform: rotate(90deg); }
 .cv-file-mark {
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M5 2.5h5.1l3 3.1v9.9H5zM10.1 2.8v3h2.8M7.1 9h3.8M7.1 11.6h3.1' fill='none' stroke='black' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M5 2.5h5.1l3 3.1v9.9H5zM10.1 2.8v3h2.8M7.1 9h3.8M7.1 11.6h3.1' fill='none' stroke='black' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+  -webkit-mask: var(--icon-file) center / contain no-repeat;
+  mask: var(--icon-file) center / contain no-repeat; }
 .cv-item:hover .cv-caret, .cv-item.selected .cv-caret {
   color: color-mix(in srgb, var(--accent) 50%, var(--muted)); opacity: .86; }
 .cv-item:hover .cv-file-mark, .cv-item.selected .cv-file-mark {
@@ -226,9 +167,9 @@
   .cv-mobile-bar button { position: relative; width: 42px; height: 42px; min-height: 0; margin: 0; padding: 0;
     display: inline-flex; align-items: center; justify-content: center;
     border: none; border-radius: 10px; background: transparent; color: var(--muted); font-size: 0; }
-  #cv-back::before { content: ""; display: block; width: 8px; height: 8px;
-    border-left: 1.7px solid currentColor; border-bottom: 1.7px solid currentColor;
-    transform: translateX(2px) rotate(45deg); }
+  #cv-back::before { content: ""; display: block; width: 18px; height: 18px; background: currentColor;
+    -webkit-mask: var(--icon-chevron-left) center / contain no-repeat;
+    mask: var(--icon-chevron-left) center / contain no-repeat; }
   #cv-back:active { color: var(--text); background: var(--surface-2); }
   .cv-path { min-height: 42px; padding: 6px 8px 6px max(54px, calc(env(safe-area-inset-left) + 50px)); }
   .cv-language { display: none; }
@@ -243,45 +184,6 @@
   .cv-code-scroll, .cv-diff { font-size: 12px; }
   .cv-json { padding-left: 12px; padding-right: 12px; font-size: 12px; }
   .cv-diff-line { padding-left: 12px; padding-right: 12px; }
-}
-:root[data-theme="light"] {
-  color-scheme: light;
-  /* Warm Paper — a low-glare off-white in the same warm family as the dark theme. */
-  --bg: #f5f0e8;
-  --surface: #fbf8f2;
-  --surface-2: #efe9df;
-  --surface-3: #e7e0d2;
-  --card-hover: #f0ebe1;
-  --term-bg: #fbf8f2;
-  --border: #e3d9c9;
-  --border-hover: #d6c9b4;
-  --text: #2c2620;
-  --muted: #6f665a;
-  --faint: #9a9081;
-  --faint-2: #a89e95;
-  --placeholder: #b3a795;
-  --accent: #c2603f;
-  --accent-strong: #b65737;
-  --accent-strong-h: #a44d2f;
-  --accent-text: #b1572f;
-  --accent-bar: #c2603f;
-  --accent-text-hi: #9a4a26;
-  --green: #5f8a3e;
-  --green-2: #4e7a32;
-  --amber: #bb8410;
-  --amber-2: #b07d12;
-  --red: #cf3b30;
-  --red-text: #c0392f;
-  --red-text-2: #c0392f;
-  --code-comment: #887f73;
-  --code-keyword: #a74e36;
-  --code-string: #5f7c3c;
-  --code-number: #92691f;
-  --code-title: #326f6b;
-  --code-attr: #94652f;
-  --code-meta: #755b99;
-  --overlay: #f5f0e8cc;
-  --shadow: #6b5a3540;
 }
 * { box-sizing: border-box; }
 /* Paint the ROOT canvas too, not just body: iOS's swipe-back transition composites
@@ -308,8 +210,8 @@ header { padding: 12px 18px; background: var(--surface); border-bottom: 1px soli
 #theme-toggle { font-size: 14px; line-height: 1.1; padding: 3px 10px; }
 .sync-icon {
   width: 16px; height: 16px; flex: none; display: block; background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='2.35' stroke-linecap='round' stroke-linejoin='round' d='M21 12a9 9 0 0 1-14.9 6.8M3 12A9 9 0 0 1 17.9 5.2M18 2v4h-4M6 22v-4h4'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='2.35' stroke-linecap='round' stroke-linejoin='round' d='M21 12a9 9 0 0 1-14.9 6.8M3 12A9 9 0 0 1 17.9 5.2M18 2v4h-4M6 22v-4h4'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: var(--icon-refresh) center / contain no-repeat;
+  mask: var(--icon-refresh) center / contain no-repeat;
 }
 .mh-self-update.updating .sync-icon, .mh-update.updating .sync-icon { animation: spin .8s linear infinite; }
 .wrap { display: grid; grid-template-columns: 56px 300px 1fr; flex: 1; min-height: 0; }
@@ -331,7 +233,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .cs.open .cs-trigger { border-color: var(--accent); }
 .cs-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-label.ph { color: var(--placeholder); }
-.cs-caret { color: var(--faint); font-size: 10px; transition: transform .15s; }
+.cs-caret { display: inline-flex; align-items: center; justify-content: center; width: 10px; height: 14px; color: var(--faint); font-size: 10px; transition: transform .15s; }
+.cs-caret::before { content: ""; width: 100%; height: 100%; background: currentColor; -webkit-mask: var(--icon-chevron-down) center / contain no-repeat; mask: var(--icon-chevron-down) center / contain no-repeat; }
 .cs.open .cs-caret { transform: rotate(180deg); }
 /* Desktop dispatch branch picker: a substantial rounded chevron replaces the
    tiny font glyph. Keep this scoped to t-base so compact provider/host selects
@@ -345,12 +248,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
     border: 1px solid var(--border-hover); border-radius: 7px;
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent), 0 1px 2px var(--shadow);
   }
-  #task-modal #t-base .cs-caret::before {
-    content: ""; width: 7px; height: 7px;
-    border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
-    border-radius: 1px;
-    transform: rotate(45deg) translate(-1px, -1px);
-  }
+  #task-modal #t-base .cs-caret::before { content: ""; width: 16px; height: 16px; background: currentColor;
+    -webkit-mask: var(--icon-chevron-down) center / contain no-repeat; mask: var(--icon-chevron-down) center / contain no-repeat; }
   #task-modal #t-base .cs-trigger:hover .cs-caret,
   #task-modal #t-base.open .cs-caret {
     color: var(--accent-text);
@@ -370,15 +269,6 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .cs-spin { display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px;
   border: 2px solid var(--border); border-top-color: var(--accent-bar); border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes csin { from { opacity: 0; transform: translateY(-3px); } }
-button { font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.4; padding: 4px 11px; border-radius: 6px; cursor: pointer; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); transition: background .12s, border-color .12s; touch-action: manipulation; }
-button:hover { background: var(--surface-3); }
-button.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
-button.primary:hover { background: var(--accent-strong-h); border-color: var(--accent-strong-h); }
-button.accent { background: #d977571f; border-color: #d9775755; color: var(--accent-text); }
-button.accent:hover { background: #d9775730; border-color: #d9775799; }
-button.sec { background: var(--surface-2); }
-button.danger { background: var(--surface-2); border-color: var(--border); color: var(--red-text); }
-button.danger:hover { background: #f8514914; border-color: #f85149aa; }
 .row { display: flex; gap: 6px; flex-wrap: wrap; }
 .card { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 8px; background: var(--surface); }
 .card .t { font-weight: 600; }
@@ -463,9 +353,8 @@ button.danger:hover { background: #f8514914; border-color: #f85149aa; }
   display: inline-flex; align-items: center; justify-content: center;
   color: var(--faint); background: transparent; border: 1px solid transparent; border-radius: 5px; }
 .grp-toggle:hover { color: var(--text); background: var(--surface-3); border-color: var(--border); }
-.grp-toggle span { width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
-  transform: translateX(-1px) rotate(-45deg); transition: transform .12s ease; }
-.grp.open .grp-toggle span { transform: translateY(-1px) rotate(45deg); }
+.grp-toggle span { display: block; width: 16px; height: 16px; background: currentColor; mask: var(--icon-chevron-right) center / contain no-repeat; -webkit-mask: var(--icon-chevron-right) center / contain no-repeat; transition: transform var(--duration-fast) var(--ease-out); }
+.grp.open .grp-toggle span { transform: rotate(90deg); }
 .grp-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .grp-repo-id { flex: none; color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
 .grp-status { flex: none; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--amber); font-size: 11px; }
@@ -600,12 +489,13 @@ button.danger:hover { background: #f8514914; border-color: #f85149aa; }
   border-radius: 6px; color: var(--faint); font-size: 13px; line-height: 1; }
 .card-x:hover { background: #f8514914; color: var(--red); }
 .card-x.stop { color: color-mix(in srgb, var(--faint) 68%, var(--surface)); }
-.stop-ico { display: block; width: 9px; height: 9px;
-  border: 1.25px solid color-mix(in srgb, var(--red) 45%, var(--border));
-  border-radius: 1.5px; background: transparent; }
+.stop-ico { display: block; width: 18px; height: 18px;
+  background: color-mix(in srgb, var(--red) 45%, var(--border));
+  -webkit-mask: var(--icon-stop) center / contain no-repeat;
+  mask: var(--icon-stop) center / contain no-repeat; }
 .card-x.stop:hover { color: color-mix(in srgb, var(--red-text) 45%, var(--faint));
   background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
-.card-x.stop:hover .stop-ico { border-color: color-mix(in srgb, var(--red) 62%, var(--border)); }
+.card-x.stop:hover .stop-ico { background: color-mix(in srgb, var(--red) 62%, var(--border)); }
 /* drag-to-reorder (reorder.js): repo task cards carry data-order-key. touch-action:pan-y
    lets the browser own VERTICAL scrolling (so a swipe over a card still scrolls the
    list — `none` here silently killed touch-scroll, since cards blanket the list),
@@ -1042,12 +932,8 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
     display: inline-flex; align-items: center; justify-content: center;
     font-size: 0; line-height: 1; color: var(--muted);
   }
-  .cs-caret::before {
-    content: ""; width: 11px; height: 11px;
-    border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
-    transform: rotate(45deg) translate(-1px, -2px);
-    border-radius: 1px;
-  }
+  .cs-caret::before { content: ""; width: 20px; height: 20px; background: currentColor;
+    -webkit-mask: var(--icon-chevron-down) center / contain no-repeat; mask: var(--icon-chevron-down) center / contain no-repeat; }
   .cs-menu { top: calc(100% + 7px); border-radius: 12px; padding: 6px; max-height: min(320px, 48dvh); }
   .cs-opt { min-height: 44px; padding: 10px 12px; border-radius: 9px; font-size: 15px; }
   .cs-opt .ck { font-size: 15px; }
@@ -1068,7 +954,7 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   .grp.open { padding-bottom: 8px; }
   .grp-head { min-height: 44px; gap: 8px; padding: 7px 6px; border-radius: 10px; }
   .grp-toggle { width: 36px; height: 36px; min-height: 36px; border-radius: 9px; }
-  .grp-toggle span { width: 9px; height: 9px; border-width: 2px; }
+  .grp-toggle span { width: 20px; height: 20px; }
   .grp-name { font-size: 15px; }
   .grp-act, .grp-del { width: 38px; height: 38px; border-radius: 10px; }
   .grp-act { width: 34px; height: 34px; background: transparent; border-color: transparent; font-size: 24px; color: color-mix(in srgb, var(--accent-text) 72%, var(--muted)); }
@@ -1086,7 +972,7 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   .card-x.stop { background: transparent; color: color-mix(in srgb, var(--faint) 68%, var(--surface)); }
   .card-x.stop:active { background: color-mix(in srgb, var(--surface-2) 55%, transparent);
     color: color-mix(in srgb, var(--red-text) 45%, var(--faint)); }
-  .stop-ico { width: 10px; height: 10px; border-radius: 1.75px; }
+  .stop-ico { width: 20px; height: 20px; }
   .muted { font-size: 13px; }
   .sdot { width: 9px; height: 9px; }
   .tag-local { font-size: 11px; padding: 1px 7px; }
@@ -1161,3 +1047,13 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   .repo-info-error { margin: 0 14px 14px; font-size: 12px; }
   .repo-info-actions { padding: 12px 14px max(14px, env(safe-area-inset-bottom)); }
 }
+
+/* Drawings fit the existing icon slots; parent layout and hit areas stay intact. */
+.rchip .j-icon { --icon-size: 22px; }
+.rchip.add .j-icon { --icon-size: 16px; }
+.mh-ic .j-icon { --icon-size: 14px; }
+.mh-gear .j-icon { --icon-size: 17px; }
+.mh-act .j-icon { --icon-size: 1em; }
+.term-empty .te-ic .j-icon { --icon-size: 40px; }
+.repo-info-icon .j-icon, .discovery-machine .j-icon { --icon-size: 22px; }
+.onboarding-mobile-check .j-icon { --icon-size: 32px; }

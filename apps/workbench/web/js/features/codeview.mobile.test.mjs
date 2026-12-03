@@ -16,7 +16,7 @@ test("mobile code detail state targets the outer modal controller", () => {
 test("mobile back control shares the file path row", () => {
   assert.match(css, /\.cv-mobile-bar\s*\{[^}]*position:\s*absolute;[^}]*top:\s*0;[^}]*width:\s*42px;[^}]*height:\s*42px;[^}]*background:\s*transparent;/s);
   assert.match(css, /\.cv-mobile-bar button\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/s);
-  assert.match(css, /#cv-back::before\s*\{[^}]*border-left:\s*1\.7px solid currentColor;[^}]*rotate\(45deg\)/s);
+  assert.match(css, /#cv-back::before\s*\{[^}]*mask:\s*var\(--icon-chevron-left\)/s);
   assert.match(css, /\.cv-path\s*\{[^}]*padding:[^}]*safe-area-inset-left/s);
 });
 
@@ -37,7 +37,7 @@ test("code tree icons use accessible state and stable vector masks", () => {
   assert.doesNotMatch(feature, /caret\.textContent\s*=/);
   assert.doesNotMatch(feature, /mark\.textContent\s*=/);
   assert.match(css, /\.cv-caret\s*\{[^}]*-webkit-mask:/s);
-  assert.match(css, /\.cv-caret\s*\{[^}]*opacity:\s*\.7;[^}]*stroke-width='1\.8'[^}]*14px 14px/s);
+  assert.match(css, /\.cv-caret\s*\{[^}]*opacity:\s*\.7;[^}]*mask:\s*var\(--icon-chevron-right\)[^}]*14px 14px/s);
   assert.match(css, /\.cv-caret\.open\s*\{\s*transform:\s*rotate\(90deg\)/);
   assert.match(css, /\.cv-file-mark\s*\{[^}]*-webkit-mask:/s);
 });

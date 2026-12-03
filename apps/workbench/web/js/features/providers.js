@@ -86,7 +86,8 @@ function syncSave() { $("pv-add").disabled = !(validated && $("pv-name").value.t
 function setStatus(text, cls) {
   const el = $("pv-status");
   el.textContent = text;
-  el.className = "pv-status " + (cls || "");
+  el.className = "pv-status " + (cls || "") + (cls === "ok" ? " j-icon-before" : "");
+  el.dataset.icon = "check";
 }
 
 // editing a connection field invalidates the prior green check; the name doesn't
@@ -170,7 +171,7 @@ function renderList() {
   box.innerHTML = providers.length
     ? providers.map((p) => `<div class="pv-row">
         <span class="pv-nm">${p.name}</span><span class="pv-mdl">${p.model || ""}</span>
-        <button class="pv-del" title="${t("common.delete")}" onclick="delProvider(${p.id})">🗑</button>
+        <button class="pv-del" title="${t("common.delete")}" onclick="delProvider(${p.id})"><span class="j-icon" data-icon="trash" aria-hidden="true"></span></button>
       </div>`).join("")
     : `<div class="muted">${t("provider.none")}</div>`;
 }

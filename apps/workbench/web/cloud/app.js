@@ -8,7 +8,7 @@ I18N.init();
 Theme.init();
 function renderThemeToggle() {
   const toLight = Theme.theme === 'dark';
-  $('theme-toggle').textContent = toLight ? '☀️' : '🌙';
+  $('theme-toggle').innerHTML = toLight ? '<span class="j-icon" data-icon="sun" aria-hidden="true"></span>' : '<span class="j-icon" data-icon="moon" aria-hidden="true"></span>';
   $('theme-toggle').title = toLight ? '切换浅色主题' : '切换深色主题';
   $('theme-toggle').setAttribute('aria-label', $('theme-toggle').title);
 }

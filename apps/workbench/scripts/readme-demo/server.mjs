@@ -20,9 +20,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
 const WEB = path.join(ROOT, "web");
 
-export async function startDemoServer(port = 0) {
+export async function startDemoServer(port = 0, { host = "127.0.0.1", configure = () => {} } = {}) {
   const app = express();
   app.use(express.json());
+  configure(app);
 
   app.get("/api/repos", (_req, res) => res.json(repos));
   app.get("/api/repos/:id/branches", (_req, res) =>
@@ -53,6 +54,7 @@ export async function startDemoServer(port = 0) {
     res.json(since > 0 ? { ...transcript, entries: [] } : transcript);
   });
 
+  app.use('/packages/agent-adapters/node/browser', express.static(path.resolve(ROOT, '../../packages/agent-adapters/node/browser')));
   app.use(express.static(WEB, { etag: false, lastModified: false, maxAge: 0 }));
 
   const server = createServer(app);
@@ -79,13 +81,13 @@ export async function startDemoServer(port = 0) {
 
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
+    server.listen(port, host, resolve);
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("demo server did not bind");
   return {
     port: address.port,
-    url: `http://127.0.0.1:${address.port}`,
+    url: `http://${host}:${address.port}`,
     close: () => new Promise((resolve) => {
       for (const client of wss.clients) client.terminate();
       wss.close();

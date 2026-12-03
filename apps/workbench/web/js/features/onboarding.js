@@ -25,9 +25,9 @@ function seenKey() {
 }
 
 function statusMark(done, warning = false) {
-  return `<span class="onboarding-state ${done ? "done" : warning ? "warn" : "pending"}">${
-    done ? "✓" : warning ? "!" : "·"
-  }</span>`;
+  return `<span class="onboarding-state ${done ? "done" : warning ? "warn" : "pending"}" aria-hidden="true"><span class="j-icon" data-icon="${
+    done ? "check" : warning ? "warning" : "clock"
+  }"></span></span>`;
 }
 
 function statusLabel(done, warning = false) {
@@ -149,7 +149,7 @@ function phoneCard(status) {
   }
   const cleanUrl = (phone.url || "").replace(/[?&]onboarding=mobile/, "");
   const verifiedLine = verified
-    ? `<div class="onboarding-phone-ok">✓ ${t("onboarding.phone.verified", {
+    ? `<div class="onboarding-phone-ok"><span class="j-icon" data-icon="check" aria-hidden="true"></span> ${t("onboarding.phone.verified", {
         device: esc(phone.device || t("onboarding.phone.device")),
       })}</div>`
     : `<div class="onboarding-phone-wait"><span class="discovery-spin"></span>${t("onboarding.phone.waiting")}</div>`;
@@ -215,7 +215,7 @@ function fleetCard(status) {
 
 function phoneWelcome(status) {
   return `<div class="onboarding-mobile-welcome">
-    <div class="onboarding-mobile-check">✓</div>
+    <div class="onboarding-mobile-check" aria-hidden="true"><span class="j-icon" data-icon="check"></span></div>
     <h3>${t("onboarding.mobileWelcome.title")}</h3>
     <p>${t("onboarding.mobileWelcome.body", { machine: esc(status.machine.name) })}</p>
     <div class="onboarding-mobile-home">${t("onboarding.mobileWelcome.home")}</div>
@@ -237,7 +237,7 @@ export function repaintOnboarding() {
     return;
   }
   body.innerHTML = `<div class="onboarding-machine">
-      <span>🖥</span><div><b>${esc(onboarding.machine.name)}</b><code>${esc(onboarding.machine.local_url)}</code></div>
+      <span><span class="j-icon" data-icon="monitor" aria-hidden="true"></span></span><div><b>${esc(onboarding.machine.name)}</b><code>${esc(onboarding.machine.local_url)}</code></div>
     </div>
     ${networkCard(onboarding)}
     ${availabilityCard(onboarding)}
