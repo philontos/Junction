@@ -15,7 +15,10 @@ export function workspaceHtml(root: string, identity: WorkspaceIdentity) {
   html = html.replace('id="junction-nav" href="/?view=contexts"', `id="junction-nav" href="${local ? '/' : '/workspace/' + deviceId + '/'}?view=contexts"`);
   html = html.replace('id="workbench-nav" href="/"', `id="workbench-nav" href="${local ? '/' : '/workspace/' + deviceId + '/'}"`);
   html = html.replace('<span style="flex:1"></span>', `<span style="flex:1"></span><details id="cloud-device-switcher" class="cloud-switcher" data-mode="${local ? 'local' : 'relay'}" data-device-id="${deviceId}" data-device-name="${escapeHtml(deviceName)}" data-user-id="${escapeHtml(userId)}"><summary class="cloud-current" aria-label="切换设备"><span class="cloud-dot${local ? ' online' : ''}" id="cloud-current-dot"></span><span class="cloud-current-name">${escapeHtml(deviceName)}</span><span id="cloud-current-ssh" hidden></span><span class="cloud-caret" aria-hidden="true"></span></summary></details>`);
-  html = html.replace('src="/js/main.js"', 'src="/cloud/workspace-entry.js"');
+  let entries = { main: '/js/main.js', workspace: '/cloud/workspace-entry.js' };
+  const manifest = path.join(root, 'web/cloud/workbench-assets.json');
+  if (fs.existsSync(manifest)) entries = { ...entries, ...JSON.parse(fs.readFileSync(manifest, 'utf8')).entries };
+  html = html.replace(`src="${entries.main}"`, `src="${entries.workspace}"`);
   return html;
 }
 

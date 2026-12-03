@@ -1,5 +1,7 @@
 import http from 'node:http';
 import path from 'node:path';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import { repos, hosts, tasks as demoTasks, fleet, providers, onboarding, terminalFrame } from '../readme-demo/data.mjs';
@@ -10,7 +12,15 @@ import { TerminalHistory } from '../../server/session/terminal-history.ts';
 import { browserAssets } from '@junction/agent-adapters/browser';
 import { createAgentFixture } from './agent-fixture.mjs';
 import { workspaceHtml } from '../../server/cloud/workspace.ts';
-export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false, contexts = null } = {}) {
+import { publicAssetHeaders } from '../../server/http/static-assets.ts';
+import { buildWeb } from '../../../../deploy/build-web.mjs';
+export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false, contexts = null, built = false, probeDelay = 0, documentDelay = 0 } = {}) {
+  const temporary = built ? await fs.mkdtemp(path.join(os.tmpdir(), 'junction-web-fixture-')) : null;
+  const webRoot = temporary ? path.join(temporary, 'web') : path.resolve('apps/workbench/web');
+  if (temporary) {
+    await fs.cp(path.resolve('apps/workbench/web'), webRoot, { recursive: true });
+    await buildWeb(path.resolve('apps/workbench/web'), webRoot);
+  }
   const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [], uploads = [], terminalHistories = new Map();
   const deviceId = portal ? '11111111-1111-1111-1111-111111111111' : 'fixture-device', requests = [];
   let contextItems = structuredClone(contexts), failContextDelete = false, holdContextList = false;
@@ -30,13 +40,15 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
     });
   }
   let fixtureOrigin;
-  if (portal) app.use((req, _res, next) => {
-    requests.push({ method: req.method, path: req.path });
+  if (portal) app.use((req, res, next) => {
+    requests.push({ method: req.method, path: req.path, at: Date.now() });
+    res.setHeader('Cache-Control', 'no-store');
     const prefix = '/nodes/' + deviceId;
     if (req.url.startsWith(prefix + '/')) req.url = req.url.slice(prefix.length);
     next();
   });
   let failUpload = false;
+  const failedLists = new Set();
   const tasks = demoTasks.map(t => ({ ...t, agent: provider, waiting: false, claude_session: null, ...(unified ? { interaction: 'junction-agent/1' } : {}) }));
   let dropNext = false, online = true, reads = 0, historyReads = 0, historyPages = 0, historyAcks = 0;
   const LATENCY = Number(process.env.INTERACTION_LATENCY_MS || 800);
@@ -47,6 +59,7 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   };
   const snapshot = (session, cursor) => ({ source: session, agent: provider, entries: history(session).slice(cursor, cursor + 500), cursor: Math.min(cursor + 500, history(session).length), hasMore: cursor + 500 < history(session).length });
   app.use('/api', (req, res, next) => setTimeout(() => { if (!req.aborted && !res.destroyed) next(); }, LATENCY));
+  app.use('/api', (req,res,next) => { if (failedLists.delete(req.path)) res.status(503).json({error:'fixture list unavailable'}); else next(); });
   app.get('/api/repos', (_req,res) => res.json(repos));
   app.get('/api/hosts', (_req,res) => res.json(hosts));
   app.get('/api/tasks', (_req,res) => res.json(tasks));
@@ -65,18 +78,18 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   app.get('/api/junction/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));
   if (cloud) {
     const device = { id: deviceId, name: 'WangdeMacBook-Pro.local-very-long-device-name', online: true };
-    app.get(portal ? '/workspace/' + deviceId + '/' : '/', (_req,res) => res.type('html').send(workspaceHtml(path.resolve('apps/workbench'), {
+    app.get(portal ? '/workspace/' + deviceId + '/' : '/', (_req,res) => setTimeout(() => res.type('html').send(workspaceHtml(path.dirname(webRoot), {
       deviceId: device.id, deviceName: device.name, userId: 'fixture-user', cloudOrigin: '', local: !portal,
-    })));
-    app.get(portal ? ['/', '/contexts', '/workbench'] : '/contexts', (_req,res) => res.sendFile(path.resolve('apps/workbench/web/cloud/index.html')));
+    })), documentDelay));
+    app.get(portal ? ['/', '/contexts', '/workbench'] : '/contexts', (_req,res) => res.sendFile(path.join(webRoot, 'cloud/index.html')));
     app.get('/hub/devices', (_req,res) => res.json({ items: [{ ...device, ...(portal ? { local_origin: fixtureOrigin } : {}) }] }));
-    if (portal) app.get('/local/identity', (_req,res) => res.status(404).json({ error: 'not this device' }));
+    if (portal) app.get('/local/identity', (_req,res) => setTimeout(() => res.status(404).json({ error: 'not this device' }), probeDelay));
     app.get('/hub/session', (_req,res) => res.json({ user_id: 'fixture-user', username: 'Fixture user', registration_open: false }));
     app.get('/hub/context/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));
     app.get('/hub/context/status', (_req,res) => res.json({ connected: true }));
     app.get('/local/status', (_req,res) => res.json({ ok: true }));
   }
-  app.use(express.static(path.resolve('apps/workbench/web')));
+  app.use(express.static(webRoot, { setHeaders: publicAssetHeaders }));
   app.use('/packages/agent-adapters/node/browser', express.static(browserAssets));
   const server = http.createServer(app), wss = new WebSocketServer({ noServer: true });
   const connections = new Set();
@@ -127,7 +140,8 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   fixtureOrigin = `http://127.0.0.1:${server.address().port}`;
-  return {url:fixtureOrigin, writes, tasks, uploads, agent, requests, deviceId, contextDeletes,
+  return {url:fixtureOrigin, writes, tasks, uploads, agent, requests, deviceId, contextDeletes, webRoot,
+    failNextList(name){failedLists.add('/'+name);},
     failContextDelete(){failContextDelete=true;},
     holdContextList(){holdContextList=true;},
     releaseContextLists(){holdContextList=false;for(const send of heldLists.splice(0))send();},
@@ -153,5 +167,5 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
     },
     drop(){dropNext=true;}, burst(){for(const c of connections)c.burst();},
     disconnect(){online=false;for(const ws of wss.clients)ws.terminate();}, reconnect(){online=true;},
-    close:async()=>{for(const ws of wss.clients)ws.terminate();wss.close();await new Promise(resolve=>server.close(resolve));}};
+    close:async()=>{for(const ws of wss.clients)ws.terminate();wss.close();await new Promise(resolve=>server.close(resolve));if(temporary)await fs.rm(temporary,{recursive:true,force:true});}};
 }

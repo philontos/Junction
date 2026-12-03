@@ -77,3 +77,35 @@ test('logout cancels pending handoffs and oversized metadata is not retained', a
   assert.equal(await state.warmWorkbenchData('alice', device), false);
   assert.equal(sessionStorage.getItem(key), null);
 });
+
+test('a slow or failed list does not throw away the metadata already preloaded', async t => {
+  const state = await setup(t), originalFetch = globalThis.fetch;
+  let failHost;
+  globalThis.fetch = (url, options) => url.endsWith('/hosts') ? new Promise((_, reject) => { failHost = reject; }) : originalFetch(url, options);
+  const warming = state.warmWorkbenchData('alice', device);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.ok(JSON.parse(sessionStorage.getItem(key)).data['/api/tasks']);
+  failHost(Error('host unavailable'));
+  assert.equal(await warming, false);
+  globalThis.fetch = originalFetch;
+  state.preloadWorkbenchData();
+  for (const path of paths) await state.readWorkbenchData(path);
+  assert.equal(state.calls.filter(call => call.url.endsWith('/tasks')).length, 1);
+  assert.equal(state.calls.filter(call => call.url.endsWith('/repos')).length, 1);
+  assert.equal(state.calls.filter(call => call.url.endsWith('/hosts')).length, 1, 'only missing data is fetched at entry');
+});
+test('an immediate click joins pending warmup and failed preloads can retry immediately', async t => {
+  const state = await setup(t), originalFetch = globalThis.fetch;
+  let finish = [];
+  globalThis.fetch = (url, options) => new Promise(resolve => finish.push(() => resolve(originalFetch(url, options))));
+  const warming = state.warmWorkbenchData('alice', device);
+  const click = state.finishWorkbenchWarmup('alice', device);
+  assert.equal(finish.length, 3);
+  finish.forEach(resolve => resolve());
+  assert.equal(await click, true); assert.equal(await warming, true);
+  state.clearWorkbenchPreload();
+  globalThis.fetch = async () => Response.json({}, { status: 503 });
+  assert.equal(await state.warmWorkbenchData('alice', device), false);
+  globalThis.fetch = originalFetch;
+  assert.equal(await state.warmWorkbenchData('alice', device), true);
+});

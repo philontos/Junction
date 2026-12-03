@@ -1,11 +1,11 @@
 import { devicePath, localDevice } from './device-routing.js';
-import { discoverLocalDevice } from './local-discovery.js';
+import { discoverLocalDevice, canHostLocalNode } from './local-discovery.js';
 import { contextReference, withContext, withView } from './context-link.js';
 import { preloadWorkbenchData } from '../js/core/workbench-data.js';
 
 const workspace = document.getElementById('cloud-device-switcher');
 try {
-  if (workspace?.dataset.mode !== 'local' && !localDevice(workspace?.dataset.userId)) {
+  if (workspace?.dataset.mode !== 'local' && canHostLocalNode() && !localDevice(workspace?.dataset.userId)) {
     const response = await fetch('/hub/devices', { signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw new Error('无法读取设备列表，请重新登录工作台。');
     const { items } = await response.json();

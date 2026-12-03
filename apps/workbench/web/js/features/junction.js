@@ -5,6 +5,7 @@ import { createReferencePicker } from "../core/reference-picker.js";
 import { state } from "../core/state.js";
 import { reconcileChildren } from "../core/keyed-list.js";
 import { toast } from "../core/feedback.js";
+import { confirmDialog } from "../core/dialog.js";
 import { readShareStream } from "./junction-stream.js";
 import { createContextReader } from "./junction-reader.js";
 import { showHandoffReport, confirmShareCheck } from "./handoff-report.js";
@@ -31,8 +32,9 @@ const contextOwner = meta => meta.owner_name || meta.owner_id || L("未记录", 
 const ownsContext = meta => !!meta.owner_id && meta.owner_id === (settings.userId || status?.user_id);
 async function deleteContext(meta) {
   if (!ownsContext(meta) || deletingContexts.has(meta.id)) return;
-  if (!confirm(L(`删除「${contextCopy(meta).title}」？\n所有云端版本及共享访问将被删除，无法恢复。原设备上的任务和文件会保留。`,
-    `Delete “${contextCopy(meta).title}”?\nAll cloud versions and shared access will be deleted. This cannot be undone. Tasks and files on the original device are kept.`))) return;
+  if (!await confirmDialog(L(`「${contextCopy(meta).title}」的所有云端版本及共享访问将被删除，无法恢复。\n原设备上的任务和文件会保留。`,
+    `All cloud versions and shared access for “${contextCopy(meta).title}” will be deleted. This cannot be undone.\nTasks and files on the original device are kept.`),
+    { title: L('删除 Context？', 'Delete Context?'), okText: L('删除', 'Delete'), danger: true })) return;
   clearError('jx-error'); deletingContexts.add(meta.id);
   try {
     await call(`/contexts/${encodeURIComponent(meta.id)}`, { method: 'DELETE' });

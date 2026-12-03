@@ -9,6 +9,7 @@ import { registerRoutes } from "./routes.js";
 import { registerJunctionRoutes } from "../junction/routes.js";
 import { permitsNodeRequest } from "./nodeguard.js";
 import { browserAssets } from "@junction/agent-adapters/browser";
+import { publicAssetHeaders } from './static-assets.js';
 
 export function createApp() {
   const app = express();
@@ -21,8 +22,8 @@ export function createApp() {
   // under this narrow path. The browser loads the common bundle lazily, then a
   // known grammar on demand; code preview never depends on a public CDN.
   app.use("/vendor/highlight", express.static(path.dirname(createRequire(import.meta.url).resolve('@highlightjs/cdn-assets/package.json'))));
-  app.use(express.static(WEB_DIR));
-  app.use("/packages/agent-adapters/node/browser", express.static(browserAssets, { dotfiles: "deny" }));
+  app.use(express.static(WEB_DIR, { setHeaders: publicAssetHeaders }));
+  app.use("/packages/agent-adapters/node/browser", express.static(browserAssets, { dotfiles: "deny", setHeaders: publicAssetHeaders }));
   registerRoutes(app);
   registerJunctionRoutes(app);
   return app;

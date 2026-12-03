@@ -22,7 +22,8 @@
     if (!m || !background) return;
     const backdrop = [...document.querySelectorAll('header details[open] > .header-menu-backdrop')]
       .find(element => element.getClientRects().length);
-    if (backdrop) {
+    const confirmation = document.querySelector('dialog.confirmation-dialog[open]');
+    if (backdrop || confirmation) {
       if (!chromePixel) {
         const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
         chromePixel = canvas.getContext('2d', { willReadFrequently: true });
@@ -30,9 +31,9 @@
       if (chromePixel) {
         chromePixel.clearRect(0, 0, 1, 1);
         chromePixel.fillStyle = background; chromePixel.fillRect(0, 0, 1, 1);
-        chromePixel.fillStyle = getComputedStyle(backdrop.closest('header')).backgroundColor;
+        chromePixel.fillStyle = getComputedStyle(document.querySelector('body > header')).backgroundColor;
         chromePixel.fillRect(0, 0, 1, 1);
-        chromePixel.fillStyle = getComputedStyle(backdrop).backgroundColor;
+        chromePixel.fillStyle = confirmation ? getComputedStyle(confirmation, '::backdrop').backgroundColor : getComputedStyle(backdrop).backgroundColor;
         chromePixel.fillRect(0, 0, 1, 1);
         background = '#' + [...chromePixel.getImageData(0, 0, 1, 1).data].slice(0, 3)
           .map(value => value.toString(16).padStart(2, '0')).join('');

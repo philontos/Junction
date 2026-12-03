@@ -13,6 +13,7 @@ import { fail, proxyHttp, proxyUpgrade } from '../../../packages/node-transport/
 import { junctionProvisioner } from './registration.js';
 import { readContext } from './context-read.js';
 import { localEntryHtml, workspaceHtml } from '../../../apps/workbench/server/cloud/workspace.js';
+import { publicAssetHeaders } from '../../../apps/workbench/server/http/static-assets.js';
 
 export interface GatewayConfig { root: string; data: string; origin: string; junctionPort: number; bundle?: string; registrationTokenFile?: string }
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -210,8 +211,8 @@ export function createGateway(config: GatewayConfig) {
     if(!config.bundle)throw new CloudError(503,'安装包尚未就绪。');res.type('text/plain').send(fs.readFileSync(config.bundle+'.sha256','utf8'));
   });
   app.use('/vendor/highlight',express.static(path.dirname(createRequire(import.meta.url).resolve('@highlightjs/cdn-assets/package.json'))));
-  app.use(express.static(path.join(config.root,'web'),{index:false,dotfiles:'deny'}));
-  app.use('/packages/agent-adapters/node/browser',express.static(browserAssets,{dotfiles:'deny'}));
+  app.use(express.static(path.join(config.root,'web'),{index:false,dotfiles:'deny',setHeaders:publicAssetHeaders}));
+  app.use('/packages/agent-adapters/node/browser',express.static(browserAssets,{dotfiles:'deny',setHeaders:publicAssetHeaders}));
   app.use((_req,res) => res.status(404).json({error:'页面不存在。'}));
   app.use((error:any,_req:express.Request,res:express.Response,_next:express.NextFunction) => {
     if(error?.type==='entity.too.large'){res.status(413).json({error:'请求过大。'});return;}

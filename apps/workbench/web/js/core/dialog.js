@@ -1,42 +1,56 @@
-// Promise-based confirmation dialog backed by the #dialog modal in index.html.
-// The module wires the OK/Cancel buttons and backdrop handling once at load time.
-import { $ } from "./dom.js";
+// One themed confirmation surface on both the portal and device pages. Native
+// dialog supplies focus containment and an inert backdrop; appearance is ours.
+import { $ } from './dom.js';
 
-let dlgResolve = null;
-function openDialog({ title = "", message = "", okText, danger = false, checkbox = null }) {
-  okText = okText || t("dialog.ok");
-  return new Promise((resolve) => {
+let dlgResolve = null, dialog;
+function ensureDialog() {
+  if (dialog) return dialog;
+  dialog = document.createElement('dialog');
+  dialog.id = 'dialog'; dialog.className = 'modal confirmation-dialog';
+  dialog.setAttribute('aria-labelledby', 'dlg-title');
+  dialog.setAttribute('aria-describedby', 'dlg-msg');
+  dialog.innerHTML = `<h2 id="dlg-title"></h2><div id="dlg-msg" class="dlg-msg"></div>
+    <label id="dlg-check" class="dlg-check" hidden><input id="dlg-check-input" type="checkbox"><span id="dlg-check-label"></span></label>
+    <div class="dlg-actions"><button id="dlg-cancel" class="sec" type="button" autofocus></button><button id="dlg-ok" type="button"></button></div>`;
+  document.body.append(dialog);
+  $('dlg-ok').onclick = () => closeDialog(true);
+  $('dlg-cancel').onclick = () => closeDialog(null);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closeDialog(null); });
+  const outside = event => {
+    const r = dialog.getBoundingClientRect();
+    return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+  };
+  let backdropDown = false;
+  dialog.addEventListener('pointerdown', event => { backdropDown = event.target === dialog && outside(event); });
+  dialog.addEventListener('click', event => { if (backdropDown && event.target === dialog && outside(event)) closeDialog(null); backdropDown = false; });
+  return dialog;
+}
+function openDialog({ title = '', message = '', okText, danger = false, checkbox = null }) {
+  ensureDialog();
+  if (dlgResolve) closeDialog(null);
+  return new Promise(resolve => {
     dlgResolve = resolve;
-    $("dlg-title").textContent = title;
-    $("dlg-title").style.display = title ? "" : "none";
-    $("dlg-msg").textContent = message;
-    const ok = $("dlg-ok");
-    ok.textContent = okText;
-    ok.className = danger ? "danger" : "";
-    const check = $("dlg-check");
-    if (checkbox) {
-      $("dlg-check-input").checked = checkbox.checked !== false;
-      $("dlg-check-label").textContent = checkbox.label || "";
-      check.style.display = "flex";
-    } else {
-      check.style.display = "none";
-    }
-    $("dialog").style.display = "flex";
+    $('dlg-title').textContent = title || I18N.t('dialog.ok');
+    $('dlg-msg').textContent = message;
+    $('dlg-ok').textContent = okText || I18N.t('dialog.ok');
+    $('dlg-ok').className = danger ? 'danger' : '';
+    $('dlg-cancel').textContent = I18N.t('dialog.cancel');
+    $('dlg-check').hidden = !checkbox;
+    $('dlg-check-input').checked = checkbox?.checked !== false;
+    $('dlg-check-label').textContent = checkbox?.label || '';
+    dialog.showModal();
+    window.Theme?.syncChrome();
+    $('dlg-cancel').focus({ preventScroll: true });
   });
 }
 export function closeDialog(result) {
-  $("dialog").style.display = "none";
-  const r = dlgResolve; dlgResolve = null;
-  if (r) r(result);
+  dialog?.close();
+  window.Theme?.syncChrome();
+  const resolve = dlgResolve; dlgResolve = null;
+  resolve?.(result);
 }
 export function confirmDialog(message, opts = {}) { return openDialog({ message, ...opts }).then(Boolean); }
 export async function confirmDialogWithCheckbox(message, opts = {}) {
   const result = await openDialog({ message, ...opts });
-  return {
-    confirmed: Boolean(result),
-    checked: Boolean(result && opts.checkbox && $("dlg-check-input").checked),
-  };
+  return { confirmed: Boolean(result), checked: Boolean(result && opts.checkbox && $('dlg-check-input').checked) };
 }
-$("dlg-ok").onclick = () => closeDialog(true);
-$("dlg-cancel").onclick = () => closeDialog(null);
-$("dialog").addEventListener("click", (e) => { if (e.target.id === "dialog") closeDialog(null); });

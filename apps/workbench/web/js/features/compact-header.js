@@ -3,6 +3,7 @@
 export function initCompactHeader() {
   const header = document.querySelector('body > header'), nav = document.querySelector('.primary-nav');
   if (!header || !nav) return;
+  const desktopTabs = [...nav.children];
   const taskLabel = document.createElement('span'); taskLabel.className = 'mobile-nav-label';
   taskLabel.dataset.i18n = 'workspace.tasks';
   nav.querySelector('#workbench-nav')?.append(taskLabel);
@@ -57,10 +58,14 @@ export function initCompactHeader() {
     header.classList.toggle('compact-header', media.matches);
     nav.classList.toggle('mobile-tabs', media.matches);
     if (media.matches) {
+      nav.prepend(nav.querySelector('#context-nav, #junction-nav'));
       document.querySelector('.product-layout').after(nav);
       if (device) header.insertBefore(device, menu);
       for (const control of controls) panel.insertBefore(control, reload);
-    } else for (const { node, marker } of places) marker.after(node);
+    } else {
+      nav.append(...desktopTabs);
+      for (const { node, marker } of places) marker.after(node);
+    }
     window.Theme?.syncChrome();
   };
   menu.addEventListener('toggle', () => {

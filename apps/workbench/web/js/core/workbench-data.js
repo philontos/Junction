@@ -7,6 +7,7 @@ const lifetime = 30000;
 let warming;
 
 export function clearWorkbenchPreload() {
+  warming?.controller.abort();
   warming = null;
   try { sessionStorage.removeItem(storageKey); } catch {}
 }
@@ -17,22 +18,45 @@ export function warmWorkbenchData(user, device) {
   if (!user || !/^[0-9a-f-]{36}$/.test(device) || navigator.connection?.saveData) return Promise.resolve(false);
   const signature = JSON.stringify([user, device]);
   if (warming?.signature === signature && warming.until > Date.now()) return warming.promise;
-  if (warming?.signature !== signature) clearWorkbenchPreload();
-  const entry = { signature, until: Date.now() + 15000 };
+  if (warming && warming.signature !== signature) clearWorkbenchPreload();
+  const entry = { signature, until: Date.now() + 15000, controller: new AbortController() };
   warming = entry;
   entry.promise = (async () => {
     try {
-      const values = await Promise.all(resources.map(path => api('/nodes/' + device + path, { signal: AbortSignal.timeout(15000), priority: 'low' })));
-      if (warming !== entry || !values.every(validList)) return false;
-      const data = Object.fromEntries(resources.map((path, i) => [path, path === '/api/tasks'
-        ? values[i].map(({ prompt: _prompt, ...metadata }) => metadata) : values[i]]));
-      const encoded = JSON.stringify({ version: 1, user, device, expires: Date.now() + lifetime, data });
-      if (encoded.length > 512 * 1024) return false;
-      sessionStorage.setItem(storageKey, encoded);
-      return true;
+      let saved;
+      try {
+        const encoded = sessionStorage.getItem(storageKey);
+        if (encoded?.length <= 512 * 1024) saved = JSON.parse(encoded);
+      } catch {}
+      const reusable = saved?.version === 1 && saved.user === user && saved.device === device
+        && saved.expires > Date.now() && saved.expires <= Date.now() + lifetime;
+      const data = reusable ? Object.fromEntries(resources.filter(path => validList(saved.data?.[path])).map(path => [path, saved.data[path]])) : {};
+      const expires = reusable ? saved.expires : Date.now() + lifetime;
+      const results = await Promise.allSettled(resources.map(async path => {
+        if (data[path]) return;
+        const value = await api('/nodes/' + device + path, { signal: AbortSignal.any([entry.controller.signal, AbortSignal.timeout(15000)]) });
+        if (warming !== entry || !validList(value)) throw new Error('Invalid warmup');
+        data[path] = path === '/api/tasks' ? value.map(({ prompt: _prompt, ...metadata }) => metadata) : value;
+        // Persist each ready list: a slow/failed host request must not discard
+        // tasks already received, including a click during the warmup.
+        const encoded = JSON.stringify({ version: 1, user, device, expires, data });
+        if (encoded.length > 512 * 1024) throw new Error('Oversized warmup');
+        sessionStorage.setItem(storageKey, encoded);
+      }));
+      const ok = warming === entry && results.every(result => result.status === 'fulfilled');
+      if (!ok && warming === entry) warming = null;
+      return ok;
     } catch { return false; } // Optional warmup never blocks Context or entry.
   })();
   return entry.promise;
+}
+
+// A click joins existing work briefly instead of cancelling it immediately and
+// issuing the same requests in the destination. It never waits out a timeout.
+export async function finishWorkbenchWarmup(user, device) {
+  let timer;
+  try { return await Promise.race([warmWorkbenchData(user, device), new Promise(resolve => { timer = setTimeout(() => resolve(false), 800); })]); }
+  finally { clearTimeout(timer); }
 }
 
 function validList(value) {
@@ -52,8 +76,8 @@ function takeSnapshot() {
       || snapshot.user !== workspace.userId || snapshot.device !== workspace.deviceId
       || nodeBase() !== '/nodes/' + workspace.deviceId
       || !(snapshot.expires > Date.now() && snapshot.expires <= Date.now() + lifetime)
-      || !resources.every(path => validList(snapshot.data?.[path]))) return null;
-    return snapshot.data;
+      || !snapshot.data || typeof snapshot.data !== 'object') return null;
+    return Object.fromEntries(resources.filter(path => validList(snapshot.data[path])).map(path => [path, snapshot.data[path]]));
   } catch { return null; }
 }
 
@@ -63,7 +87,7 @@ export function preloadWorkbenchData() {
   const snapshot = takeSnapshot();
   for (const path of resources) {
     if (pending.has(path)) continue;
-    const request = snapshot ? Promise.resolve(snapshot[path]) : api(path, { signal: AbortSignal.timeout(15000) });
+    const request = snapshot?.[path] ? Promise.resolve(snapshot[path]) : api(path, { signal: AbortSignal.timeout(15000) });
     pending.set(path, request);
     request.catch(() => {}); // The consuming loader owns error presentation.
   }

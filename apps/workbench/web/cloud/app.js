@@ -4,7 +4,7 @@ import { discoverLocalDevice } from './local-discovery.js';
 import { contextReference, withContext, safeWorkspaceReturn } from './context-link.js';
 import { reconcileChildren } from '../js/core/keyed-list.js';
 import { preloadWorkbenchAssets } from './workbench-preload.js';
-import { warmWorkbenchData, clearWorkbenchPreload } from '../js/core/workbench-data.js';
+import { warmWorkbenchData, finishWorkbenchWarmup, clearWorkbenchPreload } from '../js/core/workbench-data.js';
 import { initCompactHeader } from '../js/features/compact-header.js';
 I18N.init();
 Theme.init();
@@ -20,7 +20,7 @@ renderThemeToggle();
 initCompactHeader();
 const setupCode = new URLSearchParams(location.hash.slice(1)).get('setup');
 if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-let signedIn = false, currentUser = '', navigating = false;
+let signedIn = false, currentUser = '', navigating = false, documentPending = false;
 let registrationOpen = false, authMode = setupCode ? 'activate' : 'login';
 let contextsPage = location.pathname !== '/workbench';
 let continuation = contextReference(new URLSearchParams(location.search));
@@ -57,10 +57,34 @@ function auth() {
   $('auth-toggle').textContent=registering ? '返回登录' : '注册账号';
 }
 
-function enterDevice(device, reference = continuation) {
-  rememberWorkspace(currentUser, device.id);
+async function enterDevice(device, reference = continuation) {
+  if (navigating) return;
+  if (contextsPage) {
+    positions.set('/contexts', $('portal-main').scrollTop);
+    history.pushState(null, '', '/workbench' + location.search);
+    contextsPage = false;
+  }
+  const epoch = routeEpoch;
   navigating = true;
+  rememberWorkspace(currentUser, device.id);
+  $('portal-device-switcher').open = false;
+  $('context-space').hidden = true; $('workspace-entry').hidden = false;
+  $('context-nav').removeAttribute('aria-current'); $('workbench-nav').setAttribute('aria-current', 'page');
+  $('workbench-nav').setAttribute('aria-busy', 'true');
+  $('workspace-entry-status').textContent = '正在打开 ' + device.name + '…';
+  $('workspace-entry-action').hidden = true;
+  if (localDevice(currentUser)?.device !== device.id) await finishWorkbenchWarmup(currentUser, device.id);
+  if (epoch !== routeEpoch) return;
+  documentPending = true;
   location.assign(Theme.url(withContext(devicePath(device.id, currentUser), reference)));
+  // If the destination document cannot arrive, keep an actionable page instead
+  // of a silent selected tab. Returning to Context cancels this attempt.
+  setTimeout(() => {
+    if (!navigating || epoch !== routeEpoch) return;
+    $('workspace-entry-status').textContent = '设备连接较慢，可以重试或返回 Context。';
+    $('workspace-entry-action').textContent = '重试连接'; $('workspace-entry-action').hidden = false;
+    $('workspace-entry-action').onclick = () => { navigating = false; void openWorkbench(routeEpoch); };
+  }, 8000);
 }
 function showDevices(event) {
   managerReference = event?.detail?.context ? event.detail : continuation;
@@ -79,8 +103,9 @@ function renderDirectory() {
   $('workbench-nav').href = directoryReady && selected?.online && !directoryError
     ? withContext(devicePath(selected.id, currentUser), continuation) : '/workbench';
   $('workbench-nav').onclick = event => {
-    if (!directoryReady || !selected?.online || directoryError || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault(); enterDevice(selected);
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (!navigating) showPage('/workbench', location.search, contextsPage);
   };
   $('portal-device-name').textContent = selected?.name || '选择设备';
   $('portal-device-dot').classList.toggle('online', !!selected?.online);
@@ -116,16 +141,21 @@ function refreshDirectory() {
   return directoryRequest ||= (async () => {
     try {
       const { items } = await api('devices');
+      directory = items;
+      const candidate = preferredDevice(items, currentUser);
+      // Metadata is read-only: begin it alongside routing discovery. Neither
+      // process starts a task, and routing still waits for desktop identity.
+      if (!document.hidden && candidate?.online && localDevice(currentUser)?.device !== candidate.id) void warmWorkbenchData(currentUser, candidate.id);
       // Identity checks run independently of Context. Never route a confirmed
       // local device through the relay just because discovery is still pending.
       const discovery = await discoverLocalDevice(currentUser, items);
-      directory = items; directoryReady = true;
+      directoryReady = true;
       directoryError = discovery.blocked ? '请允许浏览器访问本地网络后重试。' : '';
       renderDirectory();
       const selected = preferredDevice(directory, currentUser);
       if (contextsPage && !document.hidden && !directoryError && selected?.online && localDevice(currentUser)?.device !== selected.id) {
         void warmWorkbenchData(currentUser, selected.id);
-      } else clearWorkbenchPreload();
+      } else if (!selected?.online || localDevice(currentUser)?.device === selected.id) clearWorkbenchPreload();
     } catch (e) { directoryError = e.message; clearWorkbenchPreload(); renderDirectory(); }
     finally { directoryRequest = null; }
   })();
@@ -144,6 +174,9 @@ async function openWorkbench(epoch) {
 }
 function showPage(pathname = location.pathname, query = location.search, push = false) {
   const epoch = ++routeEpoch;
+  if (documentPending) window.stop();
+  documentPending = false;
+  navigating = false; $('workbench-nav').removeAttribute('aria-busy');
   positions.set(contextsPage ? '/contexts' : '/workbench', $('portal-main').scrollTop);
   if (push) history.pushState(null, '', pathname + query);
   contextsPage = pathname !== '/workbench';
@@ -184,6 +217,7 @@ document.addEventListener('click', event => { if (!$('portal-device-switcher').c
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && $('portal-device-switcher').open) { $('portal-device-switcher').open = false; $('portal-device-switcher').querySelector('summary').focus(); } });
 window.addEventListener('popstate', () => { if (signedIn) showPage(); });
 window.addEventListener('pageshow', event => { if (event.persisted && signedIn) { navigating = false; showPage(); void refreshDirectory(); } });
+document.addEventListener('visibilitychange', () => { if (signedIn && !document.hidden) void refreshDirectory(); });
 $('auth-form').onsubmit = async event => {
   event.preventDefault(); error(); $('submit').disabled = true; $('auth-toggle').disabled=true;
   const label=$('submit').textContent;

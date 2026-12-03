@@ -2,18 +2,19 @@ let started = false;
 
 // Fetch/compile assets while the user browses Context. These hints never execute
 // the workbench, establish a PTY, or open a device's authenticated document.
-export function preloadWorkbenchAssets() {
+export async function preloadWorkbenchAssets() {
   if (started || navigator.connection?.saveData) return;
   started = true;
+  let manifest;
+  try {
+    const response = await fetch('/cloud/workbench-assets.json', { signal: AbortSignal.timeout(5000) });
+    if (response.ok) manifest = await response.json();
+  } catch { /* Source/dev and older nodes still support ordinary preloads. */ }
+  const modules = manifest?.modules || ['/js/main.js', '/cloud/workspace-entry.js', '/js/features/tasks.js', '/js/features/hosts.js', '/js/features/terminal.js', '/js/core/workbench-data.js'];
+  const scripts = manifest?.scripts || ['/vendor/xterm.js', '/vendor/addon-fit.js', '/vendor/addon-canvas.js'];
   for (const [href, rel, as] of [
-    ['/js/main.js', 'modulepreload'],
-    ['/js/features/tasks.js', 'modulepreload'],
-    ['/js/features/hosts.js', 'modulepreload'],
-    ['/js/features/terminal.js', 'modulepreload'],
-    ['/js/core/workbench-data.js', 'modulepreload'],
-    ['/vendor/xterm.js', 'preload', 'script'],
-    ['/vendor/addon-fit.js', 'preload', 'script'],
-    ['/vendor/addon-canvas.js', 'preload', 'script'],
+    ...modules.map(href => [href, 'modulepreload']),
+    ...scripts.map(href => [href, 'preload', 'script']),
     ['/vendor/xterm.css', 'preload', 'style'],
   ]) {
     if (document.querySelector(`link[href="${href}"]`)) continue;
