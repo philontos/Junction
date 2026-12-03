@@ -57,6 +57,12 @@ export function createAgentFixture(tasks, latency, writes) {
       });
     },
     item(id, item) { session(id).items.push(item); broadcast(id, { type: "item", item: preview(item) }); },
+    delta(id, itemId, text, field = "text") {
+      const item = session(id).items.find(item => item.id === itemId);
+      if (!item) throw new Error("unknown fixture item: " + itemId);
+      item[field] = (item[field] || "") + text;
+      broadcast(id, { type: "delta", id: itemId, turnId: item.turnId, kind: item.kind, field, text, length: item[field].length });
+    },
     interaction(id, interaction) { session(id).interactions.set(interaction.id, interaction); broadcast(id, { type: "interaction", interaction }); },
     active(id) { const s = session(id); s.state.status = "active"; s.state.turnId = "latest"; broadcast(id, { type: "state", state: s.state }); },
     drop() { drop = true; },
