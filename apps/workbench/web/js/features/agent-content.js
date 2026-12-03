@@ -83,13 +83,17 @@ export function renderAgentRow(s, row) {
       row.status === "inProgress" ? "执行中" : row.status === "failed" ? "失败" : "", row.status === "failed" ? "bad" : "");
     details.append(summary); let filled = false;
     const fill = () => {
-      if (filled || !details.open) return; filled = true;
+      if (filled) return; filled = true;
       const body = transcriptBody(row);
       body.append(contentField(s, row, "text", true));
       if (row.detail || row.detailLength) body.append(contentField(s, row, "detail", true));
       details.append(body);
     };
-    fill(); details.addEventListener("toggle", () => { row.open = details.open; fill(); }); node.append(details);
+    // Populate while still closed, before the native click/keyboard activation
+    // opens it. A delayed toggle event otherwise exposes an empty expanded frame.
+    summary.addEventListener("click", () => { if (!details.open) fill(); });
+    if (details.open) fill();
+    details.addEventListener("toggle", () => { row.open = details.open; if (details.open) fill(); }); node.append(details);
   }
   for (let i = 0; i < (row.images?.length || 0); i++) {
     const query = new URLSearchParams({ item: row.id, turn: row.turnId, index: String(i) });

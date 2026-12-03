@@ -16,7 +16,7 @@ body.agent-unified .ti-row { padding-left: 0; }
 .ag-scroll { touch-action: auto; }
 .ag-text { overflow-wrap: anywhere; }
 .ag-row { max-width: 960px; margin-inline: auto; }
-.ag-row > .rd-role { margin-top: 12px; }
+.ag-row > .rd-role { margin-top: 8px; }
 .ag-row pre { user-select: text; -webkit-user-select: text; }
 .ag-image { display: inline-block; margin: 5px; }
 .ag-image img { max-width: 180px; max-height: 130px; border: 1px solid var(--border); border-radius: 6px; }

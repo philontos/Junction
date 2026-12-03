@@ -219,6 +219,16 @@ export function initTaskView() {
     dispose(id) { disposeAgentView(id); tasks.delete(id); images.clear(id); disposeReading(id); },
   });
   field.addEventListener("input", () => { capture(); grow(); if (active !== null && get(active).unified) agentDraftChanged(field.value); });
+  // The composer is already docked to the native visual viewport. On its first
+  // tap, focus without also asking the browser to scroll the page to the caret.
+  // Leave the pointer's default action alone for native caret placement/selection;
+  // subsequent touches in a focused field do not refocus it.
+  // Wait for pointerup so a cancelled scroll/pinch gesture does not focus it.
+  field.addEventListener("pointerup", event => {
+    if (mobile() && event.pointerType === "touch" && event.isPrimary !== false && document.activeElement !== field) {
+      field.focus({ preventScroll: true });
+    }
+  });
   field.addEventListener("paste", event => {
     if (active === null) return;
     const files = clipboardImages(event);
@@ -259,7 +269,7 @@ export function initTaskView() {
     if (!item) return;
     if (item[1].images?.length && !images.restore(active, item[1].images)) { status.textContent = I18N.t("image.limit"); return; }
     field.value = field.value ? field.value + "\n" + item[1].text : item[1].text;
-    state.recovery.delete(item[0]); state.sent.delete(item[0]); capture(); grow(); paintStatus(); field.focus();
+    state.recovery.delete(item[0]); state.sent.delete(item[0]); capture(); grow(); paintStatus(); field.focus({ preventScroll: true });
   });
   keyButtons.forEach(button => {
     button.addEventListener("pointerdown", event => { event.preventDefault(); sendKey(button.dataset.k); });
