@@ -1,7 +1,9 @@
 #junction-modal[hidden], #junction-modal [hidden], #jx-task-modal[hidden], #jx-task-modal [hidden] { display: none; }
 #junction-modal { position: fixed; inset: 0; z-index: 230; background: #0009; display: flex; align-items: center; justify-content: center; padding: 24px; animation: jx-enter .25s ease; }
 /* One library layout on cloud and device pages: compact toolbar, collection. */
-#junction-modal.context-page { position: static; display: flex; flex: 1; align-items: stretch; justify-content: flex-start; padding: 0; background: transparent; animation: none; }
+/* A normal page is a flex item, where z-index still applies even with static
+   positioning. Do not let it inherit the modal's layer above header menus. */
+#junction-modal.context-page { position: static; z-index: auto; display: flex; flex: 1; align-items: stretch; justify-content: flex-start; padding: 0; background: transparent; animation: none; }
 .context-page > .jx-shell { width: 100%; height: auto; min-height: 420px; border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: visible; }
 .context-page .jx-search-bar { padding: 0 0 16px; gap: 12px; flex-wrap: wrap; }
 .context-page .jx-search-field { max-width: 340px; margin: 0 0 0 auto; }

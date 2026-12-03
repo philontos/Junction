@@ -48,7 +48,7 @@
   .mobile .list { padding-top: 10px; }
   .mobile .grp-head { min-height: 48px; padding-block: 2px; }
   .mobile .grp-act, .mobile .grp-toggle { width: 44px; height: 44px; min-height: 44px; }
-  header.compact-header { position: relative; flex-wrap: nowrap; gap: 6px; min-height: 56px;
+  header.compact-header { position: relative; flex-wrap: nowrap; gap: 6px; min-height: 56px; background: var(--bg);
     padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); }
   header.compact-header:has(.primary-nav:not([hidden])) > .brand,
   header.compact-header > .header-spacer,

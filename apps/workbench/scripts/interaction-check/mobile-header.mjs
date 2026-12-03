@@ -42,6 +42,55 @@ async function checkMobile() {
     assert.equal(await cdp.evaluate("[...document.querySelectorAll('.grp-shells.is-empty')].every(n=>getComputedStyle(n).display==='none')"), true);
   }
 }
+// The OS status bar is outside a browser screenshot. Check the color supplied to
+// it against actual rendered pixels in the safe area and content edge instead.
+async function pixel(x, y) {
+  const { data } = await cdp.send('Page.captureScreenshot', { clip: { x, y, width: 1, height: 1, scale: 1 } });
+  return cdp.evaluate(`new Promise(resolve => {
+    const image = new Image(); image.onload = () => {
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
+      resolve([...context.getImageData(0, 0, 1, 1).data].slice(0, 3));
+    }; image.src = 'data:image/png;base64,${data}';
+  })`);
+}
+async function checkImmersiveChrome(surface) {
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } });
+  const check = async label => {
+    await pause(80);
+    const chrome = await cdp.evaluate('document.querySelector(\'meta[name="theme-color"]\').content');
+    assert.match(chrome, /^#[a-f\d]{6}$/i, 'browser chrome uses an opaque sRGB color');
+    const expected = chrome.slice(1).match(/../g).map(channel => parseInt(channel, 16));
+    const safeArea = await pixel(2, 10), content = await pixel(2, 400);
+    for (const [name, actual] of [['safe area', safeArea], ['content', content]]) {
+      assert.ok(actual.every((channel, i) => Math.abs(channel - expected[i]) <= 1),
+        `${surface} ${label}: ${name} ${actual} must match status bar ${expected}`);
+    }
+  };
+  for (const theme of ['light', 'dark']) {
+    await cdp.evaluate(`Theme.set('${theme}');true`);
+    await check(`${theme} closed`);
+    await touch(await point('.app-menu > summary'));
+    await check(`${theme} open`);
+    await cdp.evaluate(`Theme.set('${theme === 'light' ? 'dark' : 'light'}');true`);
+    await check('theme changes with menu open');
+    await fs.writeFile(`.local/interaction-check/${surface}-immersive-${theme}.png`, Buffer.from((await cdp.send('Page.captureScreenshot')).data, 'base64'));
+    await touch({x:2,y:400});
+    await check('outside dismissal');
+    await touch(await point('.cloud-current'));
+    await check('device menu open');
+    await touch(await point('.app-menu > summary'));
+    await check('switch menus');
+    await cdp.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await check('Escape dismissal');
+  }
+  await touch(await point('.app-menu > summary'));
+  await resize(1440);
+  assert.equal(await cdp.evaluate('document.querySelector(\'meta[name="theme-color"]\').content'),
+    await cdp.evaluate('getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()'), 'resizing clears the menu tint');
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 0 } });
+  await resize(390);
+}
 try {
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('switchyard:onboarding-seen:demo-home-studio','1');localStorage.setItem('lang','zh')" });
   await resize(390); await cdp.send('Page.navigate', { url: test.url });
@@ -96,6 +145,7 @@ try {
   assert.equal(await cdp.evaluate("document.querySelector('.cloud-switcher').open"),false,'desktop device backdrop dismisses');
   assert.equal(await cdp.evaluate("document.querySelector('.workspace-surfaces').dataset.view"),'workbench','desktop outside click does not switch views');
   await resize(390); await checkMobile();
+  await checkImmersiveChrome('workbench');
   // The account/Context portal uses the same compact header, including hidden
   // account state and original navigation handlers after moving its controls.
   await cdp.send('Page.navigate', { url: test.url + '/contexts' });
@@ -105,6 +155,12 @@ try {
   assert.equal(await cdp.evaluate("document.getElementById('logout').getBoundingClientRect().height>=44"), true);
   await fs.writeFile('.local/interaction-check/mobile-context-header.png', Buffer.from((await cdp.send('Page.captureScreenshot')).data, 'base64'));
   const portalOrigin=await cdp.evaluate('performance.timeOrigin');
+  const searchPoint=await cdp.evaluate("(()=>{const r=document.getElementById('jx-search').getBoundingClientRect();return {x:r.left+8,y:r.top+r.height/2}})()");
+  assert.equal(await cdp.evaluate(`document.elementFromPoint(${searchPoint.x},${searchPoint.y}).className`),
+    'header-menu-backdrop', 'the Context collection stays under the menu backdrop');
+  await touch(searchPoint);
+  assert.equal(await cdp.evaluate("document.activeElement.id==='jx-search'"), false, 'dismissal cannot focus the covered search input');
+  await touch(await point('.app-menu > summary'));
   await touch(await point('#workbench-nav'));
   assert.equal(await cdp.evaluate("document.querySelector('.app-menu').open"),false);
   assert.equal(await cdp.evaluate('performance.timeOrigin'),portalOrigin,'portal dismissal does not navigate');
@@ -112,6 +168,7 @@ try {
   await touch(await point('.app-menu > summary'));
   await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   assert.equal(await cdp.evaluate("document.querySelector('.app-menu').open"),false,'Escape still dismisses');
+  await checkImmersiveChrome('context');
   assert.deepEqual(browser.errors, []);
-  console.log(JSON.stringify({ mobile_one_row:true,full_width_content:true,navigation_preserved:true,reload:true,desktop_restored:true,cloud_portal:true,outside_touch_consumed:true,backdrop_scroll_blocked:true,inside_actions:true,desktop_device_dismissal:true,widths:[320,390,760,1440] }));
+  console.log(JSON.stringify({ mobile_one_row:true,full_width_content:true,navigation_preserved:true,reload:true,desktop_restored:true,cloud_portal:true,outside_touch_consumed:true,backdrop_scroll_blocked:true,inside_actions:true,desktop_device_dismissal:true,immersive_chrome:true,widths:[320,390,760,1440] }));
 } finally { await browser.close(); await test.close(); }

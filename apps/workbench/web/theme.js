@@ -7,18 +7,38 @@
   const DEFAULT = "dark";
   let initialized = false;
   let memoryTheme = null;
+  let chromePixel = null;
   const valid = value => value === "light" || value === "dark";
 
   function current() {
     return document.documentElement.dataset.theme === "light" ? "light" : "dark";
   }
 
-  // Mirror the theme onto <meta name="theme-color"> so iOS paints its edge strips /
-  // swipe-transition gutters and the address bar in the app background, not white.
+  // Browser chrome sits outside our backdrop. Give it the same opaque, composited
+  // color as the page edge, including while a header menu is open.
   function applyChrome() {
     const m = document.querySelector('meta[name="theme-color"]');
-    const background = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
-    if (m && background) m.content = background;
+    let background = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+    if (!m || !background) return;
+    const backdrop = [...document.querySelectorAll('header details[open] > .header-menu-backdrop')]
+      .find(element => element.getClientRects().length);
+    if (backdrop) {
+      if (!chromePixel) {
+        const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+        chromePixel = canvas.getContext('2d', { willReadFrequently: true });
+      }
+      if (chromePixel) {
+        chromePixel.clearRect(0, 0, 1, 1);
+        chromePixel.fillStyle = background; chromePixel.fillRect(0, 0, 1, 1);
+        chromePixel.fillStyle = getComputedStyle(backdrop.closest('header')).backgroundColor;
+        chromePixel.fillRect(0, 0, 1, 1);
+        chromePixel.fillStyle = getComputedStyle(backdrop).backgroundColor;
+        chromePixel.fillRect(0, 0, 1, 1);
+        background = '#' + [...chromePixel.getImageData(0, 0, 1, 1).data].slice(0, 3)
+          .map(value => value.toString(16).padStart(2, '0')).join('');
+      }
+    }
+    if (m.content !== background) m.content = background;
   }
 
   function apply(next) {
@@ -78,6 +98,7 @@
     toggle,
     init,
     url,
+    syncChrome: applyChrome,
     onChange: null, // app sets this to re-skin terminals on switch
     get theme() { return current(); },
   };
