@@ -27,3 +27,14 @@ test("ownership is checked again before a read or command reaches a session", as
   ws.emit("message", Buffer.from(JSON.stringify({ type: "command", id: "owned", operation: "compact", args: {} })));
   await tick(); assert.equal(executed, false); assert.equal(ws.code, 1008);
 });
+test("a side id resolves only under the already-owned parent session", async () => {
+  const ws = new Socket(); let lookup = "", nativeOpened = false;
+  attachAgentSocket(ws as any, {} as any, async () => ({ sideSession(id: string) {
+    lookup = id; throw new Error("side not owned here");
+  } }) as any, () => true, "other-side");
+  await tick(); assert.equal(lookup, "other-side");
+  assert.equal(ws.frames.at(-1).type, "unavailable"); assert.ok(!ws.frames.some(frame => frame.type === "ready"));
+  const invalid = new Socket();
+  attachAgentSocket(invalid as any, {} as any, async () => { nativeOpened = true; return {} as any; }, () => true, "../thread");
+  assert.equal(invalid.code, 1008); assert.equal(nativeOpened, false);
+});
