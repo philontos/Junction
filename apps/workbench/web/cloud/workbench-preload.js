@@ -11,13 +11,14 @@ export function preloadWorkbenchAssets() {
     ['/js/features/hosts.js', 'modulepreload'],
     ['/js/features/terminal.js', 'modulepreload'],
     ['/js/core/workbench-data.js', 'modulepreload'],
-    ['/vendor/xterm.js', 'prefetch', 'script'],
-    ['/vendor/addon-fit.js', 'prefetch', 'script'],
-    ['/vendor/addon-canvas.js', 'prefetch', 'script'],
-    ['/vendor/xterm.css', 'prefetch', 'style'],
+    ['/vendor/xterm.js', 'preload', 'script'],
+    ['/vendor/addon-fit.js', 'preload', 'script'],
+    ['/vendor/addon-canvas.js', 'preload', 'script'],
+    ['/vendor/xterm.css', 'preload', 'style'],
   ]) {
     if (document.querySelector(`link[href="${href}"]`)) continue;
     const link = document.createElement('link'); link.rel = rel; link.href = href;
+    link.fetchPriority = 'low';
     if (as) link.as = as;
     document.head.append(link);
   }

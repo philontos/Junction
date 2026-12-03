@@ -33,7 +33,7 @@ npm run dev
 
 ## 页面入口
 
-左侧窄导航只有 **工作台 / Context**：工作台直接承载任务、仓库与终端，Context 是独立的共享空间，可按标题、用户名搜索，或筛选自己共享的记录。进入设备后，两者在同一个页面即时切换：终端保持连接与尺寸，卡片、搜索和滚动位置保留；先展示已有内容，再后台刷新。浏览云端 Context 时预加载工作台资源；设备路由确认后，任务、仓库和机器数据与前端模块并行加载。首次没有数据时只在对应内容区加载，Context 正文与版本按需读取。
+左侧窄导航只有 **工作台 / Context**：工作台直接承载任务、仓库与终端，Context 是独立的共享空间，可按标题、用户名搜索，或筛选自己共享的记录。进入设备后，两者在同一个页面即时切换：终端保持连接与尺寸，卡片、搜索和滚动位置保留；先展示已有内容，再后台刷新。浏览云端 Context 时预加载工作台资源，并在设备路由确认后提前读取所选中转设备的任务、仓库和机器列表；点击工作台直接进入该设备，省去中间打开页与重复本机探测。列表以账号与设备隔离，在当前标签页保留最多 30 秒、进入后消费一次，不保存任务提示词或对话正文；失效或加载失败时正常重新读取，本机直连仍保留原有授权流程。首次没有数据时只在对应内容区加载，Context 正文与版本按需读取。
 
 - 云端首页及 `/contexts`：直接浏览当前账号可见的共享记录，不要求节点在线。
 - `/workbench`：进入上次使用的在线设备；没有记录时优先本机，再选择可用设备。本机走回环地址，其他设备走中转。
@@ -120,6 +120,7 @@ npm run test:terminal-regressions
 npm run test:agent-view
 npm run test:mobile-experience
 npm run test:mobile-header
+npm run test:workbench-preload
 npm run test:mobile-keyboard
 npm run test:disclosure-stability
 npm run test:history-stability
@@ -140,7 +141,7 @@ npm run build
 
 `test:claude-view` 使用合成 Claude 内容检查统一界面、提问、共享内容组件及手机/PC 布局。`test:claude-native` 使用独立 HOME、临时会话和回环模拟模型运行真实 Claude CLI，验证流式输出、图片、模型选择、审批、重连去重、中断及原生历史恢复；不读取用户私有日志，不访问外部模型。截图属于浏览器尺寸/触摸模拟，并非实体手机测试。
 
-`test:mobile-header` 检查 320/390/760/1440px 的顶栏、设备名截断、导航状态、重新加载和桌面恢复。`test:disclosure-stability` 检查明暗主题、320/390/1440px 下的工具展开、末尾收起、回到最新和输出内部滚动。`test:mobile-keyboard` 使用原生触摸聚焦并注入可视视口事件序列，验证键盘收起时高度与偏移不同步不会越界，消息不会延迟一帧追赶，阅读锚点与浏览器缩放保持稳定；不等同于实体 iPhone 的键盘动画验证。
+`test:mobile-header` 检查 320/390/760/1440px 的顶栏、设备名截断、导航状态、重新加载和桌面恢复。`test:workbench-preload` 检查移动端与桌面从 Context 进入工作台时复用列表、本机检测和直接设备导航。`test:disclosure-stability` 检查明暗主题、320/390/1440px 下的工具展开、末尾收起、回到最新和输出内部滚动。`test:mobile-keyboard` 使用原生触摸聚焦并注入可视视口事件序列，验证键盘收起时高度与偏移不同步不会越界，消息不会延迟一帧追赶，阅读锚点与浏览器缩放保持稳定；不等同于实体 iPhone 的键盘动画验证。
 
 - [部署与升级](deploy/README.md)
 - [架构与依赖方向](docs/architecture.md)

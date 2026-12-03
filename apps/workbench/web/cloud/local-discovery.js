@@ -1,6 +1,8 @@
 import { localDevice, localOrigin, rememberLocalDevice, forgetLocalDevice } from './device-routing.js';
 
 let cached;
+const storageKey = 'junction-local-discovery';
+const lifetime = 30000;
 async function permissionBlocked() {
   for (const name of ['loopback-network', 'local-network-access']) {
     try { return (await navigator.permissions.query({ name })).state !== 'granted'; } catch {}
@@ -18,6 +20,16 @@ export async function discoverLocalDevice(user, items, { retry = false } = {}) {
   const candidates = items.filter(d => d.online && /^[0-9a-f-]{36}$/.test(d.id) && localOrigin(d.local_origin));
   const signature = JSON.stringify([user, candidates.map(d => [d.id, d.local_origin])]);
   if (!retry && cached?.signature === signature && cached.until > Date.now()) return cached.promise;
+  // Portal -> workbench is one document navigation. Reuse a recent completed
+  // negative probe for this same account/directory, not another six-second wait.
+  // Known local identity is checked above; denied permissions are never saved.
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey));
+    if (!retry && saved?.signature === signature && saved.until > Date.now() && saved.until <= Date.now() + lifetime) {
+      return { local: null, blocked: false };
+    }
+    sessionStorage.removeItem(storageKey);
+  } catch {}
   const promise = (async () => {
     await Promise.all(candidates.map(async d => {
       const challenge = crypto.randomUUID();
@@ -32,8 +44,12 @@ export async function discoverLocalDevice(user, items, { retry = false } = {}) {
       } catch { /* Absent listeners and browser permission failures are not proof. */ }
     }));
     const local = localDevice(user);
-    return { local, blocked: !local && candidates.length > 0 && await permissionBlocked() };
+    const result = { local, blocked: !local && candidates.length > 0 && await permissionBlocked() };
+    if (!result.local && !result.blocked) {
+      try { sessionStorage.setItem(storageKey, JSON.stringify({ signature, until: Date.now() + lifetime })); } catch {}
+    }
+    return result;
   })();
-  cached = { signature, promise, until: Date.now() + 30000 };
+  cached = { signature, promise, until: Date.now() + lifetime };
   return promise;
 }

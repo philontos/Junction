@@ -8,10 +8,12 @@ const office = '22222222-2222-2222-2222-222222222222';
 const origin = 'http://127.0.0.1:54321';
 const devices = [{ id: home, online: true, local_origin: origin }, { id: office, online: true, local_origin: origin }];
 function setup(t, user) {
-  const fetch = globalThis.fetch, localStorage = globalThis.localStorage;
+  const fetch = globalThis.fetch, localStorage = globalThis.localStorage, sessionStorage = globalThis.sessionStorage;
   const values = new Map();
   globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
-  t.after(() => { forgetLocalDevice(user, home); globalThis.fetch = fetch; globalThis.localStorage = localStorage; });
+  const session = new Map();
+  globalThis.sessionStorage = { getItem: key => session.get(key) ?? null, setItem: (key, value) => session.set(key, value), removeItem: key => session.delete(key) };
+  t.after(() => { forgetLocalDevice(user, home); globalThis.fetch = fetch; globalThis.localStorage = localStorage; globalThis.sessionStorage = sessionStorage; });
 }
 test('existing nodes are discovered without reinstalling; a remote port collision is not a match', async t => {
   setup(t, 'alice'); let calls = 0;
@@ -45,4 +47,25 @@ test('a browser network denial is reported, without recording a local device', a
   t.after(() => { if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor); else delete globalThis.navigator; });
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
   assert.deepEqual(await discoverLocalDevice('carol', devices), { local: null, blocked: true });
+  assert.equal(sessionStorage.getItem('junction-local-discovery'), null);
+});
+
+test('recent negative discovery survives navigation but rechecks changed account, directory, expiry and retry', async t => {
+  setup(t, 'relay'); let calls = 0;
+  globalThis.fetch = async () => { calls++; return Response.json({}, { status: 404 }); };
+  const nextDocument = async () => (await import('./local-discovery.js?document=' + crypto.randomUUID())).discoverLocalDevice;
+  await discoverLocalDevice('relay', [devices[0]]);
+  assert.equal(calls, 1);
+  await (await nextDocument())('relay', [devices[0]]);
+  assert.equal(calls, 1, 'no duplicate loopback wait after portal navigation');
+  await (await nextDocument())('another-account', [devices[0]]);
+  assert.equal(calls, 2);
+  await (await nextDocument())('another-account', [{ ...devices[0], local_origin: 'http://127.0.0.1:54322' }]);
+  assert.equal(calls, 3);
+  const saved = JSON.parse(sessionStorage.getItem('junction-local-discovery'));
+  sessionStorage.setItem('junction-local-discovery', JSON.stringify({ ...saved, until: 0 }));
+  await (await nextDocument())('another-account', [{ ...devices[0], local_origin: 'http://127.0.0.1:54322' }]);
+  assert.equal(calls, 4);
+  await (await nextDocument())('another-account', [{ ...devices[0], local_origin: 'http://127.0.0.1:54322' }], { retry: true });
+  assert.equal(calls, 5);
 });

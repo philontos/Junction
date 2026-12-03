@@ -10,8 +10,16 @@ import { TerminalHistory } from '../../server/session/terminal-history.ts';
 import { browserAssets } from '@junction/agent-adapters/browser';
 import { createAgentFixture } from './agent-fixture.mjs';
 import { workspaceHtml } from '../../server/cloud/workspace.ts';
-export async function fixture({ unified = false, provider = "codex", cloud = false } = {}) {
+export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false } = {}) {
   const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [], uploads = [], terminalHistories = new Map();
+  const deviceId = portal ? '11111111-1111-1111-1111-111111111111' : 'fixture-device', requests = [];
+  let fixtureOrigin;
+  if (portal) app.use((req, _res, next) => {
+    requests.push({ method: req.method, path: req.path });
+    const prefix = '/nodes/' + deviceId;
+    if (req.url.startsWith(prefix + '/')) req.url = req.url.slice(prefix.length);
+    next();
+  });
   let failUpload = false;
   const tasks = demoTasks.map(t => ({ ...t, agent: provider, waiting: false, claude_session: null, ...(unified ? { interaction: 'junction-agent/1' } : {}) }));
   let dropNext = false, online = true, reads = 0, historyReads = 0, historyPages = 0, historyAcks = 0;
@@ -40,12 +48,13 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   app.get('/api/junction/connection', (_req,res) => res.json({ configured: false }));
   app.get('/api/junction/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));
   if (cloud) {
-    const device = { id: 'fixture-device', name: 'WangdeMacBook-Pro.local-very-long-device-name', online: true };
-    app.get('/', (_req,res) => res.type('html').send(workspaceHtml(path.resolve('apps/workbench'), {
-      deviceId: device.id, deviceName: device.name, userId: 'fixture-user', cloudOrigin: '', local: true,
+    const device = { id: deviceId, name: 'WangdeMacBook-Pro.local-very-long-device-name', online: true };
+    app.get(portal ? '/workspace/' + deviceId + '/' : '/', (_req,res) => res.type('html').send(workspaceHtml(path.resolve('apps/workbench'), {
+      deviceId: device.id, deviceName: device.name, userId: 'fixture-user', cloudOrigin: '', local: !portal,
     })));
-    app.get('/contexts', (_req,res) => res.sendFile(path.resolve('apps/workbench/web/cloud/index.html')));
-    app.get('/hub/devices', (_req,res) => res.json({ items: [device] }));
+    app.get(portal ? ['/', '/contexts', '/workbench'] : '/contexts', (_req,res) => res.sendFile(path.resolve('apps/workbench/web/cloud/index.html')));
+    app.get('/hub/devices', (_req,res) => res.json({ items: [{ ...device, ...(portal ? { local_origin: fixtureOrigin } : {}) }] }));
+    if (portal) app.get('/local/identity', (_req,res) => res.status(404).json({ error: 'not this device' }));
     app.get('/hub/session', (_req,res) => res.json({ user_id: 'fixture-user', username: 'Fixture user', registration_open: false }));
     app.get('/hub/context/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));
     app.get('/hub/context/status', (_req,res) => res.json({ connected: true }));
@@ -101,7 +110,8 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
     ws.on('close',()=>{stream.close();terminalHistory.close();connections.delete(connection);});
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  return {url:`http://127.0.0.1:${server.address().port}`, writes, tasks, uploads, agent,
+  fixtureOrigin = `http://127.0.0.1:${server.address().port}`;
+  return {url:fixtureOrigin, writes, tasks, uploads, agent, requests, deviceId,
     failUpload(){failUpload=true;},
     setHistory(id, options){const session=tasks.find(t=>t.id===id).session;terminalHistories.set(session,options);for(const c of connections)if(c.session===session)c.paint('');},
     get watches(){return [...connections].filter(c=>c.watching).length;},
