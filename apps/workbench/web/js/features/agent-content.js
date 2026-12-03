@@ -92,6 +92,7 @@ export function renderAgentRow(s, row) {
   }
   for (let i = 0; i < (row.images?.length || 0); i++) {
     const query = new URLSearchParams({ item: row.id, turn: row.turnId, index: String(i) });
+    if (s.sideId) query.set("side", s.sideId);
     const url = nodePath(`/api/tasks/${s.id}/agent-image?${query}`), link = element("a", "ag-image");
     link.href = url; link.target = "_blank"; link.rel = "noopener";
     const image = element("img"); image.src = url; image.loading = "lazy"; image.alt = "会话图片";

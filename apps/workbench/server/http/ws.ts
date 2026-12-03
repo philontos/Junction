@@ -49,7 +49,7 @@ wss.on("connection", async (ws, req) => {
       const current = getOwnedTask(db, task.id);
       return !!current && current.session === task.session && current.created_at === task.created_at
         && !["archived", "stopped", "cleaned", "creating", "error"].includes(current.status);
-    });
+    }, url.searchParams.get("side"));
     return;
   }
   // A fleet session lives on another node and isn't in THIS node's db. The

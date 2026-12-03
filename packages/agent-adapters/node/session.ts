@@ -41,5 +41,6 @@ export interface AgentSession {
   status(): Promise<Record<string, unknown>>;
   review(): Promise<void>;
   answer(id: string, answer: unknown): Promise<void>;
+  forkSide?(emit: (event: AgentEvent) => void): Promise<AgentSession>;
   close(): void;
 }

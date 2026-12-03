@@ -700,7 +700,9 @@ app.get("/api/tasks/:id/agent-image", async (req, res) => {
   try {
     const { ownedAgentSession } = await import("../session/agent-runtime.js");
     const { agentImage } = await import("../session/agent-image.js");
-    const session = await ownedAgentSession(task);
+    const main = await ownedAgentSession(task);
+    if (req.query.side != null && (typeof req.query.side !== "string" || !/^[\w-]{1,80}$/.test(req.query.side))) return res.status(400).end();
+    const session = typeof req.query.side === "string" ? main.sideSession(req.query.side) : main;
     const result = await agentImage(await session.item(req.query.item, req.query.turn), Number(req.query.index));
     res.set({ "cache-control": "no-store", "x-content-type-options": "nosniff", "content-type": result.mime }).send(result.data);
   } catch { res.status(404).json({ error: "图片不可用。" }); }

@@ -7,6 +7,8 @@ body.agent-unified #ti-float, body.agent-unified #ti-keys, body.agent-unified #r
 body.agent-unified .ti-row { padding-left: 0; }
 .ag-session[hidden], .ag-notice[hidden], .ag-panel[hidden], .ag-jump[hidden], .ag-menu[hidden] { display: none; }
 .ag-session { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.ag-side-header { display: flex; align-items: center; justify-content: space-between; flex: none; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.ag-side-header button { margin: 0; padding: 4px 8px; }
 .ag-session > button { align-self: center; margin: 4px; padding: 3px 9px; font-size: 11px; background: transparent; border: 0; color: var(--muted); }
 .ag-session > button[hidden] { display: none; }
 .ag-scroll-wrap { position: relative; flex: 1; min-height: 0; }

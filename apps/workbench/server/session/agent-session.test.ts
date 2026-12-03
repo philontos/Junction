@@ -68,3 +68,23 @@ test("image endpoint only returns recognized image bytes already present in a th
   assert.equal((await agentImage({ ...item, images: [...item.images] }, 0)).mime, "image/png");
   await assert.rejects(agentImage({ ...item, images: [{ url: "https://example.com/private" }] }, 0));
 });
+test("side commands are deduplicated, scoped to this task, and never overwrite parent model settings", async t => {
+  const f = await fixture(t), sideCalls: any[] = []; let forks = 0;
+  const child: AgentSession = { ...f.adapter, state: { ...f.adapter.state, threadId: "child" }, interactions: new Map(),
+    async submit(...args) { sideCalls.push(args); }, async interrupt() { sideCalls.push("stop"); } };
+  f.adapter.forkSide = async () => { forks++; return child; };
+  f.session.execute("parent-model", "model", { model: "a", effort: "low" }, () => true); await f.done("parent-model");
+  const settings = path.join(f.directory, "tasks/1/agent-selection.json"), before = await fs.readFile(settings, "utf8");
+  const args = { text: "Side question", images: [] };
+  f.session.execute("side-request", "side", args, () => true); f.session.execute("side-request", "side", args, () => true);
+  const result = await f.done("side-request"); assert.equal(result.state, "delivered"); assert.deepEqual(result.result, { sideId: "side-request" });
+  assert.equal(forks, 1); assert.equal(sideCalls.length, 1); assert.equal(f.calls.length, 0);
+  assert.throws(() => f.session.sideSession("different-task-side"), /旁支已结束/);
+  const side = f.session.sideSession("side-request");
+  side.execute("side-model", "model", { model: "a", effort: "high" }, () => true);
+  for (let i = 0; i < 100 && side.receipt("side-model").state === "pending"; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(side.receipt("side-model").state, "delivered"); assert.equal(side.selection?.effort, "high");
+  assert.equal(f.session.selection?.effort, "low"); assert.equal(await fs.readFile(settings, "utf8"), before);
+  f.session.execute("side-return", "side", { text: "", images: [] }, () => true); await f.done("side-return");
+  assert.equal(forks, 1); assert.equal(sideCalls.length, 1, 'opening an existing side without text makes no model request');
+});

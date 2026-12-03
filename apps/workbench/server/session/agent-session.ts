@@ -30,11 +30,13 @@ export class AgentTaskSession {
   private contentBytes = 0;
   private queue = Promise.resolve();
   private closed = false;
+  private side: { id: string; session: AgentTaskSession } | null = null;
   touched = Date.now();
-  get retained() { return this.listeners.size > 0 || [...this.records.values()].some(r => r.receipt.state === "pending"); }
+  get retained(): boolean { return this.listeners.size > 0 || [...this.records.values()].some(r => r.receipt.state === "pending")
+    || !!this.side && (this.side.session.retained || this.side.session.adapter.state.status === "active"); }
   private settingsFile: string;
   constructor(readonly task: Task, private runner: Runner, threadId: string,
-    factory: (emit: (event: AgentEvent) => void) => AgentSession) {
+    factory: (emit: (event: AgentEvent) => void) => AgentSession, private isSide = false) {
     this.settingsFile = path.join(runner.dataDir, "tasks", String(task.id), "agent-selection.json");
     this.adapter = factory(event => this.event(event));
   }
@@ -48,10 +50,15 @@ export class AgentTaskSession {
     if (this.selection && !this.catalog.some(m => m.id === this.selection!.model && (!this.selection!.effort || m.efforts.includes(this.selection!.effort)))) this.selection = null;
   }
   get online() { return !this.closed; }
+  sideSession(id: string) {
+    if (!this.side || this.side.id !== id || !this.side.session.online) throw new Error("此临时旁支已结束，请从主对话重新开启。");
+    return this.side.session;
+  }
   snapshot() { return { state: this.adapter.state, selection: this.selection, models: this.catalog,
-    interactions: [...this.adapter.interactions.values()], commands: this.adapter.commands }; }
+    interactions: [...this.adapter.interactions.values()], commands: this.adapter.commands.filter(command => !this.isSide || command.kind !== "side"),
+    sideId: this.side?.id || null }; }
   listen(fn: (event: object) => void) { this.touched = Date.now(); this.listeners.add(fn); return () => { this.touched = Date.now(); this.listeners.delete(fn); }; }
-  close() { this.closed = true; this.adapter.close(); this.listeners.clear(); this.content.clear(); this.contentBytes = 0; }
+  close() { this.closed = true; this.side?.session.close(); this.side = null; this.adapter.close(); this.listeners.clear(); this.content.clear(); this.contentBytes = 0; }
   private emit(event: object) { for (const listener of this.listeners) listener(event); }
   private remember(item: AgentItem) {
     const old = this.content.get(item.id);
@@ -106,8 +113,8 @@ export class AgentTaskSession {
     const run = async () => {
       try {
         if (!alive() || this.closed) throw new Error("连接已断开，操作未发送。");
-        await this.perform(id, operation, args);
-        entry.receipt = { type: "receipt", id, state: "delivered" };
+        const result = await this.perform(id, operation, args);
+        entry.receipt = { type: "receipt", id, state: "delivered", ...(result ? { result } : {}) };
       } catch (error) {
         entry.receipt = { type: "receipt", id, state: error instanceof RpcError && error.uncertain ? "unknown" : "failed", error: error instanceof Error ? error.message : "操作失败" };
       }
@@ -119,7 +126,7 @@ export class AgentTaskSession {
     return entry.receipt;
   }
   private async perform(id: string, operation: string, args: any) {
-    if (operation === "submit") {
+    if (operation === "submit" || operation === "side") {
       if (typeof args?.text !== "string" || args.text.length > 256000 || !Array.isArray(args.images) || args.images.length > 8) throw new Error("提交内容无效。");
       const images: string[] = [];
       for (const name of args.images) {
@@ -131,15 +138,30 @@ export class AgentTaskSession {
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 25 * 1024 * 1024) throw new Error("图片附件不可用。");
         images.push(file);
       }
+      if (operation === "side") {
+        if (this.isSide || !this.adapter.forkSide) throw new Error("此会话尚不支持旁支对话。");
+        if (!this.side?.session.online) {
+          let child: AgentTaskSession | null = null; const buffered: AgentEvent[] = [];
+          const adapter = await this.adapter.forkSide(event => child ? child.event(event) : buffered.push(event));
+          child = new AgentTaskSession(this.task, this.runner, adapter.state.threadId, () => adapter, true);
+          child.catalog = this.catalog; for (const event of buffered) child.event(event);
+          this.side = { id, session: child };
+        }
+        if (args.text.trim() || images.length) await this.side.session.adapter.submit(id, args.text, images, this.side.session.selection || undefined);
+        this.emit({ type: "side", id, sideId: this.side.id });
+        return { sideId: this.side.id };
+      }
       await this.adapter.submit(id, args.text, images, this.selection || undefined);
     } else if (operation === "model") {
       const catalog = await this.adapter.models();
       const model = catalog.find(m => m.id === args?.model);
       if (!model || (args.effort != null && !model.efforts.includes(args.effort))) throw new Error("当前账号不支持此模型或推理强度。");
       const selection = { model: model.id, effort: args.effort || model.defaultEffort || null };
-      await fs.mkdir(path.dirname(this.settingsFile), { recursive: true, mode: 0o700 });
-      await fs.writeFile(this.settingsFile + ".next", JSON.stringify({ threadId: this.adapter.state.threadId, ...selection }), { mode: 0o600 });
-      await fs.rename(this.settingsFile + ".next", this.settingsFile);
+      if (!this.isSide) {
+        await fs.mkdir(path.dirname(this.settingsFile), { recursive: true, mode: 0o700 });
+        await fs.writeFile(this.settingsFile + ".next", JSON.stringify({ threadId: this.adapter.state.threadId, ...selection }), { mode: 0o600 });
+        await fs.rename(this.settingsFile + ".next", this.settingsFile);
+      }
       this.catalog = catalog; this.selection = selection;
       this.emit({ type: "selection", selection, models: catalog });
     } else if (operation === "interrupt") await this.adapter.interrupt();
