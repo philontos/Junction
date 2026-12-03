@@ -64,6 +64,8 @@ Pi、Kimi、普通 shell、旧节点、旧 CLI 和 SSH 聚合视图保留原始�
 
 手机使用同一本地输入框与快捷键行，适配软键盘和中文输入；发送及快捷键立即反馈，菜单继续显示原始 TUI。Enter 换行，Ctrl/Cmd+Enter 发送；空输入框的发送快捷键或按键行的 ↵ 可以确认远端菜单。Tab 将草稿交给终端补全。快捷键等待期间保持轻量标记；本地反馈不代表远端已经执行。
 
+移动端的工作台、Context 和设备选择合并为一条顶栏，下面直接展示仓库与任务，不再保留独立的“任务”工具栏或空 Shell 分组。仓库右侧「＋」创建该仓库的任务；右上角「⋯」收纳添加仓库、独立任务、主题、语言和「重新加载页面」，主屏幕 Web App 也可直接刷新。键盘仍由系统管理；页面按原生可视视口逐帧更新，合并重复事件、限制残余偏移，并在同一帧维持阅读位置，不添加键盘模拟动画。
+
 Codex 的模型和推理强度菜单，在选项完整可见且格式可识别时，方向键会立即移动本地高亮；桌面键盘和手机快捷键共用这一反馈。浏览器从真实终端画面读取选项，复用相同终端渲染器临时显示选择位置，按键仍原样、按顺序发送。远端回显追上后移除临时画面；菜单变更、断线、失败或超时会丢弃预测。未知格式、列表被裁切或其他 Agent 的菜单继续使用原始终端。高亮只表示当前指向，不代表选择已生效。
 
 “阅读”是可选的日志视图，每个任务在当前页面内保留草稿、阅读位置和视图选择；长对话只渲染视口附近的内容，隐藏后停止刷新。桌面阅读模式使用本地输入框，Enter 发送、Shift+Enter 换行。断线保留本地草稿，查询未确认提交的回执，不自动重放；失败或状态不明的提交可以恢复为草稿。实时终端连接未就绪时会明确提示按键未发送。回执只表示已送达终端，不代表 Agent 已处理或执行完成。旧节点继续兼容原始终端；草稿补全与送达确认需要升级节点。
@@ -117,7 +119,10 @@ npm run test:terminal-browsing
 npm run test:terminal-regressions
 npm run test:agent-view
 npm run test:mobile-experience
+npm run test:mobile-header
+npm run test:mobile-keyboard
 npm run test:history-stability
+npm run test:auto-history
 npm run test:agent-presentation
 npm run test:side-conversation
 npm run test:adapter-contract
@@ -131,6 +136,8 @@ npm run build
 `test:interaction`、`test:terminal-browsing`、`test:terminal-regressions`、`test:agent-view`、`test:mobile-experience`、`test:history-stability`、`test:agent-presentation` 和 `test:side-conversation` 使用临时 Chrome 配置、模拟任务与内存数据，不启动 Agent 或 tmux。移动端体验检查覆盖触摸滚动、持续输出、键盘缩放、发送后跟随和不同屏宽的卡片布局。历史稳定性检查在没有新输出时，用 PC 滚轮和移动端触摸跨越未测量的历史行，逐帧检查文字不反向跳动。展示检查覆盖空思考事件、延迟摘要、发送/停止按钮和结构化状态面板。需要 Chrome，可通过 `CHROME_BIN` 指定路径；`INTERACTION_LATENCY_MS=1500` 可模拟更高延迟。截图保存在 Git 忽略的 `.local/interaction-check/`。`npm run test:side-native` 另用隔离的 `CODEX_HOME`、专属 Codex 服务和回环模拟模型验证真实旁支协议，不请求外部模型，不触碰用户已有服务；可通过 `CODEX_BINARY` / `CODEX_SERVER_BINARY` 指定待验证版本。
 
 `test:claude-view` 使用合成 Claude 内容检查统一界面、提问、共享内容组件及手机/PC 布局。`test:claude-native` 使用独立 HOME、临时会话和回环模拟模型运行真实 Claude CLI，验证流式输出、图片、模型选择、审批、重连去重、中断及原生历史恢复；不读取用户私有日志，不访问外部模型。截图属于浏览器尺寸/触摸模拟，并非实体手机测试。
+
+`test:mobile-header` 检查 320/390/760/1440px 的顶栏、设备名截断、导航状态、重新加载和桌面恢复。`test:mobile-keyboard` 注入可视视口事件序列，验证键盘收起时高度与偏移不同步不会越界，消息不会延迟一帧追赶，阅读锚点与浏览器缩放保持稳定；不等同于实体 iPhone 的键盘动画验证。
 
 - [部署与升级](deploy/README.md)
 - [架构与依赖方向](docs/architecture.md)

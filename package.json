@@ -30,6 +30,8 @@
     "test:mobile-experience": "node --import tsx apps/workbench/scripts/interaction-check/mobile-experience.mjs",
     "test:history-stability": "node --import tsx apps/workbench/scripts/interaction-check/history-stability.mjs",
     "test:auto-history": "node --import tsx apps/workbench/scripts/interaction-check/auto-history.mjs",
+    "test:mobile-header": "node --import tsx apps/workbench/scripts/interaction-check/mobile-header.mjs",
+    "test:mobile-keyboard": "node --import tsx apps/workbench/scripts/interaction-check/mobile-keyboard.mjs",
     "test:agent-presentation": "node --import tsx apps/workbench/scripts/interaction-check/agent-presentation.mjs",
     "test:side-conversation": "node --import tsx apps/workbench/scripts/interaction-check/side-conversation.mjs",
     "test:side-native": "node --import tsx apps/workbench/scripts/interaction-check/native-side.mjs",

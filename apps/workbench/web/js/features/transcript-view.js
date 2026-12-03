@@ -49,7 +49,10 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
       return mounted.get(i)?.node === entry.target && Math.abs(index.values[i] - entry.target.getBoundingClientRect().height) > 0.5;
     })) schedule();
   });
-  const resize = new ResizeObserver(() => schedule()); resize.observe(viewport);
+  // Keyboard geometry already changed in this frame. Reconcile the reading
+  // anchor/bottom before paint; deferring another frame makes the transcript
+  // visibly lag behind the native viewport and then catch up in a jump.
+  const resize = new ResizeObserver(() => paint()); resize.observe(viewport);
   function schedule() {
     if (!disposed && scheduled === null) scheduled = requestAnimationFrame(() => { scheduled = null; paint(); });
   }

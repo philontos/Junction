@@ -47,8 +47,5 @@
 .workspace-entry p { margin: 12px 0 20px; font-size: 13px; }
 .cloud-portal header .cloud-switcher { max-width: 260px; }
 @media (max-width: 760px) {
-  .cloud-portal header { flex-wrap: wrap; }
-  .cloud-portal .header-actions { width: 100%; }
-  .cloud-portal header .cloud-switcher { order: 0; flex: 1; max-width: none; }
-  .cloud-portal .cloud-device-panel { left: 0; right: auto; width: min(320px, calc(100vw - 24px)); }
+  .cloud-portal header.compact-header { padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); gap: 6px; }
 }

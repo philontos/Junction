@@ -444,8 +444,8 @@ function renderListHtml() {
     ? `<button id="self-update" class="mh-self-update${selfUpdating ? " updating" : ""}" title="${t("system.updateTitle")}" aria-label="${t("system.updateTitle")}" onclick="updateSelf()" ${selfUpdating ? "disabled" : ""}><span class="sync-icon" aria-hidden="true"></span></button>`
     : "";
   const canAddRepo = isLocal || remoteReady;
-  const newRepo = `<button class="mh-act" ${canAddRepo ? "" : "disabled"} onclick="openRepoModal(${h.id})">＋${t("repo.repoWord")}</button>`;
-  const newTask = isLocal ? `<button class="mh-act" onclick="openTaskModal()">＋${t("task.new")}</button>` : "";
+  const newRepo = `<button class="mh-act mh-add-repo" ${canAddRepo ? "" : "disabled"} onclick="openRepoModal(${h.id})">＋${t("repo.repoWord")}</button>`;
+  const newTask = isLocal ? `<button class="mh-act mh-new-task" onclick="openTaskModal()">＋${t("task.new")}</button>` : "";
   // fleet/bootstrap status for this remote machine: bootstrapped+reachable shows a
   // live task count; reachable-but-not-installed offers a one-click Bootstrap; an
   // unreachable/erroring node says so. Read from the last /api/fleet snapshot.
@@ -479,7 +479,7 @@ function renderListHtml() {
     </div>` : "";
   const cloud=!!nodeBase() || document.body.classList.contains('cloud-workspace');
   const title=isLocal ? t(cloud ? "workspace.tasks" : "host.local") : cloud ? `SSH · ${h.name}` : h.name;
-  const header = `<div class="mh">${cloud && isLocal ? "" : `<span class="mh-ic">${isLocal ? "🖥" : "▦"}</span>`}<span class="mh-name" title="${esc(title)}">${esc(title)}</span>${gear}${selfUpdate}${newTask}${newRepo}${menu}</div>`;
+  const header = `<div class="mh${isLocal ? " mh-local" : ""}">${cloud && isLocal ? "" : `<span class="mh-ic">${isLocal ? "🖥" : "▦"}</span>`}<span class="mh-name" title="${esc(title)}">${esc(title)}</span>${gear}${selfUpdate}${newTask}${newRepo}${menu}</div>`;
   let content = "";
   if (isLocal) {
     const repoBlocks = state.repos.map(r => {
@@ -490,17 +490,17 @@ function renderListHtml() {
       const cards = pend + mine.map(tk => taskCard(tk, true, orderKey)).join("");
       const body = collapsed ? pend : (cards || `<div class="grp-empty">${t("repo.noTasks")}</div>`);
       return `<div class="grp${collapsed ? "" : " open"}">${repoGroupHead(r, true, collapsed, mine)}${body}</div>`;
-    }).join("") || `<div class="muted mempty">${t("host.noRepos")}</div>`;
+    }).join("") || `<div class="muted mempty">${t("host.noRepos")}<button class="sec mobile-empty-action" onclick="openRepoModal(${h.id})">${t("repo.modalTitle")}</button></div>`;
     const directoryTasks = tasks.filter(tk => tk.kind === "directory" && tk.status !== "cleaned" && !isShadowedByPending(tk));
     const directoryCards = pendingDirectoryCards(h.id).map(pendingCard).join("") + directoryTasks.map(tk => taskCard(tk, true)).join("");
     const directoryBlock = directoryCards ? `<div class="grp open"><div class="grp-head static"><span class="grp-name">${t("task.directoryTasks")}</span></div>${directoryCards}</div>` : "";
     const shells = tasks.filter(tk => tk.kind === "local" && tk.status !== "cleaned" && !isShadowedByPending(tk));
     const shellCards = pendingShellCards(h.id).map(pendingCard).join("") + shells.map(tk => taskCard(tk, true)).join("");
-    const shellBlock = `<div class="grp open"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>
-        <button class="grp-act" title="${t("local.new")}" onclick="event.stopPropagation();addLocalTask()">＋</button></div>
+    const shellBlock = `<div class="grp open grp-shells${shellCards ? "" : " is-empty"}"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>
+        <button class="grp-act shell-new" title="${t("local.new")}" onclick="event.stopPropagation();addLocalTask()">＋</button></div>
         ${shellCards || `<div class="grp-empty">${t("local.none")}</div>`}</div>`;
     const archived = tasks.filter(tk => tk.status === "cleaned");
-    const archBlock = `<div class="grp${archivedOpen ? " open" : ""}"><div class="grp-head" onclick="toggleArchived()">
+    const archBlock = `<div class="grp grp-archived${archived.length ? "" : " is-empty"}${archivedOpen ? " open" : ""}"><div class="grp-head" onclick="toggleArchived()">
         <span class="grp-name">${t("list.archived")}</span><span class="muted">${archived.length ? `(${archived.length})` : ""}</span></div>
         ${archivedOpen ? (archived.map(tk => taskCard(tk, true)).join("") || `<div class="grp-empty">${t("empty.archTitle")}</div>`) : ""}</div>`;
     content = directoryBlock + repoBlocks + shellBlock + archBlock;
@@ -526,8 +526,8 @@ function renderListHtml() {
     }).join("") || `<div class="muted mempty">${t("host.noRepos")}</div>`;
     const nodeShells = live.filter(tk => tk.kind === "local" && !isShadowedByNodePending(h.id, tk));
     const shellCards = pendingShellCards(h.id).map(pendingCard).join("") + nodeShells.map(tk => fleetCard(h.id, tk)).join("");
-    const addShell = remoteReady ? `<button class="grp-act" title="${t("local.new")}" onclick="event.stopPropagation();addNodeShell(${h.id})">＋</button>` : "";
-    const shellGroup = `<div class="grp open"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>${addShell}</div>${shellCards || `<div class="grp-empty">${t("local.none")}</div>`}</div>`;
+    const addShell = remoteReady ? `<button class="grp-act shell-new" title="${t("local.new")}" onclick="event.stopPropagation();addNodeShell(${h.id})">＋</button>` : "";
+    const shellGroup = `<div class="grp open grp-shells${shellCards ? "" : " is-empty"}"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>${addShell}</div>${shellCards || `<div class="grp-empty">${t("local.none")}</div>`}</div>`;
     const orphans = live.filter(tk => tk.kind === "repo" && !known.has(tk.repo_id));
     const orphanGroup = orphans.length
       ? `<div class="grp open"><div class="grp-head static"><span class="grp-name">🛰 ${t("node.group")}</span></div>${orphans.map(tk => fleetCard(h.id, tk)).join("")}</div>` : "";

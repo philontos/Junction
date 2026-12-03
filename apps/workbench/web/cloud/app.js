@@ -4,6 +4,7 @@ import { discoverLocalDevice } from './local-discovery.js';
 import { contextReference, withContext, safeWorkspaceReturn } from './context-link.js';
 import { reconcileChildren } from '../js/core/keyed-list.js';
 import { preloadWorkbenchAssets } from './workbench-preload.js';
+import { initCompactHeader } from '../js/features/compact-header.js';
 I18N.init();
 Theme.init();
 function renderThemeToggle() {
@@ -15,6 +16,7 @@ function renderThemeToggle() {
 Theme.onChange = renderThemeToggle;
 $('theme-toggle').onclick = () => Theme.toggle();
 renderThemeToggle();
+initCompactHeader();
 const setupCode = new URLSearchParams(location.hash.slice(1)).get('setup');
 if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 let signedIn = false, currentUser = '', navigating = false;

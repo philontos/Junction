@@ -8,6 +8,7 @@
 import { closeJunction, junctionIsOpen, openPinnedContext } from "./features/junction.js";
 import { showTaskHandoff } from "./features/handoff-report.js";
 import { initWorkspaceNavigation } from "./features/workspace-navigation.js";
+import { initCompactHeader } from "./features/compact-header.js";
 import { contextReference } from "../cloud/context-link.js";
 import { initCloudWorkspace, repaintCloudWorkspace, restoreCloudWorkspace } from "./features/cloud-workspace.js";
 import { $ } from "./core/dom.js";
@@ -97,6 +98,7 @@ function renderThemeToggle() {
   const toLight = Theme.theme === "dark";
   $("theme-toggle").textContent = toLight ? "☀️" : "🌙";
   $("theme-toggle").title = t(toLight ? "theme.toLight" : "theme.toDark");
+  $("theme-toggle").setAttribute("aria-label", $("theme-toggle").title);
 }
 // re-render everything not covered by data-i18n attributes when the language flips
 I18N.onChange = () => {
@@ -126,6 +128,7 @@ I18N.applyStatic();  // fill all data-i18n / data-i18n-ph markup
 renderSwitcher();
 renderThemeToggle();
 initCloudWorkspace({ selectHost, allTasks, connect, connectNode });
+initCompactHeader();
 
 setCodeViewOpener(openTaskCode);
 setReferenceOpener(openRuntimeReference);

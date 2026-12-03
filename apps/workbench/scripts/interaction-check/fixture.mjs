@@ -9,7 +9,8 @@ import { TranscriptStream } from '../../server/session/transcript-stream.ts';
 import { TerminalHistory } from '../../server/session/terminal-history.ts';
 import { browserAssets } from '@junction/agent-adapters/browser';
 import { createAgentFixture } from './agent-fixture.mjs';
-export async function fixture({ unified = false, provider = "codex" } = {}) {
+import { workspaceHtml } from '../../server/cloud/workspace.ts';
+export async function fixture({ unified = false, provider = "codex", cloud = false } = {}) {
   const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [], uploads = [], terminalHistories = new Map();
   let failUpload = false;
   const tasks = demoTasks.map(t => ({ ...t, agent: provider, waiting: false, claude_session: null, ...(unified ? { interaction: 'junction-agent/1' } : {}) }));
@@ -38,6 +39,18 @@ export async function fixture({ unified = false, provider = "codex" } = {}) {
   app.get('/api/junction/status', (_req,res) => res.json({ connected: false }));
   app.get('/api/junction/connection', (_req,res) => res.json({ configured: false }));
   app.get('/api/junction/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));
+  if (cloud) {
+    const device = { id: 'fixture-device', name: 'WangdeMacBook-Pro.local-very-long-device-name', online: true };
+    app.get('/', (_req,res) => res.type('html').send(workspaceHtml(path.resolve('apps/workbench'), {
+      deviceId: device.id, deviceName: device.name, userId: 'fixture-user', cloudOrigin: '', local: true,
+    })));
+    app.get('/contexts', (_req,res) => res.sendFile(path.resolve('apps/workbench/web/cloud/index.html')));
+    app.get('/hub/devices', (_req,res) => res.json({ items: [device] }));
+    app.get('/hub/session', (_req,res) => res.json({ user_id: 'fixture-user', username: 'Fixture user', registration_open: false }));
+    app.get('/hub/context/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));
+    app.get('/hub/context/status', (_req,res) => res.json({ connected: true }));
+    app.get('/local/status', (_req,res) => res.json({ ok: true }));
+  }
   app.use(express.static(path.resolve('apps/workbench/web')));
   app.use('/packages/agent-adapters/node/browser', express.static(browserAssets));
   const server = http.createServer(app), wss = new WebSocketServer({ noServer: true });

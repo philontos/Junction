@@ -28,6 +28,11 @@
   const DICT = {
     zh: {
       // top-level nav / layout
+      "header.more": "更多操作",
+      "header.reload": "重新加载页面",
+      "header.language": "切换语言",
+      "header.independentTask": "新建独立任务",
+      "header.updateNode": "更新节点程序",
       "task.dispatch": "＋ 派发任务",
       "workspace.tasks": "任务",
       "workspace.home": "工作台",
@@ -465,6 +470,11 @@
       "read.noOutput": "（无输出）",
     },
     en: {
+      "header.more": "More actions",
+      "header.reload": "Reload page",
+      "header.language": "Language",
+      "header.independentTask": "New standalone task",
+      "header.updateNode": "Update node software",
       "task.dispatch": "＋ Dispatch task",
       "workspace.tasks": "Tasks",
       "workspace.home": "Workbench",
