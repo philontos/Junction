@@ -69,7 +69,9 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
       && height && previousHeight && width === previousWidth
       && occlusion !== previousOcclusion && (occlusion || previousOcclusion)
       && matchMedia('(max-width: 760px)').matches && viewport.closest('.termcol')) {
-      viewport.scrollTop += previousHeight - height;
+      // Use the last painted position: a single large dismissal can already
+      // have clamped DOM scrollTop to the new end before ResizeObserver runs.
+      viewport.scrollTop = lastScrollTop + previousHeight - height;
       lastScrollTop = scrollPosition();
     }
     previousHeight = height; previousWidth = width; previousOcclusion = occlusion;

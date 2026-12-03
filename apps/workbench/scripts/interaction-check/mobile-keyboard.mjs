@@ -43,7 +43,8 @@ try {
     const observer = new MutationObserver(records => writes += records.length);
     observer.observe(document.documentElement,{attributes:true,attributeFilter:['style']});
     const samples = [];
-    for (const [height,offsetTop] of [[844,80],[744,0],[664,35],[564,80],[504,80],[564,80],[664,80],[744,80],[844,80],[844,0]]) {
+    for (const [height,offsetTop] of [[844,80],[744,0],[664,35],[564,80],[504,80],[564,80],[664,80],[744,80],[844,80],[844,0],
+      [504,80],[844,80],[844,0]]) {
       writes=0;
       // Multiple partial readings in one frame must publish only the last pair.
       for (let i=0;i<12;i++) {
@@ -78,7 +79,7 @@ try {
     }
     assert.equal(result.pinchUnchanged,true,'pinch zoom does not resize the app as though a keyboard opened');
     assert.equal(result.restoredScroll,true,'keyboard dismissal restores the same reading position');
-    const closing=result.samples.slice(5);
+    const closing=result.samples.slice(5,10);
     assert.ok(closing.every((sample,i)=>!i || sample.bottom>=closing[i-1].bottom), 'visible keyboard dismissal does not overshoot and rebound');
   }
   const betweenEvents = await cdp.evaluate(`(async () => {
