@@ -5,7 +5,7 @@ import { $ } from "../core/dom.js";
 import { readingTarget } from "../core/reading-target.js";
 import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, uploadDraftImage, agentTarget } from "./terminal.js";
 import { createImageDrafts, clipboardImages } from "../core/image-drafts.js";
-import { openReading, closeReading, disposeReading, refreshReading, reflectReceipt } from "./reading.js";
+import { openReading, closeReading, disposeReading, refreshReading, reflectReceipt, scrollReadingToBottom } from "./reading.js";
 import { initAgentViews, openAgentView, closeAgentView, disposeAgentView, agentState, agentDraftChanged, agentKey, submitAgent } from "./agent-view.js";
 
 const tasks = new Map();
@@ -134,6 +134,7 @@ function submit(kind = "submit") {
   images.clear(id);
   field.value = ""; grow();
   if (kind === "complete") setTaskMode("live");
+  else scrollReadingToBottom();
   refreshReading(id);
   field.focus({ preventScroll: true });
 }

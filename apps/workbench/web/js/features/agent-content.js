@@ -1,4 +1,5 @@
 import { nodePath } from "../core/dom.js";
+import { transcriptSummary, transcriptBody } from "./transcript-card.js";
 
 export const element = (tag, className = "", text = "") => {
   const node = document.createElement(tag); node.className = className; node.textContent = text; return node;
@@ -70,15 +71,15 @@ export function renderAgentRow(s, row) {
     }
   } else {
     const details = element("details", "rd-blk"); details.open = !!row.open;
-    const summary = element("summary");
-    summary.append(element("span", "rd-caret", "▶"), element("span", "rd-tname", row.title || row.nativeType || "输出"),
-      element("span", "rd-targ", (row.kind === "tool" ? row.text : "").slice(0, 120)),
-      element("span", "rd-tstatus", row.status === "inProgress" ? "执行中" : row.status === "failed" ? "失败" : ""));
+    const summary = transcriptSummary(row.title || row.nativeType || "输出", (row.kind === "tool" ? row.text : "").slice(0, 120),
+      row.status === "inProgress" ? "执行中" : row.status === "failed" ? "失败" : "", row.status === "failed" ? "bad" : "");
     details.append(summary); let filled = false;
     const fill = () => {
       if (filled || !details.open) return; filled = true;
-      details.append(contentField(s, row, "text", true));
-      if (row.detail || row.detailLength) details.append(contentField(s, row, "detail", true));
+      const body = transcriptBody(row);
+      body.append(contentField(s, row, "text", true));
+      if (row.detail || row.detailLength) body.append(contentField(s, row, "detail", true));
+      details.append(body);
     };
     fill(); details.addEventListener("toggle", () => { row.open = details.open; fill(); }); node.append(details);
   }

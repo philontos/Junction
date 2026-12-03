@@ -5,6 +5,7 @@ import { $, api } from "../core/dom.js";
 import { targetWaiting, transcriptUrl } from "../core/reading-target.js";
 import { watchTranscript } from "./terminal.js";
 import { createTranscriptView } from "./transcript-view.js";
+import { transcriptSummary, transcriptBody } from "./transcript-card.js";
 
 const sessions = new Map();
 let mount, active = null, opened = false;
@@ -63,7 +64,6 @@ export function reflectReceipt(id, receipt) {
   if (!s || receipt.kind !== "submit" || !receipt.text.trim()) return;
   if (receipt.state === "pending" && s.loaded && !s.more && !s.applying && !s.echoes.has(receipt.id)) {
     s.echoes.set(receipt.id, { type: "local", text: receipt.text, state: receipt.state, version: 0, source: s.source });
-    s.view.latest();
   }
   const echo = s.echoes.get(receipt.id);
   if (echo) { echo.state = receipt.state; echo.version++; redraw(s); }
@@ -162,10 +162,11 @@ function renderRow(row, agent) {
     const details = document.createElement("details"); details.className = "rd-blk"; details.open = row.open;
     const thinking = row.type === "thinking", result = row.result || (row.type === "tool_result" ? row : null);
     const title = thinking ? I18N.t("read.thinking") : row.name || I18N.t("read.running");
-    details.innerHTML = `<summary><span class="rd-caret">▶</span><span class="rd-tname">${esc(title)}</span><span class="rd-targ">${esc(row.arg || "")}</span><span class="rd-tstatus ${result ? result.ok ? "ok" : "bad" : ""}">${result ? result.ok ? "✓" : "✗" : ""}</span></summary>`;
+    details.append(transcriptSummary(title, row.arg || "", result ? result.ok ? "✓" : "✗" : "", result ? result.ok ? "ok" : "bad" : ""));
     const content = document.createElement("pre"); content.className = thinking ? "rd-think rd-blkbody" : "rd-out rd-blkbody";
     content.textContent = thinking ? row.text : result?.output || I18N.t(result ? "read.noOutput" : "read.running");
-    details.append(content); details.addEventListener("toggle", () => { row.open = details.open; }); node.append(details);
+    const body = transcriptBody(row); body.append(content); details.append(body);
+    details.addEventListener("toggle", () => { row.open = details.open; }); node.append(details);
   }
   return node;
 }
