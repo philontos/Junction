@@ -13,7 +13,6 @@ import { contextReference } from "../cloud/context-link.js";
 import { initCloudWorkspace, repaintCloudWorkspace, restoreCloudWorkspace } from "./features/cloud-workspace.js";
 import { $ } from "./core/dom.js";
 import { toast } from "./core/feedback.js";
-import { closeDialog } from "./core/dialog.js";
 import { Selects, csMount } from "./core/select.js";
 import { initTerm, showTermEmpty, applyTermTheme, setViewHooks, setCodeViewOpener, setReferenceOpener } from "./features/terminal.js";
 import { initMobile, isOn as isMobile, autoFollowing, enterTerminal, enterList, mobileBack, setMode, reflectKeysWaiting } from "./features/mobile.js";
@@ -209,8 +208,7 @@ document.addEventListener("keydown", e => {
   if (document.querySelector(".cs.open")) { Object.values(Selects).forEach(s => s.close()); return; }
   if (isCodeViewOpen()) { closeCodeView(); return; }
   if (runtimeReferenceIsOpen()) { closeRuntimeReference(); return; }
-  if ($("dialog").style.display === "flex") closeDialog(null);
-  else { closeRepoDetails(); closeRepoModal(); cancelTaskModal(); closeHostModal(); closeOnboardingModal(); closeDiscoveryModal(); }
+  closeRepoDetails(); closeRepoModal(); cancelTaskModal(); closeHostModal(); closeOnboardingModal(); closeDiscoveryModal();
 });
 // poll repos so cloning -> ready (and clone errors) show up without manual refresh
 setInterval(() => { if (state.repos.some(r => r.status === "cloning")) loadRepos(); }, 2000);

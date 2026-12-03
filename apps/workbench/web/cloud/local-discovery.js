@@ -3,6 +3,13 @@ import { localDevice, localOrigin, rememberLocalDevice, forgetLocalDevice } from
 let cached;
 const storageKey = 'junction-local-discovery';
 const lifetime = 30000;
+// Supported node runtimes are desktop/server processes. A phone or tablet
+// cannot be that loopback node; probing every advertised port only delays entry
+// (and can produce an irrelevant local-network permission failure in Safari).
+export function canHostLocalNode() {
+  return !(navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/.test(navigator.userAgent || '')
+    || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
 async function permissionBlocked() {
   for (const name of ['loopback-network', 'local-network-access']) {
     try { return (await navigator.permissions.query({ name })).state !== 'granted'; } catch {}
@@ -15,6 +22,10 @@ async function permissionBlocked() {
 // This is routing discovery, never authentication; login still uses node grants.
 export async function discoverLocalDevice(user, items, { retry = false } = {}) {
   const known = localDevice(user);
+  if (!canHostLocalNode()) {
+    if (known) forgetLocalDevice(user, known.device);
+    return { local: null, blocked: false };
+  }
   if (known && items.some(d => d.id === known.device)) return { local: known, blocked: false };
   if (known) forgetLocalDevice(user, known.device);
   const candidates = items.filter(d => d.online && /^[0-9a-f-]{36}$/.test(d.id) && localOrigin(d.local_origin));

@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildWeb } from './build-web.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, 'dist'); fs.mkdirSync(output, { recursive: true });
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'junction-build-'));
@@ -33,6 +34,7 @@ try {
   // Existing installers and systemd units enter through server/. Runtime code
   // resolves to apps/workbench; this compatibility path ships only in releases.
   fs.symlinkSync('apps/workbench/server', path.join(node, 'server'));
+  await buildWeb(path.join(node, 'apps/workbench/web'));
   const docker = path.join(context, 'Dockerfile'), compose = path.join(context, 'deploy/compose.yaml');
   fs.writeFileSync(docker, fs.readFileSync(docker, 'utf8').replaceAll('services/junction/', '').replaceAll('packages/agent-adapters/python', 'agent-adapters'));
   fs.writeFileSync(compose, fs.readFileSync(compose, 'utf8').replace('context: ../..', 'context: ..').replace('dockerfile: services/junction/Dockerfile', 'dockerfile: Dockerfile'));

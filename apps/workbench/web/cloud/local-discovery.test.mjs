@@ -69,3 +69,20 @@ test('recent negative discovery survives navigation but rechecks changed account
   await (await nextDocument())('another-account', [{ ...devices[0], local_origin: 'http://127.0.0.1:54322' }], { retry: true });
   assert.equal(calls, 5);
 });
+
+test('phone and iPad navigation never waits for desktop loopback probes or permissions', async t => {
+  setup(t, 'mobile');
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => { if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor); else delete globalThis.navigator; });
+  globalThis.fetch = () => { throw Error('phone should not probe localhost'); };
+  for (const browser of [
+    { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' },
+    { userAgent: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', maxTouchPoints: 5 },
+    { userAgent: 'Mozilla/5.0 (Linux; Android 14)' },
+  ]) {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+      ...browser, permissions: { query() { throw Error('no permission prompt'); } },
+    } });
+    assert.deepEqual(await discoverLocalDevice('mobile', devices), { local: null, blocked: false });
+  }
+});

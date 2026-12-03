@@ -64,8 +64,10 @@ async function waitForJson(url, timeoutMs = 10_000) {
 }
 
 async function waitFor(cdp, condition, timeoutMs = 10_000) {
-  return cdp.evaluate(`new Promise((resolve, reject) => {
-    const deadline = Date.now() + ${timeoutMs};
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) try {
+    return await cdp.evaluate(`new Promise((resolve, reject) => {
+    const deadline = Date.now() + ${Math.max(1, deadline - Date.now())};
     const tick = () => {
       try {
         if (${condition}) return resolve(true);
@@ -74,7 +76,14 @@ async function waitFor(cdp, condition, timeoutMs = 10_000) {
       setTimeout(tick, 50);
     };
     tick();
-  })`);
+    })`);
+  } catch (error) {
+    // A real document navigation destroys the old wait, not the condition in
+    // the destination. Keep the same deadline while its new context is created.
+    if (!/Inspected target navigated|Execution context was destroyed|Cannot find context/.test(error.message)) throw error;
+    await pause(50);
+  }
+  throw new Error('browser condition timed out');
 }
 
 
@@ -89,7 +98,7 @@ export async function launchBrowser() {
   let socket;
   const close = async () => {
     socket?.close(); chrome.kill("SIGTERM"); await exited;
-    fs.rmSync(profile, { recursive: true, force: true });
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   try {
     const portFile = path.join(profile, "DevToolsActivePort");

@@ -30,6 +30,8 @@ const geometry = () => cdp.evaluate(`(() => {
 })()`);
 async function checkMobile() {
   const g = await geometry();
+  assert.equal(await cdp.evaluate("document.querySelector('.primary-nav > a').id"),
+    await cdp.evaluate("document.getElementById('junction-nav') ? 'junction-nav' : 'context-nav'"), 'default Context tab is first');
   assert.equal(g.overflow, false);
   assert.ok(g.header.height <= 60, 'one compact header row');
   assert.ok(Math.abs(g.nav.bottom - 844) <= 1, 'primary navigation stays at the bottom');
