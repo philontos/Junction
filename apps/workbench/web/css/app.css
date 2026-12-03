@@ -861,7 +861,10 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   .termcol { display: none; }
   body.view-terminal .termcol {
     display: flex; position: fixed; left: 0; right: 0; z-index: 45;
-    top: var(--vvt, 0px); height: var(--vvh, 100dvh);
+    top: 0; height: var(--vvh, 100dvh);
+    /* Native viewport panning only moves the layer; it does not reposition the
+       entire layout on every scroll event. No synthetic keyboard transition. */
+    transform: translateY(var(--vvt, 0px));
     /* opaque: as a fixed overlay the column must fully hide the list beneath it
        (xterm's 6px inset + the strip above the input bar are otherwise
        transparent and the list bleeds through) */

@@ -54,9 +54,3 @@ body.cloud-workspace .wrap { grid-template-columns: 300px minmax(0, 1fr); }
     height: 42px; min-height: 42px; padding-block: 6px; box-sizing: border-box;
   }
 }
-@media (max-width: 640px) {
-  body.cloud-workspace header { flex-wrap: wrap; }
-  .cloud-switcher { order: 10; flex: 1 0 100%; max-width: none; }
-  .cloud-current { min-height: 36px; }
-  .cloud-device-panel { width: 100%; max-width: none; }
-}

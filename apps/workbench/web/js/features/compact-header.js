@@ -1,0 +1,60 @@
+// Move the existing controls, preserving their handlers, IDs and navigation
+// state. Desktop restores each element to its original place.
+export function initCompactHeader() {
+  const header = document.querySelector('body > header'), nav = document.querySelector('.primary-nav');
+  if (!header || !nav) return;
+  const menu = document.createElement('details'); menu.className = 'app-menu';
+  const toggle = document.createElement('summary'); toggle.textContent = '⋯';
+  toggle.dataset.i18nTitle = 'header.more';
+  toggle.setAttribute('aria-label', I18N.t('header.more'));
+  const panel = document.createElement('div'); panel.className = 'app-menu-panel';
+  const actions = document.createElement('div'); actions.className = 'app-menu-actions';
+  const workspaceActions = [
+    ['app-add-repo', 'repo.modalTitle', '.mh-add-repo'],
+    ['app-new-task', 'header.independentTask', '.mh-new-task'],
+    ['app-new-shell', 'local.new', '.shell-new'],
+    ['app-update-node', 'header.updateNode', '#self-update'],
+  ].map(([id, label, selector]) => {
+    const button = document.createElement('button'); button.id = id; button.type = 'button'; button.dataset.i18n = label;
+    const source = () => document.querySelector('#m-list ' + selector);
+    button.onclick = () => { const target = source(); if (target && !target.disabled) { menu.open = false; target.click(); } };
+    actions.append(button); return { button, source };
+  });
+  const reload = document.createElement('button'); reload.type = 'button'; reload.className = 'sec app-reload';
+  reload.dataset.i18n = 'header.reload'; reload.onclick = () => location.reload();
+  panel.append(actions, reload); menu.append(toggle, panel); header.append(menu);
+  const device = document.getElementById('cloud-device-switcher') || document.getElementById('portal-device-switcher');
+  const controls = ['onboarding-btn', 'theme-toggle', 'lang-toggle', 'account'].map(id => document.getElementById(id)).filter(Boolean);
+  const language = document.getElementById('lang-toggle');
+  if (language) language.dataset.i18nTitle = 'header.language';
+  const places = [nav, device, ...controls].filter(Boolean).map(node => {
+    const marker = document.createComment('header position'); node.before(marker); return { node, marker };
+  });
+  header.querySelector(':scope > span[style]')?.classList.add('header-spacer');
+  const media = matchMedia('(max-width: 760px)');
+  const layout = () => {
+    menu.open = false; if (device) device.open = false;
+    header.classList.toggle('compact-header', media.matches);
+    if (media.matches) {
+      header.insertBefore(nav, menu);
+      if (device) header.insertBefore(device, menu);
+      for (const control of controls) panel.insertBefore(control, reload);
+    } else for (const { node, marker } of places) marker.after(node);
+  };
+  menu.addEventListener('toggle', () => {
+    toggle.setAttribute('aria-label', I18N.t('header.more'));
+    toggle.setAttribute('aria-expanded', String(menu.open));
+    if (menu.open) {
+      if (device) device.open = false;
+      for (const {button,source} of workspaceActions) { const target = source(); button.hidden = !target; button.disabled = !target || target.disabled; }
+      actions.hidden = workspaceActions.every(({button}) => button.hidden);
+    }
+  });
+  device?.addEventListener('toggle', () => { if (device.open) menu.open = false; });
+  document.addEventListener('click', event => { if (!menu.contains(event.target)) menu.open = false; });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && menu.open) { menu.open = false; toggle.focus(); }
+  });
+  media.addEventListener('change', layout); layout();
+  I18N.applyStatic();
+}

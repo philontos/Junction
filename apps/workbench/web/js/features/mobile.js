@@ -174,16 +174,31 @@ export function reflectKeysWaiting(tasks) {
 
 // Bind the terminal view to the VISUAL viewport, not the layout viewport. On iOS
 // the soft keyboard overlays the page without resizing the layout viewport, so a
-// bottom-anchored input bar would hide behind it. Publishing visualViewport's
-// height/offset as CSS vars lets .termcol size itself to the *visible* region, so
-// the input bar always sits right above the keyboard (and xterm refits into what
-// space is left). Falls back to 100dvh via the CSS var default when unavailable.
+// bottom-anchored input bar would hide behind it. Use native viewport geometry,
+// never a guessed keyboard height, focus timer or
+// CSS keyboard animation. WebKit can report resize and pan separately during
+// dismissal; coalesce them and clamp to the layout viewport to avoid briefly
+// placing a full-height page below a stale positive offset.
+let viewportFrame = null, viewportHeight = null, viewportTop = null;
 function syncViewport() {
   const vv = window.visualViewport;
   if (!vv) return;
   const s = document.documentElement.style;
-  s.setProperty("--vvh", vv.height + "px");
-  s.setProperty("--vvt", vv.offsetTop + "px");
+  if (!isOn()) {
+    s.removeProperty("--vvh"); s.removeProperty("--vvt"); viewportHeight = viewportTop = null; return;
+  }
+  // Pinch zoom is owned by the browser; shrinking/repositioning the app in
+  // response would undo the user's zoom and look like another keyboard jump.
+  if (vv.scale && Math.abs(vv.scale - 1) > .01 || !Number.isFinite(vv.height) || vv.height <= 0) return;
+  const layoutHeight = document.documentElement.clientHeight || window.innerHeight || vv.height;
+  const height = Math.max(1, Math.min(Math.round(vv.height), layoutHeight));
+  const top = Math.max(0, Math.min(Math.round(vv.offsetTop || 0), layoutHeight - height));
+  if (height !== viewportHeight) { s.setProperty("--vvh", height + "px"); viewportHeight = height; }
+  if (top !== viewportTop) { s.setProperty("--vvt", top + "px"); viewportTop = top; }
+}
+function scheduleViewport() {
+  if (viewportFrame !== null) return;
+  viewportFrame = requestAnimationFrame(() => { viewportFrame = null; syncViewport(); });
 }
 
 export function initMobile({ closeSheet } = {}) {
@@ -191,6 +206,7 @@ export function initMobile({ closeSheet } = {}) {
   document.body.classList.toggle("mobile", isOn());
   MQ.addEventListener("change", () => {
     document.body.classList.toggle("mobile", isOn());
+    scheduleViewport();
     if (!isOn()) { enterList(); resumeTaskView(); }
     else if (!document.body.classList.contains("view-terminal")) closeReading();
   });
@@ -216,7 +232,8 @@ export function initMobile({ closeSheet } = {}) {
   });
 
   const vv = window.visualViewport;
-  if (vv) { vv.addEventListener("resize", syncViewport); vv.addEventListener("scroll", syncViewport); }
+  if (vv) { vv.addEventListener("resize", scheduleViewport); vv.addEventListener("scroll", scheduleViewport); }
+  window.addEventListener("resize", scheduleViewport);
   syncViewport();
 
   // Fixed keyboard control: pointerdown keeps textarea focus / the soft keyboard;

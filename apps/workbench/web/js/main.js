@@ -8,6 +8,7 @@
 import { closeJunction, junctionIsOpen, openPinnedContext } from "./features/junction.js";
 import { showTaskHandoff } from "./features/handoff-report.js";
 import { initWorkspaceNavigation } from "./features/workspace-navigation.js";
+import { initCompactHeader } from "./features/compact-header.js";
 import { contextReference } from "../cloud/context-link.js";
 import { initCloudWorkspace, repaintCloudWorkspace, restoreCloudWorkspace } from "./features/cloud-workspace.js";
 import { $ } from "./core/dom.js";
@@ -127,6 +128,7 @@ I18N.applyStatic();  // fill all data-i18n / data-i18n-ph markup
 renderSwitcher();
 renderThemeToggle();
 initCloudWorkspace({ selectHost, allTasks, connect, connectNode });
+initCompactHeader();
 
 setCodeViewOpener(openTaskCode);
 setReferenceOpener(openRuntimeReference);
