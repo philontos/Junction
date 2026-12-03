@@ -37,6 +37,10 @@ export function initCompactHeader() {
       disclosure.querySelector('summary').focus({ preventScroll: true });
     });
   }
+  // Native details can close through touch, Escape, navigation or script. Observe
+  // the actual state before paint so the system bar never keeps the dimmed color.
+  const chromeObserver = new MutationObserver(() => window.Theme?.syncChrome());
+  chromeObserver.observe(header, { subtree: true, attributes: true, attributeFilter: ['open', 'hidden'] });
   const controls = ['onboarding-btn', 'theme-toggle', 'lang-toggle', 'account'].map(id => document.getElementById(id)).filter(Boolean);
   const language = document.getElementById('lang-toggle');
   if (language) language.dataset.i18nTitle = 'header.language';
@@ -53,6 +57,7 @@ export function initCompactHeader() {
       if (device) header.insertBefore(device, menu);
       for (const control of controls) panel.insertBefore(control, reload);
     } else for (const { node, marker } of places) marker.after(node);
+    window.Theme?.syncChrome();
   };
   menu.addEventListener('toggle', () => {
     toggle.setAttribute('aria-label', I18N.t('header.more'));
