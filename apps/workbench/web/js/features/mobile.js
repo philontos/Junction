@@ -65,7 +65,7 @@ function showTermView() {
   document.body.classList.add("view-terminal");
   document.body.classList.toggle("no-read", !curCanRead);   // shells: hide the 阅读|实时 toggle
   resumeTaskView();
-  syncViewport();               // fix --vvh/--vvt before the fixed termcol paints
+  syncViewport();               // fix visual height/bottom before the fixed termcol paints
   // the term column was display:none in list view, so its pane couldn't be
   // measured — refit once it's laid out (next frame).
   requestAnimationFrame(fitActiveNow);
@@ -175,11 +175,10 @@ export function reflectKeysWaiting(tasks) {
 // Bind the terminal view to the VISUAL viewport, not the layout viewport. On iOS
 // the soft keyboard overlays the page without resizing the layout viewport, so a
 // bottom-anchored input bar would hide behind it. Use native viewport geometry,
-// never a guessed keyboard height, focus timer or
-// CSS keyboard animation. WebKit can report resize and pan separately during
-// dismissal; coalesce them and clamp to the layout viewport to avoid briefly
-// placing a full-height page below a stale positive offset.
-let viewportFrame = null, viewportHeight = null, viewportTop = null;
+// never a guessed keyboard height or CSS keyboard animation. Position the sheet
+// in the visible viewport, without a second transform on its composited layer.
+// The transcript keeps its visible bottom anchored during keyboard resizing.
+let viewportFrame = null, viewportHeight = null, viewportTop = null, viewportUntil = 0;
 function syncViewport() {
   const vv = window.visualViewport;
   if (!vv) return;
@@ -190,15 +189,32 @@ function syncViewport() {
   // Pinch zoom is owned by the browser; shrinking/repositioning the app in
   // response would undo the user's zoom and look like another keyboard jump.
   if (vv.scale && Math.abs(vv.scale - 1) > .01 || !Number.isFinite(vv.height) || vv.height <= 0) return;
-  const layoutHeight = document.documentElement.clientHeight || window.innerHeight || vv.height;
-  const height = Math.max(1, Math.min(Math.round(vv.height), layoutHeight));
-  const top = Math.max(0, Math.min(Math.round(vv.offsetTop || 0), layoutHeight - height));
+  const height = Math.max(1, Math.round(vv.height));
+  // Height and pan can arrive separately, including a temporarily restored
+  // height with a positive pan. Don't clamp that pan to layout height: the
+  // actual visible bottom is height + offsetTop, even during those frames.
+  const top = Math.round(vv.offsetTop || 0);
   if (height !== viewportHeight) { s.setProperty("--vvh", height + "px"); viewportHeight = height; }
   if (top !== viewportTop) { s.setProperty("--vvt", top + "px"); viewportTop = top; }
 }
-function scheduleViewport() {
+function viewportTick() {
   if (viewportFrame !== null) return;
-  viewportFrame = requestAnimationFrame(() => { viewportFrame = null; syncViewport(); });
+  viewportFrame = requestAnimationFrame(() => {
+    viewportFrame = null; syncViewport();
+    if (isOn() && !document.hidden && performance.now() < viewportUntil) viewportTick();
+  });
+}
+function scheduleViewport() {
+  viewportUntil = Math.max(viewportUntil, performance.now() + 300);
+  viewportTick();
+}
+function trackKeyboard(event) {
+  if (!isOn() || !event.target.matches('input, textarea, [contenteditable="true"]')) return;
+  // Sample actual geometry through focus/blur settling, even between delayed
+  // resize notifications. This does not animate, predict or defer a position;
+  // stable values cause no style writes and the short sampling window expires.
+  viewportUntil = performance.now() + 1000;
+  viewportTick();
 }
 
 export function initMobile({ closeSheet } = {}) {
@@ -234,6 +250,12 @@ export function initMobile({ closeSheet } = {}) {
   const vv = window.visualViewport;
   if (vv) { vv.addEventListener("resize", scheduleViewport); vv.addEventListener("scroll", scheduleViewport); }
   window.addEventListener("resize", scheduleViewport);
+  document.addEventListener("focusin", trackKeyboard);
+  document.addEventListener("focusout", trackKeyboard);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { cancelAnimationFrame(viewportFrame); viewportFrame = null; viewportUntil = 0; }
+    else scheduleViewport();
+  });
   syncViewport();
 
   // Fixed keyboard control: pointerdown keeps textarea focus / the soft keyboard;

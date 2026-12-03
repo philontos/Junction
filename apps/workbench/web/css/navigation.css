@@ -38,6 +38,9 @@
 
 /* A single mobile row leaves the full width to tasks and Context cards. */
 .app-menu { display: none; }
+.header-menu-backdrop { position: fixed; inset: 0; z-index: 79;
+  background: rgb(26 22 19 / 24%); touch-action: none; overscroll-behavior: none; }
+.app-menu[open] > summary, .cloud-switcher[open] > summary { position: relative; z-index: 81; }
 .mobile-empty-action { display: none; }
 @media (max-width: 760px) {
   .mobile .mh-local, .mobile .grp-shells.is-empty, .mobile .grp-archived.is-empty { display: none; }

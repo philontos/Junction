@@ -140,6 +140,13 @@ body.task-open .term-input {
   border-top: 1px solid var(--border); background: var(--surface);
 }
 body.task-open .term-input.keys-open { --ti-keys-offset: 61px; } /* 44px key + 16px padding + 1px border */
+@media (max-width: 760px) {
+  /* The keyboard already covers the home-indicator area. Consume that inset
+     using native viewport occlusion, restoring it as the keyboard recedes. */
+  body.view-terminal.task-open .term-input {
+    padding-bottom: max(7px, calc(env(safe-area-inset-bottom) - max(0px, 100dvh - var(--vvh, 100dvh))));
+  }
+}
 /* quick keys: a popover floating just above the input row, shown while .keys-open
    (fixed toggle, or auto-opened on a waiting permission prompt). Absolute so toggling
    it never resizes the terminal (no refit churn). One row, keys share the width
