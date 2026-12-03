@@ -218,7 +218,7 @@ export async function killSession(runner: CommandRunner & { dataDir?: string }, 
  * which would be typed into claude's prompt. Best-effort, so errors are ignored.
  */
 export async function cancelCopyMode(runner: CommandRunner, session: string) {
-  await tmux(runner, ["send-keys", "-t", session, "-X", "cancel"]).catch(() => {});
+  await runner.exec("tmux", ["send-keys", "-t", session, "-X", "cancel"], { timeoutMs: 15000 }).catch(() => {});
 }
 
 /**
@@ -227,6 +227,11 @@ export async function cancelCopyMode(runner: CommandRunner, session: string) {
  * No trailing newline, so it never auto-submits — the user adds text and Enters.
  */
 export async function pasteText(runner: CommandRunner, session: string, text: string) {
+  // Native wheel scrolling can leave tmux in copy-mode after attachment. Paste
+  // still reaches the shell there, but Enter/Tab are consumed by copy-mode:
+  // a successful delivery receipt would then hide an unexecuted command.
+  // Explicit composer input resumes the live pane before inserting any text.
+  await cancelCopyMode(runner, session);
   // Buffers belong to the tmux server, not a task. Concurrent pastes must never
   // overwrite each other (including image pastes outside the terminal channel).
   const buffer = "tdsp-paste-" + randomUUID();
@@ -246,6 +251,7 @@ export async function pasteText(runner: CommandRunner, session: string, text: st
  */
 export async function pasteSubmit(runner: CommandRunner, session: string, text: string) {
   if (text) await pasteText(runner, session, text);
+  else await cancelCopyMode(runner, session);
   await runner.exec("tmux", ["send-keys", "-t", session, "Enter"], { timeoutMs: 15000 });
 }
 
