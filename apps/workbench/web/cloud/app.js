@@ -1,9 +1,10 @@
 const $ = id => document.getElementById(id);
-import { devicePath, preferredDevice, rememberWorkspace } from './device-routing.js';
+import { devicePath, localDevice, preferredDevice, rememberWorkspace } from './device-routing.js';
 import { discoverLocalDevice } from './local-discovery.js';
 import { contextReference, withContext, safeWorkspaceReturn } from './context-link.js';
 import { reconcileChildren } from '../js/core/keyed-list.js';
 import { preloadWorkbenchAssets } from './workbench-preload.js';
+import { warmWorkbenchData, clearWorkbenchPreload } from '../js/core/workbench-data.js';
 import { initCompactHeader } from '../js/features/compact-header.js';
 I18N.init();
 Theme.init();
@@ -37,6 +38,7 @@ async function api(route, body, method = 'POST') {
 }
 function error(message = '') { $('error').textContent = message; $('error').hidden = !message; }
 function auth() {
+  clearWorkbenchPreload();
   signedIn = false; $('auth').hidden = false; $('workspace-entry').hidden = true; $('portal-device-switcher').hidden = true; $('account').hidden = true; $('context-space').hidden = true; $('primary-nav').hidden = true;
   const activating=authMode==='activate', registering=authMode==='register';
   $('auth-title').textContent=activating ? '设置你的登录密码' : registering ? '创建 Junction 账号' : '登录 Junction';
@@ -72,6 +74,14 @@ function showDevices(event) {
 window.addEventListener('junction:manage-devices', showDevices);
 function renderDirectory() {
   const selected = preferredDevice(directory, currentUser);
+  // A resolved device is the destination itself, without an intermediate
+  // /workbench page. Unknown/offline routing keeps the recoverable entry view.
+  $('workbench-nav').href = directoryReady && selected?.online && !directoryError
+    ? withContext(devicePath(selected.id, currentUser), continuation) : '/workbench';
+  $('workbench-nav').onclick = event => {
+    if (!directoryReady || !selected?.online || directoryError || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault(); enterDevice(selected);
+  };
   $('portal-device-name').textContent = selected?.name || '选择设备';
   $('portal-device-dot').classList.toggle('online', !!selected?.online);
   const signature = JSON.stringify([directory.map(d => [d.id, d.name, !!d.online]), selected?.id, directoryReady, directoryError, continuation]);
@@ -112,7 +122,11 @@ function refreshDirectory() {
       directory = items; directoryReady = true;
       directoryError = discovery.blocked ? '请允许浏览器访问本地网络后重试。' : '';
       renderDirectory();
-    } catch (e) { directoryError = e.message; renderDirectory(); }
+      const selected = preferredDevice(directory, currentUser);
+      if (contextsPage && !document.hidden && !directoryError && selected?.online && localDevice(currentUser)?.device !== selected.id) {
+        void warmWorkbenchData(currentUser, selected.id);
+      } else clearWorkbenchPreload();
+    } catch (e) { directoryError = e.message; clearWorkbenchPreload(); renderDirectory(); }
     finally { directoryRequest = null; }
   })();
 }
@@ -180,7 +194,7 @@ $('auth-form').onsubmit = async event => {
   } catch (e) { error(e.message); } finally { $('submit').disabled = false; $('auth-toggle').disabled=false; $('submit').textContent=label; $('auth-form').removeAttribute('aria-busy'); }
 };
 $('auth-toggle').onclick = () => { authMode=authMode==='login' ? 'register' : 'login'; $('password').value=''; error(); auth(); $('user').focus(); };
-$('logout').onclick = async () => { try { await api('logout', {}); try { sessionStorage.removeItem('switchyard-install:'+currentUser); sessionStorage.removeItem('junction-context-cards:'+currentUser); } catch {} location.href = '/'; } catch (e) { error(e.message); } };
+$('logout').onclick = async () => { try { await api('logout', {}); clearWorkbenchPreload(); try { sessionStorage.removeItem('switchyard-install:'+currentUser); sessionStorage.removeItem('junction-context-cards:'+currentUser); sessionStorage.removeItem('junction-local-discovery'); } catch {} location.href = '/'; } catch (e) { error(e.message); } };
 try { const current = await api('session'); registrationOpen=current.registration_open===true; if (setupCode || !current.user_id) auth(); else await workspace(current.user_id,current.username); }
 catch (e) { auth(); error(e.message); }
 finally { if (!navigating) window.PageLoad.ready(); }
