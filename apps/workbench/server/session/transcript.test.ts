@@ -63,6 +63,23 @@ test("Claude string messages preserve their semantic role", () => {
   }), [{ t: "user", text: "question" }]);
 });
 
+test("Claude harness injections are context, never the user's own words", () => {
+  // Skill bodies, re-invocation notes and image references are stored as
+  // user-role records with isMeta; rendering them as user turns duplicates the
+  // tool result next to a pink bubble the person never wrote.
+  for (const record of [
+    { type: "user", isMeta: true, message: { content: "Base directory for this skill: /plugin/skill" } },
+    { type: "user", isMeta: true, message: { content: [{ type: "text", text: "(Re-invocation of /skill …)" }] } },
+    { type: "user", is_meta: true, message: { content: "[Image: source: /tmp/fixture.png]" } },
+  ]) {
+    assert.deepEqual(parseClaudeLine(record), [], JSON.stringify(record));
+  }
+  assert.deepEqual(parseClaudeLine({
+    type: "user", isMeta: true,
+    message: { content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Launching skill: …" }] },
+  }), [{ t: "tool_result", id: "toolu_1", ok: true, output: "Launching skill: …" }]);
+});
+
 test("Codex user-only parsing supports both semantic rollout event shapes", () => {
   assert.deepEqual(parseCodexUserLine({
     type: "event_msg",
