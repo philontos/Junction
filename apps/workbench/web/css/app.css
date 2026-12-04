@@ -598,7 +598,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   color: var(--muted); background: var(--bg); }
 .term-code { width: 28px; padding: 0; }
 .term-ref { width: auto; padding: 0 8px; gap: 2px; color: var(--accent-text); font-size: 11.5px; }
-.term-ref-plus { font-size: 14px; line-height: 1; }
+.term-ref-plus { display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+.term-ref-plus .j-icon { --icon-size: 16px; }
 .term-ref-count { min-width: 16px; height: 16px; margin-left: 3px; padding: 0 4px; box-sizing: border-box;
   display: inline-flex; align-items: center; justify-content: center; border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 18%, transparent); font-size: 9.5px; font-weight: 650; }
@@ -906,7 +907,8 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   .term-ref { position: relative; }
   .term-code .code-ico { width: 16px; height: 16px; }
   .term-ref-label { display: none; }
-  .term-ref-plus { font-size: 21px; font-weight: 300; }
+  .term-ref-plus { line-height: 1; }
+  .term-ref-plus .j-icon { --icon-size: 16px; }
   .term-ref-count { position: absolute; top: 4px; right: 3px; min-width: 15px; height: 15px; padding: 0 3px; font-size: 9px; }
   .term-code:active, .term-ref:active { color: var(--text); background: var(--surface-2); }
 
