@@ -61,6 +61,15 @@ test('native permissions remain authoritative; questions/forms validate and call
   await assert.rejects(session.answer('approval',{choice:'acceptForSession'}));
   await session.answer('approval',{choice:'accept'});
   assert.deepEqual(await approval,{behavior:'allow',updatedInput:input});
+  // "始终允许" is offered next to a one-off allow and stays inside this session.
+  const edits = options.canUseTool('Edit', { file_path: 'fixture' }, { requestId:'always', signal:new AbortController().signal });
+  assert.deepEqual(session.interactions.get('always')?.choices?.map((choice: any) => choice.id), ['accept','always','decline']);
+  await session.answer('always',{choice:'always'});
+  assert.deepEqual(await edits,{behavior:'allow',updatedInput:{file_path:'fixture'},
+    updatedPermissions:[{type:'addRules',behavior:'allow',destination:'session',rules:[{toolName:'Edit'}]}]});
+  const stillAsk = options.canUseTool('Bash', { command: 'fixture' }, { requestId:'once', signal:new AbortController().signal });
+  await session.answer('once',{choice:'accept'});
+  assert.equal((await stillAsk).updatedPermissions, undefined, '允许一次 must not add a session rule');
   const denied = options.canUseTool('Write', {}, { requestId:'abort', signal:controller.signal }); controller.abort();
   assert.equal((await denied).behavior,'deny'); assert.equal(session.interactions.size,0);
   const question = options.canUseTool('AskUserQuestion', { questions:[{question:'Why?',options:[]}] }, { requestId:'question',signal:new AbortController().signal });

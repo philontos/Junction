@@ -65,10 +65,14 @@ try {
   assert.equal(await cdp.evaluate(`document.getElementById('ti-field').value`),'任务 47 的草稿');
   await cdp.evaluate('connect(48);true');
   assert.equal(await cdp.evaluate(`document.getElementById('ti-field').value`),'');
-  test.agent.interaction(48,{id:'approve',kind:'approval',title:'允许 fixture 命令？',detail:'fixture only',choices:[{id:'accept',label:'允许一次'},{id:'decline',label:'拒绝'}]});
+  test.agent.interaction(48,{id:'approve',kind:'approval',title:'允许 fixture 命令？',detail:'fixture only',choices:[{id:'accept',label:'允许一次'},{id:'always',label:'始终允许'},{id:'decline',label:'拒绝'}]});
   await wait(`document.querySelector('[data-interaction="approve"]')`);
+  const cardHeight = () => cdp.evaluate(`document.querySelector('[data-interaction="approve"]').getBoundingClientRect().height`);
+  const heightBefore = await cardHeight();
   await cdp.evaluate(`document.querySelector('[data-interaction="approve"] .ag-options button').click();true`);
-  assert.match(await cdp.evaluate(`document.querySelector('[data-interaction="approve"]').textContent`), /提交中/);
+  assert.match(await cdp.evaluate(`document.querySelector('[data-interaction="approve"]').textContent`), /发送中/);
+  assert.equal(await cardHeight(), heightBefore, 'answering must not resize the card or move the pane');
+  await wait(`document.querySelector('[data-interaction="approve"]').dataset.state === 'pending'`);
   await wait(`!document.querySelector('[data-interaction="approve"]')`);
   test.agent.interaction(48,{id:'question',kind:'questions',title:'请选择',detail:'',questions:[{id:'q',text:'选择方案',options:['选项 A','选项 B']}]});
   await wait(`document.querySelector('[data-interaction="question"] input')`);
