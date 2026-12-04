@@ -1,9 +1,12 @@
-import test from 'node:test';
+import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { contextReference, withContext, withView, safeWorkspaceReturn } from './context-link.js';
 import { beginLocalConfirmation, confirmLocalDevice } from './device-routing.js';
 const a = '11111111-1111-1111-1111-111111111111', b = '22222222-2222-2222-2222-222222222222';
 const ref = { context: a, revision: b }, query = `context=${a}&revision=${b}`;
+let previousDocument;
+beforeEach(() => { previousDocument = globalThis.document; globalThis.document = { querySelector: () => ({ content: 'true' }) }; });
+afterEach(() => { globalThis.document = previousDocument; });
 test('pinned Context survives relay, local login, confirmation and retry links', t => {
   const previous = [globalThis.localStorage, globalThis.sessionStorage];
   const store = () => { const data = new Map(); return { getItem: k => data.get(k) || null, setItem: (k,v) => data.set(k,v), removeItem: k => data.delete(k) }; };

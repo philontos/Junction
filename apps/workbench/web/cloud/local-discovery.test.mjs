@@ -7,14 +7,28 @@ const home = '11111111-1111-1111-1111-111111111111';
 const office = '22222222-2222-2222-2222-222222222222';
 const origin = 'http://127.0.0.1:54321';
 const devices = [{ id: home, online: true, local_origin: origin }, { id: office, online: true, local_origin: origin }];
-function setup(t, user) {
+function setup(t, user, legacy = true) {
+  const previousDocument = globalThis.document;
+  globalThis.document = { querySelector: () => legacy ? { content: 'true' } : null };
   const fetch = globalThis.fetch, localStorage = globalThis.localStorage, sessionStorage = globalThis.sessionStorage;
   const values = new Map();
   globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
   const session = new Map();
   globalThis.sessionStorage = { getItem: key => session.get(key) ?? null, setItem: (key, value) => session.set(key, value), removeItem: key => session.delete(key) };
-  t.after(() => { forgetLocalDevice(user, home); globalThis.fetch = fetch; globalThis.localStorage = localStorage; globalThis.sessionStorage = sessionStorage; });
+  t.after(() => { forgetLocalDevice(user, home); globalThis.fetch = fetch; globalThis.localStorage = localStorage; globalThis.sessionStorage = sessionStorage; globalThis.document = previousDocument; });
 }
+test('default discovery ignores old nodes and stored identities without probing or querying permissions', async t => {
+  setup(t, 'unified', false);
+  localStorage.setItem('switchyard-local-device:unified', JSON.stringify({ device: home, origin }));
+  let probes = 0, permissions = 0;
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { permissions: { query() { permissions++; return Promise.resolve({ state: 'denied' }); } } } });
+  t.after(() => { if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor); else delete globalThis.navigator; });
+  globalThis.fetch = async () => { probes++; throw new TypeError('Local network denied'); };
+  for (const retry of [false, true]) assert.deepEqual(await discoverLocalDevice('unified', devices, { retry }), { local: null, blocked: false });
+  assert.equal(probes, 0); assert.equal(permissions, 0);
+  assert.equal(devicePath(home, 'unified'), '/workspace/' + home + '/');
+});
 test('existing nodes are discovered without reinstalling; a remote port collision is not a match', async t => {
   setup(t, 'alice'); let calls = 0;
   globalThis.fetch = async (url, options) => {

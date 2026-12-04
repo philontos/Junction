@@ -143,11 +143,9 @@ function refreshDirectory() {
       const { items } = await api('devices');
       directory = items;
       const candidate = preferredDevice(items, currentUser);
-      // Metadata is read-only: begin it alongside routing discovery. Neither
-      // process starts a task, and routing still waits for desktop identity.
+      // Metadata is read-only. Archived local discovery is a no-op unless the
+      // gateway explicitly enables it; normal entry never waits for loopback.
       if (!document.hidden && candidate?.online && localDevice(currentUser)?.device !== candidate.id) void warmWorkbenchData(currentUser, candidate.id);
-      // Identity checks run independently of Context. Never route a confirmed
-      // local device through the relay just because discovery is still pending.
       const discovery = await discoverLocalDevice(currentUser, items);
       directoryReady = true;
       directoryError = discovery.blocked ? '请允许浏览器访问本地网络后重试。' : '';

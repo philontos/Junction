@@ -92,7 +92,7 @@ export function createLocalWorkspace(config: Config) {
     }
     res.json({ device_id: config.deviceId, challenge: req.query.challenge });
   });
-  app.get('/local/open', (_req, res) => res.type('html').send(localEntryHtml(config.root, origin, config.deviceId, 'local')));
+  app.get('/local/open', (_req, res) => res.type('html').send(localEntryHtml(config.root, origin, config.deviceId, 'local', true)));
   app.post('/local/session', express.json({ limit: '2kb' }), (req, res) => {
     sweep();
     if (req.body?.device_id !== config.deviceId) { res.status(409).json({ error: '这里是另一台设备的节点，请回到云端选择当前电脑。' }); return; }

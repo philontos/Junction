@@ -17,7 +17,7 @@ python3.12 -m venv .venv
 .venv/bin/pip check
 ```
 
-云端分别运行网关（默认 `127.0.0.1:8780`）和 Context 服务（默认 `127.0.0.1:8767`），由 HTTPS 代理提供公网入口。Agent 仍在用户设备执行，本机工作台的终端走回环连接；远程设备操作走网关中转。
+云端分别运行网关（默认 `127.0.0.1:8780`）和 Context 服务（默认 `127.0.0.1:8767`），由 HTTPS 代理提供公网入口。Agent 仍在用户所选设备执行，当前电脑和远程设备均通过网关进入同一工作台。浏览器直连回环地址的旧适配默认关闭；代码、协议和测试保留，显式恢复及升级顺序见[本机直连兼容说明](../apps/workbench/docs/cloud-workspace.md#本机直连已封存)。
 
 首次部署按[云端网关指南](../apps/workbench/docs/cloud-workspace.md#服务部署)配置账号、HTTPS 和节点下载入口，按 [Context 部署指南](../services/junction/docs/deployment.md)配置数据、凭据和备份。除非特别注明，这两份服务指南中的相对路径均指**对应发布包的解压目录**。
 

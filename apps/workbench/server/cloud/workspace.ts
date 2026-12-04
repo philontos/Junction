@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-export interface WorkspaceIdentity { deviceId: string; deviceName: string; userId: string; cloudOrigin: string; local?: boolean }
+export interface WorkspaceIdentity { deviceId: string; deviceName: string; userId: string; cloudOrigin: string; local?: boolean; legacyLocalWorkspace?: boolean }
+
+/** Reversible compatibility opt-in; absent on all normal cloud pages. */
+export function withLegacyLocalWorkspace(html: string, enabled = false) {
+  return enabled ? html.replace('<head>', '<head><meta name="junction-legacy-local-workspace" content="true">') : html;
+}
 
 /** The same workbench and assets are served by the cloud and the local node. */
 export function workspaceHtml(root: string, identity: WorkspaceIdentity) {
@@ -19,12 +24,12 @@ export function workspaceHtml(root: string, identity: WorkspaceIdentity) {
   const manifest = path.join(root, 'web/cloud/workbench-assets.json');
   if (fs.existsSync(manifest)) entries = { ...entries, ...JSON.parse(fs.readFileSync(manifest, 'utf8')).entries };
   html = html.replace(`src="${entries.main}"`, `src="${entries.workspace}"`);
-  return html;
+  return withLegacyLocalWorkspace(html, local || identity.legacyLocalWorkspace === true);
 }
 
-export function localEntryHtml(root: string, cloudOrigin: string, deviceId: string, mode: 'cloud' | 'local' | 'confirm' = 'cloud') {
-  return fs.readFileSync(path.join(root, 'web/cloud/local-entry.html'), 'utf8')
+export function localEntryHtml(root: string, cloudOrigin: string, deviceId: string, mode: 'cloud' | 'local' | 'confirm' = 'cloud', legacyLocalWorkspace = false) {
+  return withLegacyLocalWorkspace(fs.readFileSync(path.join(root, 'web/cloud/local-entry.html'), 'utf8')
     .replace('__ENTRY_MODE__', mode)
     .replaceAll('__CLOUD_ORIGIN__', escapeHtml(cloudOrigin))
-    .replaceAll('__DEVICE_ID__', escapeHtml(deviceId));
+    .replaceAll('__DEVICE_ID__', escapeHtml(deviceId)), legacyLocalWorkspace);
 }

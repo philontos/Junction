@@ -1,4 +1,4 @@
-import { localDevice, localOrigin, rememberLocalDevice, forgetLocalDevice } from './device-routing.js';
+import { localDevice, localOrigin, rememberLocalDevice, forgetLocalDevice, legacyLocalWorkspaceEnabled } from './device-routing.js';
 
 let cached;
 const storageKey = 'junction-local-discovery';
@@ -21,6 +21,7 @@ async function permissionBlocked() {
 // IDs must match: a port belonging to a different device is not local evidence.
 // This is routing discovery, never authentication; login still uses node grants.
 export async function discoverLocalDevice(user, items, { retry = false } = {}) {
+  if (!legacyLocalWorkspaceEnabled()) return { local: null, blocked: false };
   const known = localDevice(user);
   if (!canHostLocalNode()) {
     if (known) forgetLocalDevice(user, known.device);
