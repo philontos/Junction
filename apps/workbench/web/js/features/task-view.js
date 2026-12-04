@@ -2,6 +2,7 @@
 // Draft editing never waits for a remote echo. Receipts report delivery without
 // replacing an in-progress draft or stealing focus.
 import { $ } from "../core/dom.js";
+import { toast } from "../core/feedback.js";
 import { readingTarget } from "../core/reading-target.js";
 import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, uploadDraftImage, agentTarget } from "./terminal.js";
 import { createImageDrafts, clipboardImages } from "../core/image-drafts.js";
@@ -55,7 +56,10 @@ function paintImages() {
     preview.addEventListener("click", () => images.retry(id, image));
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "ti-image-remove"; remove.innerHTML = '<span class="j-icon" data-icon="close" aria-hidden="true"></span>';
     remove.title = I18N.t("image.remove"); remove.setAttribute("aria-label", remove.title);
-    remove.addEventListener("click", () => { images.remove(id, image); field.focus({ preventScroll: true }); });
+    remove.addEventListener("click", () => {
+      images.remove(id, image);
+      if (!matchMedia("(max-width: 760px), (any-pointer: coarse)").matches) field.focus({ preventScroll: true });
+    });
     item.append(preview, remove); container.appendChild(item);
   }
 }
@@ -236,6 +240,33 @@ export function initTaskView() {
     if (files.length && !images.add(active, files)) {
       status.textContent = I18N.t("image.limit"); status.dataset.state = "failed";
     }
+  });
+  const picker = $("ti-image-picker");
+  let imageTarget = null;
+  $("ti-add-image").addEventListener("click", () => {
+    if (active === null) return;
+    capture();
+    imageTarget = { id: active, state: get(active), scope: get(active).scope || "" };
+    picker.value = "";
+    // Keep the system picker in the user gesture; do not request camera access
+    // or focus the composer when the user returns from choosing/cancelling.
+    picker.click();
+  });
+  picker.addEventListener("cancel", () => { imageTarget = null; picker.value = ""; });
+  picker.addEventListener("change", () => {
+    const files = Array.from(picker.files || []), target = imageTarget;
+    imageTarget = null; picker.value = ""; // Selecting the same file again works.
+    if (!files.length || !target) return;
+    const issue = key => toast(I18N.t(key), "error");
+    // A side receipt can change conversations while the native picker is open.
+    // A different task may keep its own draft, but never attach to another side.
+    if (tasks.get(target.id) !== target.state || (target.state.scope || "") !== target.scope) {
+      issue("image.targetChanged"); return;
+    }
+    if (files.some(file => !/^image\/(png|jpe?g|webp|gif)$/i.test(file.type))) {
+      issue("image.format"); return;
+    }
+    if (!images.add(target.id, files)) issue("image.limit");
   });
   field.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;

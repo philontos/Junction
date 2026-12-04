@@ -94,6 +94,7 @@
         <button class="ti-key" data-k="esc" type="button">Esc</button>
       </div>
       <div id="ti-images" class="ti-images" hidden></div>
+      <input id="ti-image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
       <!-- A failed or unconfirmed send is a composer-level notice, not a second
            control competing with 发送. It states what happened and offers one
            explicit action; the send row itself never changes. -->
@@ -102,6 +103,7 @@
         <button id="ti-recover-action" class="ti-recover-action" type="button" data-i18n="interaction.recover"></button>
       </div>
       <div class="ti-row">
+        <button id="ti-add-image" class="sec" type="button" data-i18n-title="image.add"><span class="j-icon" data-icon="plus" aria-hidden="true"></span><span class="sr-only" data-i18n="image.add"></span></button>
         <!-- Desktop: Enter sends, Shift+Enter inserts a newline. Mobile: Enter
              inserts a newline. IME confirmation never submits the composer. -->
         <textarea id="ti-field" rows="1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-i18n-ph="m.inputPh"></textarea>
