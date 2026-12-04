@@ -75,6 +75,10 @@ export async function updateHost(id) {
 // lives in the Local machine header instead of in the global page header. Keep
 // the state here as the machine list is rebuilt while an update runs.
 export async function updateSelf() {
+  if (document.getElementById('cloud-device-switcher')) {
+    document.querySelector('#cloud-device-switcher .cloud-menu-action[data-device-settings]')?.click();
+    return;
+  }
   if (selfUpdating) return;
   selfUpdating = true;
   rerender();

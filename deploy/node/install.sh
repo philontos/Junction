@@ -45,6 +45,7 @@ cleanup() {
 failed() {
   local status=$?
   trap - ERR
+  [[ ! -f "$INSTALL_DIR/rolled-back" ]] || ISSUE=rolled_back
   checkpoint failed; report failed "$ISSUE"
   printf '\n安装停在：%s。已完成的下载和安装会保留。\n' "$STAGE_TITLE"
   say "重试：再次执行网页中的安装命令；安装码过期时，在网页点击「重新生成命令」。"
@@ -201,9 +202,12 @@ JS
 }
 install_release() {
   local expected archive abi work
-  curl --fail --silent --show-error --connect-timeout 15 --max-time 60 --retry 3 --proto '=https' --tlsv1.2 \
-    "$SWITCHYARD_ORIGIN/downloads/node.sha256" -o "$INSTALL_DIR/checksum"
-  expected=$(awk '{print $1}' "$INSTALL_DIR/checksum")
+  expected="${PINNED_BUNDLE_HASH:-}"
+  if [[ -z "$expected" ]]; then
+    curl --fail --silent --show-error --connect-timeout 15 --max-time 60 --retry 3 --proto '=https' --tlsv1.2 \
+      "$SWITCHYARD_ORIGIN/downloads/node.sha256" -o "$INSTALL_DIR/checksum"
+    expected=$(awk '{print $1}' "$INSTALL_DIR/checksum")
+  fi
   [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || { fail integrity '服务器返回了无效的校验文件，请稍后重试。'; return 1; }
   abi=$(node -p process.versions.modules)
   RELEASE="$NODE_HOME/releases/$expected-node$abi"
@@ -241,6 +245,7 @@ main() {
   mkdir -p "$INSTALL_DIR/cache" "$NODE_HOME/releases" "$NODE_HOME/data"
   chmod 700 "$NODE_HOME" "$INSTALL_DIR"
   lock_install || return 1
+  rm -f "$INSTALL_DIR/rolled-back"
   trap cleanup EXIT
   # Prove the existing node identity before downloading/installing anything.
   # The header stays in a private file, never in curl's command-line arguments.
@@ -269,6 +274,9 @@ main() {
     say '无法启动安装：请检查网络，或在网页重新生成命令。已安装内容会保留。' >&2; return 1
   fi
   CLAIMED=1
+  # The command keeps the exact published artifact selected in the web, even
+  # when another release is published while a download is retried.
+  PINNED_BUNDLE_HASH=$(sed -nE 's/.*"bundle_hash"[[:space:]]*:[[:space:]]*"([a-f0-9]{64})".*/\1/p' "$INSTALL_DIR/response.json")
   step check unsupported 1 '检查系统与安装环境'
   if [[ "$OS" == Linux ]]; then
     systemctl --user show-environment >/dev/null 2>&1 || { fail unsupported '本机没有可用的用户级 systemd 服务。请以日常登录用户打开终端再试；容器或无 systemd 系统暂不支持后台安装。'; return 1; }
@@ -281,6 +289,7 @@ main() {
   step download download 4 '下载并校验节点'
   install_release
   step start service 6 '绑定设备，启动并验证云端连接'
+  rm -f "$INSTALL_DIR/rolled-back"
   printf '%s' "$PAIR_CODE" | node --import "$RELEASE/node_modules/tsx/dist/loader.mjs" "$RELEASE/server/cloud/install.ts" "$SWITCHYARD_ORIGIN" "$NODE_HOME"
   STEP=complete; checkpoint succeeded; FINISHED=1
   printf '\n✓ 安装完成，设备已在线。回到 %s/ 点击「进入工作台」。\n' "$SWITCHYARD_ORIGIN"

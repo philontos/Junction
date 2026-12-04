@@ -38,6 +38,7 @@ npm run dev
 - 云端首页及 `/contexts`：直接浏览当前账号可见的共享记录，不要求节点在线。
 - `/workbench`：进入上次使用的在线设备；没有记录时选择可用设备。统一使用 `/workspace/<设备 ID>/`，任务仍在该设备执行。
 - 顶部设备下拉：切换设备；“设备接入与配置”原地打开管理弹窗。`/devices` 兼容旧链接，打开同一弹窗，不再是工作台页面。安装完成后进入同一工作台入口。
+- 设备管理显示云端最新版本、节点当前版本和升级引导。首装或升级在目标电脑执行一次云端命令，网页跟踪检查与安装过程，目标版本上线后才确认完成。新版节点提供「本地版本」入口，显示占用与任务引用，手动清理未使用的版本。
 - PC 选择另一台在线设备时在浏览器新标签页打开，当前设备的任务、草稿与连接保留，可同时操作多台设备。标签标题显示设备名；选择当前设备不会重复开页。手机和平板继续在当前页切换。
 - 接续：打开 Context 后统一预览对话、环境和记录信息，底部“继续此任务”保持不变。点击后在同一弹窗选择 Agent；从云端共享空间进入时先选择执行设备。返回预览会保留已填配置，工作目录自动准备，仅浏览或切换页签不会启动任务。
 
@@ -145,12 +146,16 @@ npm run test:side-conversation
 npm run test:adapter-contract
 npm run test:claude-view
 npm run test:claude-native
+npm run test:node-upgrade
+npm run test:upgrade-view
 npm run build
 ```
 
 视觉层集中在 [`apps/workbench/web/design`](apps/workbench/web/design/README.md)：工作台、Context 和设备管理沿用原有深褐／暖纸主题，保留原有布局与控件尺寸，共用 36 个矢量图标及 Logo 母版。`npm run design:preview` 打开保留顶部设备切换、使用示例数据的真实界面，`/design/gallery.html` 可查看完整图标和控件样本；`npm run test:design` 检查明暗主题、手机布局、主题同步与减少动态效果，并保存截图。
 
 构建产生 `dist/node.tar.gz`、`dist/junction.tar.gz`、SHA-256 和共同的源提交号。分别用于节点/云端网关与 Context 服务，无需把 Python 服务安装到每个节点。
+
+正式发布在合并并推送 `main` 后执行 `npm run release:cloud -- SSH_HOST /srv/switchyard-cloud`：验证、构建、备份、切换云端 Web，健康检查通过后公开对应安装包。节点从云端升级，运行中的任务继续使用原进程，新任务使用新版本；详见[正式发布与节点升级](deploy/README.md#正式发布与节点升级)。
 
 `test:interaction`、`test:terminal-browsing`、`test:terminal-regressions`、`test:agent-view`、`test:mobile-experience`、`test:history-stability`、`test:agent-presentation` 和 `test:side-conversation` 使用临时 Chrome 配置、模拟任务与内存数据，不启动 Agent 或 tmux。移动端体验检查覆盖触摸滚动、持续输出、键盘缩放、发送后跟随和不同屏宽的卡片布局。历史稳定性检查在没有新输出时，用 PC 滚轮和移动端触摸跨越未测量的历史行，逐帧检查文字不反向跳动。展示检查覆盖空思考事件、延迟摘要、发送/停止按钮和结构化状态面板。需要 Chrome，可通过 `CHROME_BIN` 指定路径；`INTERACTION_LATENCY_MS=1500` 可模拟更高延迟。截图保存在 Git 忽略的 `.local/interaction-check/`。`npm run test:side-native` 另用隔离的 `CODEX_HOME`、专属 Codex 服务和回环模拟模型验证真实旁支协议，不请求外部模型，不触碰用户已有服务；可通过 `CODEX_BINARY` / `CODEX_SERVER_BINARY` 指定待验证版本。
 

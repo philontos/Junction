@@ -7,8 +7,10 @@ import { spawn } from 'node:child_process';
 import WebSocket, { createWebSocketStream } from 'ws';
 import { createLocalWorkspace, listenLocalWorkspace, type LocalAccessRequest, type LocalAccessResult } from './local-workspace.js';
 import { cloudSocketOptions, configureCloudNetwork } from './network.js';
+import { installedRelease } from './release.js';
+import type { NodeRelease } from '../../../../packages/node-transport/release.js';
 
-export function startNodeTunnel(server: string, token: string, port: number, onState = (_state: string, _error?: string) => {}, localAccess?: (request: LocalAccessRequest) => LocalAccessResult, localOrigin?: string, outboundInterface = '') {
+export function startNodeTunnel(server: string, token: string, port: number, onState = (_state: string, _error?: string) => {}, localAccess?: (request: LocalAccessRequest) => LocalAccessResult, localOrigin?: string, outboundInterface = '', release?: NodeRelease | null) {
   const origin=new URL(server);
   if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['127.0.0.1','localhost'].includes(origin.hostname))) throw new Error('HTTPS required');
   const base=origin.origin.replace(/^http/,'ws');
@@ -33,7 +35,12 @@ export function startNodeTunnel(server: string, token: string, port: number, onS
       let m:any;try{m=JSON.parse(raw.toString());}catch{ws.close(1008,'Invalid protocol');return;}
       if(m.type==='ready' && m.protocol==='switchyard-tunnel/1'){
         delay=1000;onState('online');
-        if(localAccess && m.capabilities?.includes('local-workspace/1'))ws.send(JSON.stringify({type:'capabilities',features:['local-workspace/1', ...(localOrigin ? ['local-discovery/1'] : [])],local_origin:localOrigin}));
+        const features = [
+          ...(localAccess && m.capabilities?.includes('local-workspace/1') ? ['local-workspace/1', ...(localOrigin ? ['local-discovery/1'] : [])] : []),
+          ...(release && m.capabilities?.includes('node-release/1') ? ['node-release/1'] : []),
+          ...(release && m.capabilities?.includes('node-releases/1') ? ['node-releases/1'] : []),
+        ];
+        if (features.length) ws.send(JSON.stringify({ type: 'capabilities', features, local_origin: localOrigin, release: features.includes('node-release/1') ? release : undefined }));
         return;
       }
       if(m.type==='local-access' && localAccess && /^[0-9a-f-]{36}$/.test(m.id)) {
@@ -112,7 +119,7 @@ async function daemon(configPath:string) {
     fs.renameSync(temporary,file);
   };
   runtime('connecting');
-  tunnel=startNodeTunnel(config.server,config.device_token,port,(state,error)=>{runtime(state,error);console.log(new Date().toISOString()+' node '+state+(error?' '+error:''));},local ? request=>local!.issue(request) : undefined,local?.origin(),outboundInterface);
+  tunnel=startNodeTunnel(config.server,config.device_token,port,(state,error)=>{runtime(state,error);console.log(new Date().toISOString()+' node '+state+(error?' '+error:''));},local ? request=>local!.issue(request) : undefined,local?.origin(),outboundInterface,installedRelease(root));
 }
 if(process.argv[1] && fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url)) {
   const file=process.argv[2];if(!file)throw new Error('Usage: node.ts CONFIG');

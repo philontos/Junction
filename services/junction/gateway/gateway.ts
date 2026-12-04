@@ -14,6 +14,7 @@ import { junctionProvisioner } from './registration.js';
 import { readContext } from './context-read.js';
 import { localEntryHtml, workspaceHtml, withLegacyLocalWorkspace } from '../../../apps/workbench/server/cloud/workspace.js';
 import { publicAssetHeaders } from '../../../apps/workbench/server/http/static-assets.js';
+import { publishedRelease } from './releases.js';
 
 export interface GatewayConfig { root: string; data: string; origin: string; junctionPort: number; bundle?: string; registrationTokenFile?: string; legacyLocalWorkspace?: boolean }
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -24,7 +25,11 @@ export function createGateway(config: GatewayConfig) {
   const origin = new URL(config.origin).origin, secure = origin.startsWith('https:');
   const legacyLocalWorkspace = config.legacyLocalWorkspace === true;
   const provision = config.registrationTokenFile ? junctionProvisioner(config.junctionPort,config.registrationTokenFile) : null;
-  const store = new CloudStore(config.data), broker = new TunnelBroker();
+  const store = new CloudStore(config.data), broker = new TunnelBroker((device, release) => store.recordRelease(device, release));
+  let revision:string|null=null;
+  try { const source=JSON.parse(fs.readFileSync(path.resolve(config.root,'../../release-source.json'),'utf8'));
+    if(source.dirty===false && /^[a-f0-9]{40}$/.test(source.revision))revision=source.revision;
+  } catch {}
   const app = express(); app.disable('x-powered-by');
   const server = createServer({ maxHeaderSize: 32 * 1024 }, app);
   server.headersTimeout = 20_000; server.requestTimeout = 180_000;
@@ -61,7 +66,7 @@ export function createGateway(config: GatewayConfig) {
     res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Cache-Control':'no-store'});
     next();
   });
-  app.get('/healthz', (_req,res) => res.json({status:'ok',service:'switchyard-cloud',protocol:'switchyard-tunnel/1'}));
+  app.get('/healthz', (_req,res) => res.json({status:'ok',service:'switchyard-cloud',protocol:'switchyard-tunnel/1',revision}));
   app.use('/hub', express.json({limit:'8kb'}));
   app.post('/hub/register', async (req,res) => {
     try {
@@ -89,8 +94,8 @@ export function createGateway(config: GatewayConfig) {
     for (const [socket,binding] of terminals) if(digest(binding.session)===digest(token)) socket.destroy();
     res.setHeader('Set-Cookie',`sw_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`); res.json({ok:true});
   });
-  const devices = (userId: string) => store.devices(userId).map(d=>({...d,online:broker.nodes.has(d.id),local_workspace:legacyLocalWorkspace && broker.localAvailable(d.id),local_origin:legacyLocalWorkspace ? broker.localOrigin(d.id) : undefined}));
-  app.get('/hub/devices', (req,res) => res.json({items:devices(user(req).id)}));
+  const devices = (userId: string) => store.devices(userId).map(d=>({...d,online:broker.nodes.has(d.id),release:broker.nodes.has(d.id) ? broker.nodes.get(d.id)?.release || null : store.deviceRelease(d.id) || null,release_management:broker.nodes.get(d.id)?.releaseManagement === true,local_workspace:legacyLocalWorkspace && broker.localAvailable(d.id),local_origin:legacyLocalWorkspace ? broker.localOrigin(d.id) : undefined}));
+  app.get('/hub/devices', (req,res) => res.json({items:devices(user(req).id),latest_release:publishedRelease(config.bundle)}));
   app.post('/hub/devices/:id/local-access', async (req,res) => {
     try {
       csrf(req);const u=user(req);rate('local-access:'+u.id,120);
@@ -101,11 +106,21 @@ export function createGateway(config: GatewayConfig) {
       res.json({...result,user_id:u.id});
     }catch(error){fail(res,error);}
   });
-  app.post('/hub/pairings', (req,res) => { csrf(req); const u=user(req); rate('pair:'+u.id);const code=store.pair(u.id);res.json({code,installation_id:digest(code),expires_in:600,origin}); });
+  app.post('/hub/pairings', (req,res) => {
+    csrf(req); const u=user(req); rate('pair:'+u.id);
+    const deviceId = req.body?.device_id;
+    if (deviceId !== undefined && (typeof deviceId !== 'string' || !store.device(deviceId, u.id))) throw new CloudError(404, '设备不存在。');
+    const release = publishedRelease(config.bundle);
+    if (deviceId && !release) throw new CloudError(503, '正式版本尚未发布，请稍后重新检查。');
+    const code=store.pair(u.id, release ? { release, deviceId } : undefined);
+    res.json({code,installation_id:digest(code),expires_in:600,origin,target:store.installationTarget(digest(code)) || null});
+  });
   app.get('/hub/installations/:id', (req,res) => {
     const row=store.installation(req.params.id,user(req).id);if(!row)throw new CloudError(404,'安装记录不存在。');
     const device=row.device_id && store.device(row.device_id,row.user_id);
-    res.json({id:row.id,step:row.step,status:row.status,issue:row.issue,updated_at:row.updated_at,expires:row.expires,
+    const target = store.installationTarget(row.id);
+    res.json({id:row.id,step:row.step,status:row.status,issue:row.issue,updated_at:row.updated_at,expires:row.expires,target:target || null,
+      device_name:device ? device.name : null, release_verified:!!target && !!device && broker.nodes.get(device.id)?.release?.bundle_hash === target.bundle_hash,
       device_id:device ? device.id : null,online:!!device && broker.nodes.has(device.id),account_conflict:store.accountConflict(row.id,row.user_id) || null});
   });
   app.post('/hub/installations/:id/keep-account', (req,res) => {
@@ -118,10 +133,12 @@ export function createGateway(config: GatewayConfig) {
   });
   app.post('/hub/installations/claim', (req,res) => {
     rate('install-claim:'+clientIp(req),120);
-    const row=store.claimInstallation(String(req.body.code || ''),String(req.body.instance_id || ''));
     const device=store.deviceByToken(bearer(req.headers.authorization));
+    const target = store.installationTarget(digest(String(req.body.code || '')));
+    if (target?.device_id && device?.id !== target.device_id) throw new CloudError(403, '请在指定设备的终端执行升级命令，保留原节点凭据。');
+    const row=store.claimInstallation(String(req.body.code || ''),String(req.body.instance_id || ''));
     if(device && store.recordAccountConflict(row,device))throw new CloudError(412,'这台设备已绑定其他账号，请回到网页选择保留原绑定或切换账号。');
-    res.json({id:row.id,expires:row.expires});
+    res.json({id:row.id,expires:row.expires,bundle_hash:target?.bundle_hash || null});
   });
   app.post('/hub/installations/progress', (req,res) => {
     rate('install-progress:'+clientIp(req),1200);
@@ -129,6 +146,8 @@ export function createGateway(config: GatewayConfig) {
     const device=store.deviceByToken(bearer(req.headers.authorization));
     if(device)store.attachInstallation(String(code || ''),device);
     if(status==='succeeded' && (!device || !broker.nodes.has(device.id)))throw new CloudError(409,'设备尚未通过云端连接验证。');
+    const target = store.installationTarget(digest(String(code || '')));
+    if (status === 'succeeded' && target && broker.nodes.get(device!.id)?.release?.bundle_hash !== target.bundle_hash) throw new CloudError(409, '正在等待目标版本上线，请稍后重试验证。');
     store.installationProgress(String(code || ''),String(instance_id || ''),String(step || ''),String(status || ''),String(issue || 'none'));
     res.json({ok:true});
   });
@@ -202,7 +221,9 @@ export function createGateway(config: GatewayConfig) {
     res.type('text/plain').send(script);
   });
   app.get('/downloads/node.tar.gz', (_req,res) => {
-    if(!config.bundle)throw new CloudError(503,'安装包尚未就绪。');res.download(config.bundle,'switchyard-node.tar.gz');
+    if(!config.bundle)throw new CloudError(503,'安装包尚未就绪。');
+    const release = publishedRelease(config.bundle);
+    res.download(release ? path.join(path.dirname(config.bundle), 'bundles', release.bundle_hash + '.tar.gz') : config.bundle,'switchyard-node.tar.gz');
   });
   app.get('/downloads/bundles/:hash.tar.gz', (req,res) => {
     if(!config.bundle || !/^[a-f0-9]{64}$/.test(req.params.hash))throw new CloudError(404,'安装包不存在。');
@@ -211,7 +232,13 @@ export function createGateway(config: GatewayConfig) {
     res.download(file,'switchyard-node.tar.gz');
   });
   app.get('/downloads/node.sha256', (_req,res) => {
-    if(!config.bundle)throw new CloudError(503,'安装包尚未就绪。');res.type('text/plain').send(fs.readFileSync(config.bundle+'.sha256','utf8'));
+    if(!config.bundle)throw new CloudError(503,'安装包尚未就绪。');
+    res.type('text/plain').send(publishedRelease(config.bundle)?.bundle_hash || fs.readFileSync(config.bundle+'.sha256','utf8'));
+  });
+  app.get('/downloads/release.json', (_req,res) => {
+    const release = publishedRelease(config.bundle);
+    if (!release) throw new CloudError(503, '正式版本尚未发布。');
+    res.json(release);
   });
   app.use('/vendor/highlight',express.static(path.dirname(createRequire(import.meta.url).resolve('@highlightjs/cdn-assets/package.json'))));
   app.use(express.static(path.join(config.root,'web'),{index:false,dotfiles:'deny',setHeaders:publicAssetHeaders}));

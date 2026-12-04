@@ -207,6 +207,7 @@ export function initCloudWorkspace(callbacks) {
   add.onclick = () => { switcher.open = false; window.openDiscoveryModal(); };
   advanced.append(add); panel.append(advanced); switcher.append(panel);
   const manage = element('a', 'cloud-menu-action'); manage.href = cloudOrigin + '/devices'; manage.dataset.themeLink = '';
+  manage.dataset.deviceSettings = '';
   manage.textContent = I18N.lang === 'zh' ? '设备接入与配置' : 'Device settings';
   if (direct) {
     // Account management requires the cloud browser session. Keep local PTYs
