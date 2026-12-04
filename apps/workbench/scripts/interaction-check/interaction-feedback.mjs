@@ -1,0 +1,115 @@
+// Native prompt feedback through the built UI and a synthetic protocol peer.
+// No real model, approval, user transcript or tmux session is involved.
+import { fixture } from './fixture.mjs';
+import { launchBrowser } from './browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+const test = await fixture({ unified: true, built: true });
+const browser = await launchBrowser().catch(async error => { await test.close(); throw error; });
+const { cdp, wait } = browser;
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const until = async predicate => {
+  const deadline = Date.now() + 10000;
+  while (!predicate()) { if (Date.now() > deadline) throw new Error('fixture command timed out'); await pause(25); }
+};
+const card = "document.querySelector('[data-interaction=feedback]')";
+const status = `${card}.querySelector('.ag-interaction-status button')`;
+const click = selector => cdp.evaluate(`${selector}.click();true`);
+const answers = () => test.writes.filter(write => write.operation === 'answer');
+const state = value => wait(`${card}?.dataset.state===${JSON.stringify(value)}`);
+const layout = () => cdp.evaluate(`(() => {
+  const card=${card}, rect=node=>{const r=node.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+  return {card:rect(card), actions:[...card.querySelectorAll('.ag-options button')].map(rect),
+    field:rect(card.querySelector('input')), status:rect(${status}), scroll:rect(document.querySelector('.ag-scroll'))};
+})()`);
+fs.mkdirSync('.local/interaction-check', { recursive: true });
+const shot = async name => fs.writeFileSync(`.local/interaction-check/feedback-${name}.png`, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+const receipt = async (value, error) => {
+  test.agent.receipt(48, answers().at(-1).id, value, error); await state(value);
+};
+
+try {
+  test.agent.holdCommands('answer', 'submit');
+  // A bounded transcript keeps every layout measurement independent of history warming.
+  test.agent.replaceHistory(48, [{ id: 'feedback-context', turnId: 't', kind: 'assistant', nativeType: 'agentMessage',
+    text: '已经完成检查。执行下一步之前，需要你确认权限。' }]);
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('switchyard:onboarding-seen:demo-home-studio','1')" });
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await cdp.send('Page.navigate', { url: test.url });
+  await wait("typeof connect==='function' && document.querySelectorAll('.task').length>0");
+  await cdp.evaluate('closeOnboardingModal();connect(48);true');
+  await wait("document.querySelector('[data-item=feedback-context]')");
+
+  for (const width of [1440, 390, 320]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width <= 760 });
+    await cdp.evaluate('connect(48);true');
+    test.agent.interaction(48, { id: 'feedback', kind: 'approval', title: '允许执行这一步操作？', detail: '仅用于界面验证，不会执行真实命令。',
+      questions: [{ id: 'note', text: '附加说明', options: ['只检查当前目录', '保持现有配置'] }],
+      choices: [{ id: 'accept', label: '允许一次' }, { id: 'always', label: '始终允许' }, { id: 'decline', label: '拒绝' }] });
+    await state('idle');
+    await cdp.evaluate(`${card}.querySelector('input').value='保留这条说明';true`);
+    const before = await layout(), count = answers().length;
+    const choiceIndex = width === 320 ? 2 : 0;
+    await click(`${card}.querySelectorAll(':scope > .ag-options button')[${choiceIndex}]`);
+    await state('pending');
+    assert.deepEqual(await layout(), before, 'sending does not move the prompt, field, actions or transcript');
+    await cdp.evaluate(`${card}.requestSubmit();${card}.querySelector('.ag-label button').click();true`);
+    await until(() => answers().length === count + 1);
+    assert.equal(await cdp.evaluate(`${card}.querySelector('input').value`), '保留这条说明', 'pending suggested choices cannot alter the answer');
+    assert.equal(await cdp.evaluate(`${card}.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations===Infinity).length`), 1, 'one small indicator owns the pending motion');
+    if (width !== 320) await shot(`${width}-pending`);
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    assert.equal(await cdp.evaluate(`${card}.getAnimations({subtree:true}).length`), 0, 'reduced motion uses a static indicator');
+    await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+
+    const error = '回答暂未发送：设备连接繁忙，请稍后重试。说明内容已保留。';
+    await receipt('failed', error);
+    assert.deepEqual(await layout(), before, 'failure keeps the same layout');
+    assert.equal(await cdp.evaluate(`${status}.disabled`), false);
+    assert.match(await cdp.evaluate(`${status}.getAttribute('aria-label')`), /设备连接繁忙/);
+    await wait("document.querySelector('#toasts .error')");
+    assert.equal(await cdp.evaluate("document.querySelector('.ag-notice').hidden"), true, 'answer failure has no unrelated history retry notice');
+    assert.equal(await cdp.evaluate("document.getElementById('term-status').textContent"), '', 'no duplicate composer error');
+    await receipt('failed', error);
+    assert.equal(await cdp.evaluate("document.querySelectorAll('#toasts .error:not(.out)').length"), 1, 'receipt polling does not repeat notifications');
+    assert.ok(await cdp.evaluate("[...document.querySelectorAll('#toasts .toast')].every(node=>{const r=node.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})"), 'failure reason fits a narrow screen');
+    if (width !== 320) await shot(`${width}-failed`);
+    await click(status); await state('pending');
+    assert.equal(await cdp.evaluate("document.querySelectorAll('#toasts .error:not(.out)').length"), 0, 'retry dismisses the obsolete failure reason');
+    assert.equal(await cdp.evaluate(`${status}.textContent`), '重试中');
+    assert.deepEqual(await layout(), before, 'retry stays in the reserved slot');
+    await click(status); await cdp.evaluate(`${card}.requestSubmit();true`);
+    await until(() => answers().length === count + 2);
+    assert.deepEqual(answers().at(-1).args, answers().at(-2).args, 'explicit retry keeps the original permission choice and answer');
+    await receipt('unknown', '连接中断，结果尚未确认。');
+    assert.deepEqual(await layout(), before, 'uncertain delivery does not move content');
+    await click(status); await cdp.evaluate(`${card}.requestSubmit();true`);
+    test.agent.disconnect(48);
+    await wait("document.querySelector('.ag-notice').hidden");
+    await pause(1000);
+    assert.equal(answers().length, count + 2, 'neither double submission, unknown state nor reconnect replays an answer');
+    assert.equal(await cdp.evaluate(`${status}.textContent`), '待确认');
+    await receipt('delivered');
+    assert.deepEqual(await layout(), before, 'delivery settles without a size change');
+    assert.equal(await cdp.evaluate(`${status}.textContent`), '已送达');
+    assert.equal(await cdp.evaluate(`${card}.getAnimations({subtree:true}).length`), 0, 'settled states do not animate');
+    assert.ok(await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth'));
+    if (width === 390) {
+      await cdp.evaluate("document.documentElement.dataset.theme='light';true"); await shot('390-light-delivered');
+      await cdp.evaluate("document.documentElement.dataset.theme='dark';true");
+    }
+    test.agent.resolveInteraction(48, 'feedback'); await wait(`!${card}`);
+    await cdp.evaluate("document.querySelectorAll('#toasts .toast').forEach(node=>node.remove());true");
+  }
+
+  await cdp.evaluate("const input=document.getElementById('ti-field');input.value='检查消息回执';input.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('ti-send').click();true");
+  await until(() => test.writes.some(write => write.operation === 'submit'));
+  const submitted = test.writes.find(write => write.operation === 'submit');
+  await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=pending]')");
+  test.agent.receipt(48, submitted.id, 'delivered');
+  await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=delivered]')");
+  assert.deepEqual(browser.errors, []);
+  console.log('feedback: stable 1440/390/320px layouts; light/dark; reduced motion; preserved fields; explicit retry; no replay on unknown/reconnect; one error notice; shared message receipts passed');
+} catch (error) { await shot('failure'); throw error; }
+finally { await browser.close(); await test.close(); }

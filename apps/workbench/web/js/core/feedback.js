@@ -14,9 +14,11 @@ export function toast(msg, type = "info", ms = 3500) {
     document.body.append(container);
   }
   container.appendChild(el);
-  const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 250); };
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; clearTimeout(timer); el.classList.add("out"); setTimeout(() => el.remove(), 250); };
   el.addEventListener("click", close);
-  setTimeout(close, ms);
+  const timer = setTimeout(close, ms);
+  return close;
 }
 
 // ---- global loading overlay ----

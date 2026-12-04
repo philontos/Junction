@@ -108,7 +108,9 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       const command = commands.get(frame.id); if (!command) return;
       if (frame.state === "pending" && command.state === "delivered") return;
       mark(command, frame);
-      if (frame.error) state.error = frame.error;
+      // Native answers own their feedback and retry action in the prompt card.
+      // The general notice retries history/connection, not a permission answer.
+      if (frame.error && command.operation !== "answer") state.error = frame.error;
       notify("receipt"); poll();
     } else if (frame.type === "item") { upsert(frame.item); notify("content"); }
     else if (frame.type === "delta") {
