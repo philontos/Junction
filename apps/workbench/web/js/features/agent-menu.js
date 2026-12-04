@@ -10,7 +10,7 @@ export function createAgentMenu(host, field) {
     buttons[selected]?.scrollIntoView({ block: "nearest" });
   }
   function hide() { node.hidden = true; mode = ""; field.removeAttribute("aria-expanded"); }
-  function show(title, values, onChoose, kind) {
+  function show(title, values, onChoose, kind, empty = "没有匹配的指令。/help 查看已接入的能力。") {
     options = values; choose = onChoose; selected = 0; mode = kind; node.replaceChildren(element("div", "ag-menu-title", title));
     buttons = options.map((option, index) => {
       const control = button("", () => { hide(); onChoose(option); });
@@ -20,7 +20,7 @@ export function createAgentMenu(host, field) {
       control.addEventListener("pointermove", () => { selected = index; highlight(); });
       node.append(control); return control;
     });
-    if (!options.length) node.append(element("div", "ag-menu-title", "没有匹配的指令。/help 查看已接入的能力。"));
+    if (!options.length) node.append(element("div", "ag-menu-title", empty));
     node.hidden = false; field.setAttribute("aria-expanded", "true"); highlight();
   }
   return { show, hide, get mode() { return mode; }, get visible() { return !node.hidden; },

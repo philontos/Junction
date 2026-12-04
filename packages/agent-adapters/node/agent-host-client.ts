@@ -75,7 +75,7 @@ export class AgentHostClient implements AgentSession {
     });
   }
   async models() { return this.catalog; }
-  history(cursor?: string | null): Promise<{ items: AgentItem[]; cursor: string | null }> { return this.request('history', { cursor }); }
+  history(cursor?: string | null, limit?: number): Promise<{ items: AgentItem[]; cursor: string | null }> { return this.request('history', { cursor, limit }); }
   item(id: string, turnId: string): Promise<AgentItem> { return this.request('item', { id, turnId }); }
   submit(id: string, text: string, images: string[], selection?: { model: string; effort?: string | null }): Promise<void> { return this.request('submit', { id, text, images, selection }, true); }
   interrupt(): Promise<void> { return this.request('interrupt', {}, true); }

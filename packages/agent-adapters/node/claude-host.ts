@@ -51,7 +51,7 @@ export async function startClaudeHost(binding: ClaudeBinding, testOptions?: Clau
     await ready;
     if (operation === 'open') return { cwd: binding.cwd, state: adapter.state, models: await adapter.models(),
       commands: adapter.commands, capabilities: adapter.capabilities, interactions: [...adapter.interactions.values()] };
-    if (operation === 'history') return adapter.history(args?.cursor);
+    if (operation === 'history') return adapter.history(args?.cursor, args?.limit);
     if (operation === 'item') return adapter.item(args?.id, args?.turnId);
     if (operation === 'status') return adapter.status();
     if (operation === 'interrupt') return adapter.interrupt();

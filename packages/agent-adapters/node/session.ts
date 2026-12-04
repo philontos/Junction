@@ -5,6 +5,10 @@ export type AgentCapabilities = Partial<Record<'history' | 'send' | 'interrupt' 
 export class AgentOperationError extends Error {
   constructor(message: string, readonly uncertain = false) { super(message); }
 }
+export function historyPageSize(limit = 48) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 48) throw new Error('无效的历史页大小。');
+  return limit;
+}
 export interface AgentItem {
   /** Canonical Context content; flat fields below are compatibility previews. */
   context?: ContextMessage;
@@ -41,7 +45,7 @@ export interface AgentSession {
   interactions: Map<string, AgentInteraction>;
   open(): Promise<void>;
   models(): Promise<AgentModel[]>;
-  history(cursor?: string | null): Promise<{ items: AgentItem[]; cursor: string | null }>;
+  history(cursor?: string | null, limit?: number): Promise<{ items: AgentItem[]; cursor: string | null }>;
   item(id: string, turnId: string): Promise<AgentItem>;
   submit(id: string, text: string, images: string[], selection?: { model: string; effort?: string | null }): Promise<void>;
   interrupt(): Promise<void>;

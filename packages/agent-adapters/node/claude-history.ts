@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { AgentItem } from './session.js';
+import { historyPageSize } from './session.js';
 
 // An owner-local, rebuildable Context projection, separate from immutable native
 // JSONL evidence. Only offsets/IDs stay in memory; full bodies are paged from disk.
@@ -62,11 +63,12 @@ export class ClaudeHistory {
     }
     return JSON.parse(bytes.toString()).item as AgentItem;
   }
-  async history(cursor: string | null = null) {
+  async history(cursor: string | null = null, limit = 48) {
+    limit = historyPageSize(limit);
     await this.queue;
     const end = cursor == null ? this.order.length : Number(cursor);
     if (!Number.isSafeInteger(end) || end < 0 || end > this.order.length) throw Error('无效的历史位置。');
-    const start = Math.max(0, end - 48);
+    const start = Math.max(0, end - limit);
     return { items: await Promise.all(this.order.slice(start, end).map(id => this.item(id))), cursor: start ? String(start) : null };
   }
   async close() { this.closing = true; try { await this.queue; } finally { await this.handle?.close(); } }
