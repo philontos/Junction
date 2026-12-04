@@ -15,10 +15,17 @@ function isClaudeNoise(text: string): boolean {
 }
 
 export function parseClaudeLine(o: any): Entry[] {
-  if (!o || o.isSidechain) return [];   // drop sub-agent (Task tool) sidechains — noise in a read view
+  // Sidechains are sub-agent (Task tool) traffic. Meta records are context the
+  // harness injected into the conversation (skill bodies, image notes); the
+  // person never typed them. Neither belongs in a read view of user speech.
+  // A tool result keeps its envelope: it answers a tool_use even if a provider
+  // marked the record as meta.
+  if (!o || o.isSidechain) return [];
   const t = o.type;
   if (t !== "user" && t !== "assistant") return [];
   const c = o.message?.content;
+  if (t === "user" && (o.isMeta === true || o.is_meta === true)
+    && !(Array.isArray(c) && c.some((b: any) => b?.type === "tool_result"))) return [];
   const out: Entry[] = [];
   if (typeof c === "string") {
     if (c.trim() && !(t === "user" && isClaudeNoise(c))) {

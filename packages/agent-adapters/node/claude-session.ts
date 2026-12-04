@@ -50,14 +50,20 @@ export class ClaudeSession implements AgentSession {
   }
   private update(patch: Partial<AgentState>) { this.state = { ...this.state, ...patch }; this.emit({ type: 'state', state: this.state }); }
   async open() {
-    await this.historyStore.open();
-    if (this.options.resume) {
+    const reset = await this.historyStore.open();
+    if (this.options.resume || reset) {
       // SDK resolves the native parent chain. Never select a different/latest
-      // file by directory or rewrite native JSONL to make it fit the UI.
-      for (let offset = 0; ; offset += 256) {
-        const page = await getSessionMessages(this.options.threadId, { dir: this.options.cwd, offset, limit: 256, includeSystemMessages: true });
-        for (const message of page) for (const item of this.projection.message({ ...message, projectionOrigin: 'native_sdk_history' })) await this.historyStore.put(item);
-        if (page.length < 256) break;
+      // file by directory or rewrite native JSONL to make it fit the UI. A
+      // discarded projection is rebuilt from the same native session; if that
+      // session is gone (no resume requested) the read view simply starts empty.
+      try {
+        for (let offset = 0; ; offset += 256) {
+          const page = await getSessionMessages(this.options.threadId, { dir: this.options.cwd, offset, limit: 256, includeSystemMessages: true });
+          for (const message of page) for (const item of this.projection.message({ ...message, projectionOrigin: 'native_sdk_history' })) await this.historyStore.put(item);
+          if (page.length < 256) break;
+        }
+      } catch (error) {
+        if (this.options.resume) throw error;
       }
     }
     const self = this;

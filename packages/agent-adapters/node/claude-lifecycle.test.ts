@@ -24,6 +24,19 @@ test('history pages immutable native IDs and only recovers incomplete derived ta
   await fs.appendFile(file, 'invalid\n');
   await assert.rejects(new ClaudeHistory(file).open(), /损坏/);
 });
+test('an older read-view projection is discarded instead of rendering stale rows', async t => {
+  const root = await fixture(t), file = path.join(root, 'projection');
+  await fs.writeFile(file, JSON.stringify({ projection: 'junction.claude-context/1',
+    item: codexItem({ id: 'stale', type: 'agentMessage', text: 'Base directory for this skill: …' }, 'turn') }) + '\n');
+  const store = new ClaudeHistory(file);
+  assert.equal(await store.open(), true, 'a stale projection is reported for rebuild');
+  assert.equal(store.size, 0, 'no migrated row may keep the old user-role rendering');
+  await store.put(codexItem({ id: 'fresh', type: 'agentMessage', text: 'ok' }, 'turn'));
+  assert.deepEqual((await store.history()).items.map(item => item.id), ['fresh']);
+  await store.close();
+  const reopened = new ClaudeHistory(file);
+  assert.equal(await reopened.open(), false); assert.equal(reopened.size, 1); await reopened.close();
+});
 test('launch binding is exact, serialized, private and aborted attempts never stop another session', async t => {
   const root = await fixture(t);
   const runner = { kind: 'local' as const, dataDir: root, exec: async (file: string): Promise<string> => file === 'which' ? '/fixture/claude' : '2.1.335 (Claude Code)' };
