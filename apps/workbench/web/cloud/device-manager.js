@@ -151,7 +151,11 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
       update.onclick = () => startInstallation(d);
       if (d.release_management && d.online) {
         const manage = document.createElement('button'); manage.type='button'; manage.className='text manage-versions'; manage.textContent='本地版本';
-        manage.onclick = () => { versionsDevice=d; $('versions').hidden=false; $('versions-title').textContent=d.name+' · 本地版本'; void refreshVersions(); };
+        manage.onclick = () => {
+          if(deletingVersion)return;
+          versionsDevice=d; $('versions').hidden=false; $('versions-title').textContent=d.name+' · 本地版本';
+          void refreshVersions(); $('versions').scrollIntoView({block:'nearest',behavior:'instant'});
+        };
         card.querySelector('.device-actions').insertBefore(manage, card.querySelector('.device-unbind'));
       }
       const enter = card.querySelector('a'); enter.dataset.themeLink = '';
@@ -209,6 +213,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     const device=versionsDevice, request=++versionsRequest;
     $('versions-state').textContent='正在检查版本占用…'; $('refresh-versions').disabled=true;
     selectedVersion=null; $('version-confirm').hidden=true;
+    $('versions-list').replaceChildren();
     try {
       const result=await versionApi(device);
       if(request!==versionsRequest || versionsDevice?.id!==device.id)return;
@@ -226,7 +231,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
         const remove=document.createElement('button');remove.type='button';remove.className='text';remove.textContent='删除';remove.disabled=!item.can_delete;
         remove.onclick=()=>{
           selectedVersion={...item,device};$('version-confirm-text').textContent=`删除版本 ${item.id.slice(0,8)}，清理约 ${bytes(item.bytes)}？`;
-          $('version-confirm').hidden=false;$('cancel-delete-version').focus({preventScroll:true});
+          $('version-confirm').hidden=false;$('version-confirm').scrollIntoView({block:'nearest',behavior:'instant'});$('cancel-delete-version').focus({preventScroll:true});
         };
         actions.append(size,remove);row.append(info,actions);return row;
       });
