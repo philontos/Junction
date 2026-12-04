@@ -73,6 +73,28 @@ try {
   await click('.version-row:last-child button');await click('#delete-version');
   await wait("document.querySelectorAll('.version-row').length===2");
   assert.deepEqual(upgrades.deletions,[ids[2],ids[2]],'only explicit retries send another deletion request');
+  assert.equal(await cdp.evaluate("document.querySelector('#cleanup-versions').disabled"),true,'protected versions cannot be bulk-cleaned');
+  const extra=['d','e'].map(c=>({id:c.repeat(64)+'-node137',version:'0.5.0',revision:c.repeat(40),bytes:100*1024**2,installed_at:Date.now()-86400000,reasons:[],tasks:[],processes:[],can_delete:true}));
+  upgrades.versions.push(...extra);await click('#refresh-versions');
+  await wait("document.querySelectorAll('.version-row').length===4 && !document.querySelector('#cleanup-versions').disabled");
+  await click('#cleanup-versions');
+  assert.match(await cdp.evaluate("document.querySelector('#version-confirm').textContent"),/2 个未使用版本.*200 MiB/);
+  assert.equal(upgrades.cleanups?.length || 0,0);
+  await cdp.evaluate("document.querySelector('#delete-version').click();document.querySelector('#delete-version').click();true");
+  await wait("document.querySelector('#cleanup-state').textContent.includes('正在清理')");
+  assert.deepEqual(upgrades.cleanups,[extra.map(item=>item.id)],'the confirmed batch is submitted once');
+  assert.equal(await cdp.evaluate("document.querySelectorAll('.version-row button:not(:disabled)').length"),0);
+  await capture('mobile-batch-progress');
+  await cdp.send('Page.reload');await wait(visible+" && !!document.querySelector('.manage-versions')");
+  await click('.manage-versions');await wait("document.querySelector('#cleanup-state').textContent.includes('正在清理')");
+  assert.equal(upgrades.cleanups.length,1,'refresh recovers progress without replaying the cleanup request');
+  upgrades.versions=upgrades.versions.filter(item=>item.id!==extra[0].id);
+  Object.assign(upgrades.versions.at(-1),{can_delete:false,reasons:['process']});
+  Object.assign(upgrades.cleanup,{status:'complete',processed:2,deleted:1,reclaimed_bytes:100*1024**2,skipped:[{id:extra[1].id,reason:'清理前发现新进程占用，已保留。'}]});
+  await wait("document.querySelector('#cleanup-state').textContent.includes('已清理 1 个版本') && document.querySelectorAll('.version-row').length===3");
+  assert.match(await cdp.evaluate("document.querySelector('#cleanup-state').textContent"),/1 个已跳过/);
+  assert.ok(await cdp.evaluate("(()=>{const state=document.querySelector('#cleanup-state').getBoundingClientRect(),dialog=document.querySelector('.device-manager').getBoundingClientRect();return state.top>=dialog.top && state.bottom<=dialog.bottom;})()"),'completion remains visible after the version list shrinks');
+  await capture('mobile-batch-result');
   // First-time installation uses the same verified path, with no target device.
   await click('#close-setup');upgrades.hideDevices=true;
   await cdp.send('Page.reload');await wait(visible+" && !!document.querySelector('.device-manager .empty')");
@@ -83,5 +105,5 @@ try {
   await click('#check-release');
   await wait(`location.pathname===${JSON.stringify('/workspace/'+test.deviceId+'/')}`);
   assert.deepEqual(browser.errors,[]);
-  console.log(JSON.stringify({guided_upgrade:true,first_install:true,target_version_verified:true,refresh_recovery:true,manual_cleanup:true,mobile_themes:true}));
+  console.log(JSON.stringify({guided_upgrade:true,first_install:true,target_version_verified:true,refresh_recovery:true,manual_cleanup:true,batch_cleanup:true,batch_progress_recovery:true,mobile_themes:true}));
 } finally {await browser.close();await test.close();}

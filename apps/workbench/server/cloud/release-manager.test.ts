@@ -58,3 +58,35 @@ test('cleanup protects current, processes, live task references, rollback and bo
   assert.ok((await fs.stat(path.join(home,'releases',ids[0]))).isDirectory());
   assert.ok((await fs.stat(data)).isDirectory());
 });
+
+test('batch cleanup keeps progress on the node, rechecks each confirmed release and skips new references',async t=>{
+  const home=await fs.mkdtemp(path.join(os.tmpdir(),'junction-batch-cleanup-'));
+  t.after(()=>fs.rm(home,{recursive:true,force:true}));
+  const ids='abcd'.split('').map(c=>c.repeat(64)+'-node137');
+  for(const id of ids){
+    const directory=path.join(home,'releases',id);
+    await fs.mkdir(path.join(directory,'apps/workbench'),{recursive:true});
+    await fs.utimes(directory,new Date(0),new Date(0));
+  }
+  const manager=new ReleaseManager({nodeHome:home,currentRoot:path.join(home,'releases',ids[0],'apps/workbench'),dataDir:path.join(home,'data'),
+    serviceFile:path.join(home,'fixture.service'),tasks:()=>[],run:async(command,args)=>{
+      if(command==='ps'){
+        const removed=await fs.access(path.join(home,'releases',ids[1])).then(()=>false,()=>true);
+        return removed ? '20 node '+path.join(home,'releases',ids[2],'server/index.ts') : '';
+      }
+      if(command==='tmux')return '';
+      return args.slice(1).map(file=>'1024\t'+file).join('\n');
+    }});
+  assert.throws(()=>manager.startCleanup(['../data']),/有效/);
+  const job=manager.startCleanup([ids[1],ids[2],ids[1]]);
+  assert.equal(job.total,2);
+  assert.throws(()=>manager.startCleanup([ids[3]]),/正在清理/);
+  await assert.rejects(manager.remove(ids[3]),/批量清理/);
+  for(let i=0;i<1000 && manager.cleanupStatus()?.status==='running';i++)await new Promise(resolve=>setTimeout(resolve,5));
+  const done=manager.cleanupStatus()!;
+  assert.equal(done.id,job.id);assert.equal(done.status,'complete');assert.equal(done.processed,2);
+  assert.equal(done.deleted,1);assert.equal(done.reclaimed_bytes,1048576);
+  assert.deepEqual(done.skipped.map(item=>item.id),[ids[2]]);
+  for(const id of [ids[0],ids[2],ids[3]])assert.ok((await fs.stat(path.join(home,'releases',id))).isDirectory());
+  assert.equal((await manager.list()).cleanup?.id,job.id,'opening a fresh view recovers the node job');
+});

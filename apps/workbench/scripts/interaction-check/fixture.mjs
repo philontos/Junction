@@ -97,7 +97,13 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
         res.json({code:'a'.repeat(24),origin:fixtureOrigin,installation_id:'b'.repeat(64),target:upgrades.target});
       });
       app.get('/hub/installations/:id',(_req,res)=>res.json({...upgrades.record,target:upgrades.target}));
-      app.get('/api/system/releases',(_req,res)=>res.json({items:upgrades.versions,complete:true,checked_at:Date.now()}));
+      app.get('/api/system/releases',(_req,res)=>res.json({items:upgrades.versions,complete:true,checked_at:Date.now(),cleanup:upgrades.cleanup || null}));
+      app.get('/api/system/releases/cleanup',(_req,res)=>res.json({cleanup:upgrades.cleanup || null}));
+      app.post('/api/system/releases/cleanup',express.json(),(req,res)=>{
+        (upgrades.cleanups ||= []).push(req.body.ids);
+        upgrades.cleanup={id:'fixture-cleanup',status:'running',total:req.body.ids.length,processed:0,deleted:0,reclaimed_bytes:0,skipped:[]};
+        res.status(202).json({cleanup:upgrades.cleanup});
+      });
       app.delete('/api/system/releases/:id',(req,res)=>{
         upgrades.deletions.push(req.params.id);
         if(upgrades.refuseDelete)return res.status(409).json({error:'此版本正在被任务使用，无法删除。'});

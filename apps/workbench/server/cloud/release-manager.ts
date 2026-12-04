@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { SessionRelease } from './release-usage.js';
 
 const execute = promisify(execFile);
@@ -19,14 +19,40 @@ export interface ReleaseManagerOptions {
   now?: () => number;
   serviceFile?: string;
 }
+export interface ReleaseCleanup {
+  id:string; status:'running'|'complete'; total:number; processed:number; deleted:number; reclaimed_bytes:number;
+  skipped:{id:string;reason:string}[]; started_at:number; finished_at?:number;
+}
 const inside = (parent: string, file: string) => file === parent || file.startsWith(parent + path.sep);
 const runCommand = async (command: string, args: string[]) => (await execute(command,args,{ timeout:10000, maxBuffer:8*1024*1024 })).stdout;
 
 export class ReleaseManager {
   private deleting = false;
+  private cleanupJob:ReleaseCleanup|null = null;
   constructor(private readonly options: ReleaseManagerOptions) {}
 
-  list() { return this.inspect(false); }
+  async list() { return {...await this.inspect(false),cleanup:this.cleanupStatus()}; }
+  cleanupStatus() { return this.cleanupJob ? structuredClone(this.cleanupJob) : null; }
+  startCleanup(ids:unknown) {
+    if(!Array.isArray(ids) || !ids.length || ids.length>500 || ids.some(id=>typeof id!=='string' || !releaseName.test(id)))throw Error('请选择有效的待清理版本。');
+    if(this.deleting || this.cleanupJob?.status==='running')throw Error('已有版本正在清理，请等待完成。');
+    const selected=[...new Set(ids)] as string[];
+    const job:ReleaseCleanup={id:randomUUID(),status:'running',total:selected.length,processed:0,deleted:0,reclaimed_bytes:0,
+      skipped:[],started_at:Date.now()};
+    this.cleanupJob=job;
+    // The job lives on the node, so closing or refreshing the page does not
+    // cancel or replay deletions. Only the explicitly confirmed IDs are used.
+    void (async()=>{
+      try {
+        for(const id of selected) {
+          try { const result=await this.removeRelease(id);job.deleted++;job.reclaimed_bytes+=result.bytes || 0; }
+          catch(error:any) { job.skipped.push({id,reason:String(error?.message || error)}); }
+          job.processed++;
+        }
+      } finally { job.status='complete';job.finished_at=Date.now(); }
+    })();
+    return this.cleanupStatus()!;
+  }
 
   private async inspect(ownInstallLock: boolean): Promise<{ items: ReleaseEntry[]; checked_at: number; complete: boolean }> {
     const { nodeHome, currentRoot, dataDir } = this.options;
@@ -133,6 +159,11 @@ export class ReleaseManager {
   }
 
   async remove(id: string) {
+    if(this.cleanupJob?.status==='running')throw Error('批量清理正在进行，请等待完成。');
+    return this.removeRelease(id);
+  }
+
+  private async removeRelease(id:string) {
     if (!releaseName.test(id)) throw Error('版本标识无效。');
     if (this.deleting) throw Error('另一个版本正在清理，请稍后重试。');
     this.deleting=true;
