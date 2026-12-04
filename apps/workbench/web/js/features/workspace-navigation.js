@@ -35,7 +35,7 @@ export function initWorkspaceNavigation(hooks) {
       for (const [link, key] of [[workLink, 'workbench'], [contextLink, 'contexts']]) {
         if (key === view) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
       }
-      document.title = (view === 'contexts' ? 'Context' : I18N.t('workspace.home')) + ' · Junction';
+      document.title = (device ? device.dataset.deviceName + ' · ' : '') + (view === 'contexts' ? 'Context' : I18N.t('workspace.home')) + ' · Junction';
       // No fade-to-empty animation on navigation. Only new data/cards fade in.
       if (view === 'workbench') window.dispatchEvent(new Event('resize'));
       hooks.onView?.(view);

@@ -18,21 +18,21 @@ class Cdp {
     });
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, sessionId) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
+      this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   }
 
-  async evaluate(expression) {
+  async evaluate(expression, sessionId) {
     const result = await this.send("Runtime.evaluate", {
       expression,
       awaitPromise: true,
       returnByValue: true,
       userGesture: true,
-    });
+    }, sessionId);
     if (result.exceptionDetails) {
       throw new Error(result.exceptionDetails.exception?.description || "browser evaluation failed");
     }

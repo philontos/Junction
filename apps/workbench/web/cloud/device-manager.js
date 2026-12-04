@@ -1,5 +1,5 @@
 import { installationView } from './install-progress.js';
-import { devicePath, forgetLocalDevice, legacyLocalWorkspaceEnabled } from './device-routing.js';
+import { devicePath, forgetLocalDevice, legacyLocalWorkspaceEnabled, configureDeviceLink, preferredDevice } from './device-routing.js';
 import { discoverLocalDevice } from './local-discovery.js';
 import { reconcileChildren } from '../js/core/keyed-list.js';
 import { withContext } from './context-link.js';
@@ -122,8 +122,9 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
       const enter = card.querySelector('a'); enter.dataset.themeLink = '';
       if (d.online) {
         enter.href = withContext(devicePath(d.id, currentUser), reference());
+        configureDeviceLink(enter, d.id, document.getElementById('cloud-device-switcher')?.dataset.deviceId || preferredDevice(items, currentUser)?.id);
         if (reference()) enter.textContent = '在此设备继续';
-        enter.onclick = event => { if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); openDevice(enter.getAttribute('href'), d.id); };
+        enter.onclick = event => { if (enter.target === '_blank' || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); openDevice(enter.getAttribute('href'), d.id); };
       }
       else { enter.setAttribute('aria-disabled', 'true'); enter.textContent = '设备离线'; }
       card.querySelector('button').onclick = async () => {
