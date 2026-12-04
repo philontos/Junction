@@ -42,6 +42,7 @@ test('guided upgrades pin owner, device and release and complete only after that
   assert.equal((await native('/hub/installations/claim',{...claim,instance_id:'bbbbbbbb'})).status,409);
   const accepted=await (await native('/hub/installations/claim',claim)).json() as any;
   assert.equal(accepted.bundle_hash,target.bundle_hash);
+  assert.equal(accepted.target.device_id,device.device_id);
   assert.ok(accepted.expires>Date.now()+23*3600000);
   assert.equal((await (await native('/hub/installations/claim',claim)).json() as any).expires,accepted.expires);
   publish({...target,revision:'c'.repeat(40),bundle_hash:'d'.repeat(64)});
@@ -59,6 +60,7 @@ test('guided upgrades pin owner, device and release and complete only after that
   assert.equal(record.release_verified,true);assert.equal(record.device_id,device.device_id);
   const directory=await (await request('/hub/devices',alice.token)).json() as any;
   assert.equal(directory.items.find((d:any)=>d.id===device.device_id).release.bundle_hash,target.bundle_hash);
+  assert.equal(directory.items.find((d:any)=>d.id===device.device_id).automatic_upgrade,true);
   assert.equal(directory.latest_release.bundle_hash,'d'.repeat(64));
   assert.equal(gateway.store.deviceByToken(device.device_token)?.id,device.device_id);
   assert.equal((await request('/hub/installations/'+pairing.installation_id,bob.token)).status,404);

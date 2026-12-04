@@ -184,6 +184,16 @@ test('a package manager reporting success is insufficient when the binary still 
   assert.notEqual(result.status,0);assert.match(result.stderr,/安装后仍无法运行/);
 });
 
+test('unattended upgrades stop with a manual handoff instead of opening system installers or prompting for passwords',t=>{
+  const dir=temp(t),bin=path.join(dir,'bin');fs.mkdirSync(bin);
+  executable(path.join(bin,'tmux'),'exit 1');
+  executable(path.join(bin,'apt-get'),'echo unexpected-system-change;exit 99');
+  const result=shell(dir,'install_linux_tools',{PATH:bin+':'+process.env.PATH,SWITCHYARD_UNATTENDED:'1'});
+  assert.notEqual(result.status,0);assert.match(result.stderr,/终端升级/);assert.doesNotMatch(result.stdout,/unexpected/);
+  const mac=shell(dir,'clt_ok() { return 1; }; install_mac_tools',{SWITCHYARD_UNATTENDED:'1'});
+  assert.notEqual(mac.status,0);assert.match(mac.stderr,/终端升级/);
+});
+
 test('macOS waits for the system tools, installs only missing formulae and verifies on retry',t=>{
   const dir=temp(t),bin=path.join(dir,'bin');fs.mkdirSync(bin);
   for(const tool of ['git','tmux','zsh','python3','make','c++'])executable(path.join(bin,tool),`[ -f "$MOCK_DIR/${tool}" ]`);

@@ -10,7 +10,7 @@ import { isLocalWorkspaceOrigin } from '../../../packages/node-transport/local-a
 import { nodeRelease, type NodeRelease } from '../../../packages/node-transport/release.js';
 
 interface Pending { device: string; resolve: (stream: Duplex) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
-interface Control { ws: WebSocket; alive: boolean; streams: Set<WebSocket>; pending: Set<string>; local: boolean; localOrigin?: string; release?: NodeRelease; releaseManagement?: boolean }
+interface Control { ws: WebSocket; alive: boolean; streams: Set<WebSocket>; pending: Set<string>; local: boolean; localOrigin?: string; release?: NodeRelease; releaseManagement?: boolean; automaticUpgrade?:boolean }
 interface Access { device: string; resolve: (result: LocalAccessResult) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
 export class TunnelBroker {
   readonly nodes = new Map<string, Control>();
@@ -45,6 +45,7 @@ export class TunnelBroker {
         const release = message.features.includes('node-release/1') ? nodeRelease(message.release) : null;
         node.release = release || undefined;
         node.releaseManagement = !!release && message.features.includes('node-releases/1');
+        node.automaticUpgrade = !!release && message.features.includes('node-upgrade/1');
         if (release) this.onRelease(id, release);
         return;
       }
@@ -59,7 +60,7 @@ export class TunnelBroker {
         request.resolve({ url: url.href, expires_in: 60 });
       } catch { request.reject(new CloudError(502, '本机工作台返回了无效的地址。')); }
     });
-    ws.send(JSON.stringify({ type: 'ready', protocol: 'switchyard-tunnel/1', capabilities: ['local-workspace/1', 'node-release/1', 'node-releases/1'] }));
+    ws.send(JSON.stringify({ type: 'ready', protocol: 'switchyard-tunnel/1', capabilities: ['local-workspace/1', 'node-release/1', 'node-releases/1', 'node-upgrade/1'] }));
   }
   disconnect(id: string) {
     const node = this.nodes.get(id); if (!node) return;

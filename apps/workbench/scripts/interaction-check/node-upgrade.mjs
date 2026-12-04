@@ -95,6 +95,42 @@ try {
   assert.match(await cdp.evaluate("document.querySelector('#cleanup-state').textContent"),/1 个已跳过/);
   assert.ok(await cdp.evaluate("(()=>{const state=document.querySelector('#cleanup-state').getBoundingClientRect(),dialog=document.querySelector('.device-manager').getBoundingClientRect();return state.top>=dialog.top && state.bottom<=dialog.bottom;})()"),'completion remains visible after the version list shrinks');
   await capture('mobile-batch-result');
+  // Supported online nodes get a direct action; command handoff stays available.
+  await click('#close-versions');await click('#close-setup');
+  upgrades.automatic=true;upgrades.current={...latest,revision:'c'.repeat(40)};
+  await click('#check-release');await wait("document.querySelector('.device-update').textContent==='一键升级'");
+  await cdp.evaluate("document.querySelector('.device-update').click();document.querySelector('.device-update').click();true");
+  await wait("document.querySelector('#setup-status').textContent.includes('正在升级')");
+  assert.equal(upgrades.upgradeRequests.length,1);
+  assert.equal(await cdp.evaluate("document.querySelector('#command').parentElement.hidden"),true);
+  await cdp.send('Page.reload');await wait(visible+" && document.querySelector('#setup-status').textContent.includes('正在升级')");
+  assert.equal(upgrades.upgradeRequests.length,1,'refresh never repeats an automatic upgrade');
+  assert.ok(!(await cdp.evaluate('JSON.stringify(sessionStorage)')).includes('a'.repeat(24)));
+  await capture('mobile-one-click-progress');
+  Object.assign(upgrades.record,{status:'succeeded',step:'complete',release_verified:false});
+  await click('#check-install');await wait("document.querySelector('#setup-status').textContent.includes('等待目标版本')");
+  upgrades.current=latest;upgrades.record.release_verified=true;
+  await click('#check-install');await wait("document.querySelector('#setup-status').textContent.includes('升级完成')");
+  await click('#close-setup');upgrades.latest={...latest,revision:'f'.repeat(40),bundle_hash:'f'.repeat(64)};
+  await click('#check-release');await wait("document.querySelector('.device-update').textContent==='一键升级'");
+  await click('.device-update');await wait("document.querySelector('#setup-status').textContent.includes('正在升级')");
+  const pairedBeforeHandoff=upgrades.requests.length;
+  Object.assign(upgrades.upgradeReceipt,{state:'failed',issue:'tools'});upgrades.record.step='tools';
+  await click('#check-install');await wait("document.querySelector('#setup-detail').textContent.includes('需要在本机')");
+  await capture('mobile-one-click-handoff');
+  await click('#manual-upgrade');await wait("!document.querySelector('#command').parentElement.hidden");
+  assert.equal(upgrades.requests.length,pairedBeforeHandoff,'handoff reuses the pinned command while it remains available');
+  assert.equal(upgrades.upgradeRequests.length,2);
+  Object.assign(upgrades.record,{status:'succeeded',step:'complete',release_verified:true});upgrades.current=upgrades.latest;
+  await click('#check-release');await wait("document.querySelector('#setup-status').textContent.includes('升级完成')");
+  await click('#close-setup');upgrades.latest={...latest,revision:'9'.repeat(40),bundle_hash:'9'.repeat(64)};
+  upgrades.dropUpgradeResponse=true;
+  await click('#check-release');await wait("document.querySelector('.device-update').textContent==='一键升级'");
+  await click('.device-update');await wait("document.querySelector('#setup-status').textContent.includes('正在升级')");
+  const posted=upgrades.upgradePosts;
+  await click('#check-install');assert.equal(upgrades.upgradeRequests.length,3,'transport retries recover the same operation');
+  assert.equal(upgrades.upgradePosts,posted,'checking progress never submits another upgrade');
+  upgrades.dropUpgradeResponse=false;
   // First-time installation uses the same verified path, with no target device.
   await click('#close-setup');upgrades.hideDevices=true;
   await cdp.send('Page.reload');await wait(visible+" && !!document.querySelector('.device-manager .empty')");
@@ -105,5 +141,5 @@ try {
   await click('#check-release');
   await wait(`location.pathname===${JSON.stringify('/workspace/'+test.deviceId+'/')}`);
   assert.deepEqual(browser.errors,[]);
-  console.log(JSON.stringify({guided_upgrade:true,first_install:true,target_version_verified:true,refresh_recovery:true,manual_cleanup:true,batch_cleanup:true,batch_progress_recovery:true,mobile_themes:true}));
+  console.log(JSON.stringify({guided_upgrade:true,one_click_upgrade:true,manual_handoff:true,no_duplicate_upgrade:true,first_install:true,target_version_verified:true,refresh_recovery:true,manual_cleanup:true,batch_cleanup:true,batch_progress_recovery:true,mobile_themes:true}));
 } finally {await browser.close();await test.close();}

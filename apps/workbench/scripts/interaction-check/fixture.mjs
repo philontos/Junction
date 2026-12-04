@@ -88,15 +88,28 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
     });
     app.get(portal ? ['/', '/contexts', '/workbench', '/devices'] : '/contexts', (_req,res) => res.sendFile(path.join(webRoot, 'cloud/index.html')));
     if (installation) app.get('/hub/installations/:id', (req,res) => res.json({ ...installation, id:req.params.id, device_id:deviceId, online:true }));
-    app.get('/hub/devices', (_req,res) => res.json({ items: (upgrades?.hideDevices ? [] : devices).map((d,i) => ({ ...d, ...(upgrades && !i ? {release:upgrades.current,release_management:!!upgrades.current} : {}), ...(portal && !i ? { local_origin: fixtureOrigin } : {}) })),...(upgrades ? {latest_release:upgrades.latest} : {}) }));
+    app.get('/hub/devices', (_req,res) => res.json({ items: (upgrades?.hideDevices ? [] : devices).map((d,i) => ({ ...d, ...(upgrades && !i ? {release:upgrades.current,release_management:!!upgrades.current,automatic_upgrade:!!upgrades.automatic} : {}), ...(portal && !i ? { local_origin: fixtureOrigin } : {}) })),...(upgrades ? {latest_release:upgrades.latest} : {}) }));
     if(upgrades) {
       app.post('/hub/pairings',express.json(),(req,res)=>{
         upgrades.requests.push(req.body);
+        upgrades.upgradeReceipt=null;
         upgrades.target={...upgrades.latest,device_id:req.body.device_id || null};
         upgrades.record={status:'pending',step:'check',issue:'none',online:true,expires:Date.now()+600000,updated_at:Date.now(),device_id:deviceId,device_name:devices[0].name};
         res.json({code:'a'.repeat(24),origin:fixtureOrigin,installation_id:'b'.repeat(64),target:upgrades.target});
       });
       app.get('/hub/installations/:id',(_req,res)=>res.json({...upgrades.record,target:upgrades.target}));
+      app.get('/api/system/upgrade',(_req,res)=>res.json({upgrade:upgrades.upgradeReceipt || null}));
+      app.post('/api/system/upgrade',express.json(),(req,res)=>{
+        upgrades.upgradePosts=(upgrades.upgradePosts || 0)+1;
+        if(upgrades.refuseUpgrade)return res.status(409).json({error:'此设备正在清理版本，请稍后再升级。'});
+        if(!upgrades.upgradeReceipt){
+          (upgrades.upgradeRequests ||= []).push(req.body);
+          Object.assign(upgrades.record,{status:'running',step:'download'});
+          upgrades.upgradeReceipt={installation_id:'b'.repeat(64),state:'running',issue:'none'};
+        }
+        if(upgrades.dropUpgradeResponse){req.socket.destroy();return;}
+        res.status(202).json({accepted:true,installation_id:'b'.repeat(64)});
+      });
       app.get('/api/system/releases',(_req,res)=>res.json({items:upgrades.versions,complete:true,checked_at:Date.now(),cleanup:upgrades.cleanup || null}));
       app.get('/api/system/releases/cleanup',(_req,res)=>res.json({cleanup:upgrades.cleanup || null}));
       app.post('/api/system/releases/cleanup',express.json(),(req,res)=>{

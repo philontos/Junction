@@ -91,6 +91,7 @@ import {
 } from "../onboarding/status.js";
 import { setKeepAwake } from "../onboarding/power.js";
 import { ReleaseManager } from '../cloud/release-manager.js';
+import { WebUpgrade } from '../cloud/web-upgrade.js';
 
 function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
@@ -221,6 +222,15 @@ function sendReferenceFailure(req: Request, res: Response, result: Exclude<AddTa
 
 export function registerRoutes(app: Express) {
 // ---------- system ----------
+const webUpgrade=new WebUpgrade({nodeHome:path.resolve(DATA_DIR,'../..'),root:ROOT});
+app.get('/api/system/upgrade',async(_req,res)=>{
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'请使用云端节点升级引导。'});
+  try{res.json({upgrade:await webUpgrade.status()});}catch{res.status(503).json({error:'无法检查本机升级状态，请稍后重试。'});}
+});
+app.post('/api/system/upgrade',async(req,res)=>{
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'请使用云端节点升级引导。'});
+  try{res.status(202).json(await webUpgrade.start(req.body?.code));}catch(error:any){res.status(409).json({error:error.message});}
+});
 const releases = new ReleaseManager({ nodeHome:path.resolve(DATA_DIR,'../..'), currentRoot:ROOT, dataDir:DATA_DIR,
   tasks:() => listOwnedTasks(db).map(task => ({ id:task.id, session:task.session, title:task.title })) });
 app.get('/api/system/releases', async (_req,res) => {
