@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { createGateway } from './gateway.js';
+import { startNodeTunnel } from './node.js';
+import type { NodeRelease } from '../../../../packages/node-transport/release.js';
+
+const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+async function until(check:()=>boolean) { for(let i=0;i<100;i++){if(check())return;await pause(20);}throw Error('Timed out'); }
+
+test('guided upgrades pin owner, device and release and complete only after that artifact reconnects', {timeout:15000}, async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'junction-upgrade-test-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const downloads=path.join(dir,'downloads');fs.mkdirSync(path.join(downloads,'bundles'),{recursive:true});
+  const target:NodeRelease={revision:'a'.repeat(40),version:'0.5.0',bundle_hash:'b'.repeat(64)};
+  const publish=(release:NodeRelease)=>{
+    fs.writeFileSync(path.join(downloads,'bundles',release.bundle_hash+'.tar.gz'),'synthetic bundle');
+    fs.writeFileSync(path.join(downloads,'release.json'),JSON.stringify({schema_version:'junction.release/1',dirty:false,...release,artifacts:{node:release.bundle_hash}}));
+  };
+  publish(target);
+  const origin='http://127.0.0.1';
+  const gateway=createGateway({root:path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..'),data:path.join(dir,'db'),origin,junctionPort:1,bundle:path.join(downloads,'node.tar.gz')});
+  gateway.server.listen(0,'127.0.0.1');await once(gateway.server,'listening');
+  t.after(()=>gateway.close());
+  const url=origin+':'+(gateway.server.address() as any).port;
+  const alice=gateway.store.activate(gateway.store.activation('alice','/unused'),'long-test-password');
+  const bob=gateway.store.activate(gateway.store.activation('bob','/unused'),'long-other-password');
+  const device=gateway.store.enroll(gateway.store.pair('alice'),'aaaaaaaa','Laptop');
+  const another=gateway.store.enroll(gateway.store.pair('alice'),'bbbbbbbb','Other');
+  const request=(route:string,session:string,body?:object,csrf=true)=>fetch(url+route,{method:body?'POST':'GET',headers:{Cookie:'sw_session='+session,...(csrf?{Origin:origin}:{}),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const native=(route:string,body:object,token=device.device_token)=>fetch(url+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await request('/hub/pairings',bob.token,{device_id:device.device_id})).status,404);
+  assert.equal((await request('/hub/pairings',alice.token,{device_id:device.device_id},false)).status,403);
+  const pairing=await (await request('/hub/pairings',alice.token,{device_id:device.device_id})).json() as any;
+  assert.equal(pairing.target.bundle_hash,target.bundle_hash);
+  const claim={code:pairing.code,instance_id:'aaaaaaaa'};
+  assert.equal((await native('/hub/installations/claim',claim,another.device_token)).status,403);
+  assert.equal((await native('/hub/installations/claim',{...claim,instance_id:'bbbbbbbb'})).status,409);
+  const accepted=await (await native('/hub/installations/claim',claim)).json() as any;
+  assert.equal(accepted.bundle_hash,target.bundle_hash);
+  assert.ok(accepted.expires>Date.now()+23*3600000);
+  assert.equal((await (await native('/hub/installations/claim',claim)).json() as any).expires,accepted.expires);
+  publish({...target,revision:'c'.repeat(40),bundle_hash:'d'.repeat(64)});
+  assert.equal((await (await native('/hub/installations/claim',claim)).json() as any).bundle_hash,target.bundle_hash,'a new publication cannot change an in-progress upgrade');
+  let tunnel=startNodeTunnel(url,device.device_token,1);
+  t.after(()=>tunnel.close());
+  await until(()=>gateway.broker.nodes.has(device.device_id));
+  const complete={...claim,step:'complete',status:'succeeded',issue:'none'};
+  assert.equal((await native('/hub/installations/progress',complete)).status,409,'an old online node is insufficient');
+  tunnel.close();await until(()=>!gateway.broker.nodes.has(device.device_id));
+  tunnel=startNodeTunnel(url,device.device_token,1,()=>{},undefined,undefined,'',target);
+  await until(()=>gateway.broker.nodes.get(device.device_id)?.release?.bundle_hash===target.bundle_hash);
+  assert.equal((await native('/hub/installations/progress',complete)).status,200);
+  const record=await (await request('/hub/installations/'+pairing.installation_id,alice.token)).json() as any;
+  assert.equal(record.release_verified,true);assert.equal(record.device_id,device.device_id);
+  const directory=await (await request('/hub/devices',alice.token)).json() as any;
+  assert.equal(directory.items.find((d:any)=>d.id===device.device_id).release.bundle_hash,target.bundle_hash);
+  assert.equal(directory.latest_release.bundle_hash,'d'.repeat(64));
+  assert.equal(gateway.store.deviceByToken(device.device_token)?.id,device.device_id);
+  assert.equal((await request('/hub/installations/'+pairing.installation_id,bob.token)).status,404);
+});

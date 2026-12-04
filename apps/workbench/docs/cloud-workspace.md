@@ -47,7 +47,7 @@ PC 在设备菜单或设备管理中选择另一台在线设备，会用浏览�
 - 网关检查用户、设备归属和请求来源；网页登录凭据不传到节点。节点令牌只适用于网关，Junction 的用户令牌留在云端。
 - 默认所有设备的请求和终端内容均由网关转发，连接采用 TLS。只有主动分享的 Context 由 Junction 持久化，网关不存终端正文。
 - 断线显示离线并自动重连，不重放失败的任务创建请求。本机 tmux 任务继续保留。机器关机后，任务执行也会停止。
-- 第一版支持 macOS、Linux 节点；macOS 已有实际安装链路。Windows 安装器、自动升级和团队共享设备暂不包含。
+- 第一版支持 macOS、Linux 节点；macOS 已有实际安装链路。Windows 安装器、无人值守自动升级和团队共享设备暂不包含。首装与升级使用网页引导，见下文。
 
 ## 注册与身份
 
@@ -81,6 +81,10 @@ node --import tsx server/cloud/admin.ts reset-password USER /private/output-file
 
 安装器从同一 HTTPS 服务下载发布包、校验 SHA-256，使用锁定依赖安装；在 `~/.switchyard/cloud/<服务地址哈希>/` 保存独立配置、数据、日志和版本。macOS 使用独立 LaunchAgent，Linux 使用用户级 systemd。不会改动其他 Switchyard 实例。
 
+设备管理会对照云端正式版本显示升级入口，无法上报版本的旧节点会显示「旧节点」。点击「升级引导」生成固定到该设备和发布摘要的安装命令；网页持续显示阶段，只有目标版本实际连接成功才确认完成。新版本安装到独立目录，后台服务切换到新目录；运行中的任务继续使用原进程，新建及停止后恢复的任务使用新版本。启动失败时尝试恢复并验证原服务。账号换绑只复用已有安装，不宣称已升级。
+
+新版在线节点提供「本地版本」入口，列出每个程序版本的磁盘占用、运行任务及保留原因。自动检测后，用户可以手动确认删除未使用的旧版本；删除前再次检查，并与安装器共用互斥锁。当前、回滚、任务/进程引用、被借用的依赖、近期安装或无法核实的版本不能删除；历史上没有安装标记的目录，在超过一小时且确认无人使用后也可清理。此操作保留任务、工作区和用户数据。
+
 `install/cache/` 保留已下载文件和可续传的 `.part` 文件，`install/state` 记录最近阶段，`install/install.log` 是本地详细日志。重试始终重新检查工具、文件摘要及组件运行结果，不仅依赖“已完成”标记；组件安装失败会保留源码和 npm 下载缓存。并发安装由本机进程锁阻止。原生组件按发布摘要和 Node ABI 分目录，运行中的旧版本不会原地覆盖。数据库实际查询、PTY 子进程启动、本机 HTTP 服务和云端在线状态均通过后，才显示安装成功。
 
 设备凭证在请求绑定前保存到权限 0600 的临时文件；若服务端已绑定但响应丢失，重试可用同一凭证恢复设备身份。安装成功后清理临时凭证文件。重新安装同一实例保留原设备身份与任务。
@@ -100,7 +104,8 @@ node --import tsx server/cloud/admin.ts reset-password USER /private/output-file
 | `/srv/switchyard-cloud/data/user-credentials` | 自助注册用户的独立 Junction 凭证，0600 |
 | `/srv/switchyard-cloud/credentials` | 每个用户的 Junction 令牌，0600 |
 | `/srv/switchyard-cloud/downloads/node.tar.gz` | 与 `.sha256` 成对发布的节点安装包 |
-| `/srv/switchyard-cloud/downloads/bundles/<sha256>.tar.gz` | 不可变安装包，先上传并校验，再更新当前 `.sha256` 指针 |
+| `/srv/switchyard-cloud/downloads/release.json` | 原子更新的正式版本指针，包含源提交和归档摘要 |
+| `/srv/switchyard-cloud/downloads/bundles/<sha256>.tar.gz` | 不可变安装包；Web 验证成功后公开对应版本指针 |
 | `/srv/switchyard-cloud/acme` | HTTP-01 验证目录 |
 | `/etc/switchyard-cloud/gateway.env` | 网关配置，0600 |
 
@@ -128,6 +133,8 @@ node --import tsx server/cloud/admin.ts activate USER /srv/switchyard-cloud/cred
 输出文件是一次性设置码，24 小时有效。通过私密渠道交付 `https://<地址>/#setup=<设置码>`；用户设置自己的密码。设置码只存于 URL fragment，页面读取后立即清除，不出现在 HTTP 请求或访问日志里。再次激活会撤销旧网页登录会话，已绑定设备仍保留。
 
 首次部署应验证：网页登录、设备安装、任务创建、终端输入输出、Context 分享/接续、离线重连和解绑。健康检查：`GET /healthz`。网关数据和 Junction 数据分别备份；模板提供每日网关备份，同时保存其用户令牌。备份包含私密凭据，应定期复制到受控的另一台机器并验证恢复。证书短期有效，续期失败需要及时处理。
+
+后续升级统一使用[正式发布命令](../../../deploy/README.md#正式发布与节点升级)，使云端 Web、下载清单和节点安装包来自同一干净主分支提交。`GET /downloads/release.json` 返回当前公开版本；`GET /healthz` 的 `revision` 返回实际运行的 Web 提交。新增版本与安装目标表保持 schema 3 的原身份结构，允许回滚网关程序。
 
 ## 协议与验证
 

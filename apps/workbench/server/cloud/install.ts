@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { requestGateway } from './install-network.js';
+import { activateService, ActivationError } from './node-service.js';
 
 const [origin, directory] = process.argv.slice(2);
 if (!origin || new URL(origin).protocol !== 'https:' || !directory || !path.isAbsolute(directory)) throw new Error('Invalid installation target');
@@ -26,7 +27,10 @@ const identityFile = path.join(dir, 'data/controller-id');
 let instance: string;
 if (fs.existsSync(identityFile)) instance = fs.readFileSync(identityFile,'utf8').trim();
 else { instance = crypto.randomBytes(4).toString('hex'); save(identityFile,instance+'\n'); }
-const claim=await requestGateway(origin,'/hub/installations/claim',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,instance_id:instance})});
+const credentialFile=path.join(dir,'device.token');
+const credential=fs.existsSync(credentialFile) ? fs.readFileSync(credentialFile,'utf8').trim() : '';
+const claim=await requestGateway(origin,'/hub/installations/claim',{method:'POST',headers:{'Content-Type':'application/json',
+  ...(/^[A-Za-z0-9_-]{43}$/.test(credential) ? {Authorization:'Bearer '+credential} : {})},body:JSON.stringify({code,instance_id:instance})});
 if(!claim.ok)throw new Error((await claim.json() as any).error || '安装码无效，请在网页重新生成命令。');
 let config: any;
 async function identity(token:string) {
@@ -88,51 +92,66 @@ const id=crypto.createHash('sha256').update(origin).digest('hex').slice(0,16);
 const label='app.switchyard.node.'+id;
 const runtimePath=[path.dirname(process.execPath),path.join(os.homedir(),'.local/bin'),path.join(os.homedir(),'.kimi-code/bin'),'/opt/homebrew/bin','/usr/local/bin',process.env.PATH || '/usr/bin:/bin'].join(':');
 console.log('  启动后台节点…');
-const startTime=Date.now();
+let previousRoot='';
+try { previousRoot=JSON.parse(fs.readFileSync(path.join(dir,'runtime.json'),'utf8')).root || ''; } catch {}
+if(previousRoot.startsWith(path.join(dir,'releases')+path.sep) && previousRoot!==root) {
+  save(path.join(dir,'rollback-release.json'),JSON.stringify({root:previousRoot,recorded_at:Date.now()})+'\n');
+}
+let serviceFile='', serviceContent='';
+const restart=async()=>{
+  if(process.platform==='darwin') {
+    const domain='gui/'+process.getuid!();
+    run('launchctl',['bootout',domain+'/'+label],true);
+    let failure='';
+    for(let attempt=0;attempt<20;attempt++) {
+      const result=spawnSync('launchctl',['bootstrap',domain,serviceFile],{encoding:'utf8'});
+      if(!result.error && result.status===0){failure='';break;}
+      failure=result.stderr || result.error?.message || 'unknown launchctl error';
+      await new Promise(resolve=>setTimeout(resolve,300));
+    }
+    if(failure)throw new Error('无法启动本机节点：'+failure);
+  } else {
+    run('systemctl',['--user','daemon-reload']);run('systemctl',['--user','enable',label+'.service']);run('systemctl',['--user','restart',label+'.service']);
+  }
+};
 if (process.platform === 'darwin') {
-  const file=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
-  fs.mkdirSync(path.dirname(file),{recursive:true});
+  serviceFile=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
   const args=[process.execPath,'--import','tsx',path.join(root,'server/cloud/node.ts'),configFile];
-  save(file,`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
+  serviceContent=`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
 <key>Label</key><string>${label}</string><key>ProgramArguments</key><array>${args.map(a=>'<string>'+xml(a)+'</string>').join('')}</array>
 <key>WorkingDirectory</key><string>${xml(root)}</string><key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(runtimePath)}</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>15</integer><key>Umask</key><integer>63</integer><key>AbandonProcessGroup</key><true/>
 <key>StandardOutPath</key><string>${xml(path.join(dir,'node.log'))}</string><key>StandardErrorPath</key><string>${xml(path.join(dir,'node.log'))}</string>
-</dict></plist>`);
-  const domain='gui/'+process.getuid!();
-  run('launchctl',['bootout',domain+'/'+label],true);
-  // bootout can return before launchd has finished removing the old job.
-  // Bootstrap only this node's label, retrying that short asynchronous teardown.
-  let failure='';
-  for(let attempt=0;attempt<20;attempt++) {
-    const result=spawnSync('launchctl',['bootstrap',domain,file],{encoding:'utf8'});
-    if(!result.error && result.status===0){failure='';break;}
-    failure=result.stderr || result.error?.message || 'unknown launchctl error';
-    await new Promise(resolve=>setTimeout(resolve,300));
-  }
-  if(failure)throw new Error('无法启动本机节点：'+failure);
+</dict></plist>`;
 } else if (process.platform === 'linux') {
   const quote=(s:string)=>'"'+s.replaceAll('%','%%').replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('\n','\\n')+'"';
-  const file=path.join(os.homedir(),'.config/systemd/user',label+'.service');
-  fs.mkdirSync(path.dirname(file),{recursive:true});
-  save(file,`[Unit]\nDescription=Switchyard local node\nAfter=network.target\n[Service]\nWorkingDirectory=${quote(root)}\nExecStart=${[process.execPath,'--import','tsx',path.join(root,'server/cloud/node.ts'),configFile].map(quote).join(' ')}\nEnvironment=${quote('PATH='+runtimePath)}\nRestart=always\nRestartSec=15\nUMask=0077\nKillMode=process\n[Install]\nWantedBy=default.target\n`);
-  run('systemctl',['--user','daemon-reload']);run('systemctl',['--user','enable',label+'.service']);run('systemctl',['--user','restart',label+'.service']);
+  serviceFile=path.join(os.homedir(),'.config/systemd/user',label+'.service');
+  serviceContent=`[Unit]\nDescription=Switchyard local node\nAfter=network.target\n[Service]\nWorkingDirectory=${quote(root)}\nExecStart=${[process.execPath,'--import','tsx',path.join(root,'server/cloud/node.ts'),configFile].map(quote).join(' ')}\nEnvironment=${quote('PATH='+runtimePath)}\nRestart=always\nRestartSec=15\nUMask=0077\nKillMode=process\n[Install]\nWantedBy=default.target\n`;
 } else throw new Error('当前支持 macOS 和 Linux。');
 console.log('  等待本机服务和云端连接验证…');
-let ready=false;
-const deadline=Date.now()+90000;
-while(Date.now()<deadline) {
-  try {
-    const runtime=JSON.parse(fs.readFileSync(path.join(dir,'runtime.json'),'utf8'));
-    if(runtime.device_id===config.device_id && runtime.root===root && runtime.started_at>=startTime && runtime.state==='online'){
-      process.kill(runtime.pid,0);
-      const response=await fetch(`http://127.0.0.1:${runtime.port}/api/junction/connection`,{signal:AbortSignal.timeout(1500)});
-      if(response.ok){await progress('succeeded','complete',1);ready=true;break;}
-    }
-  }catch{}
-  await new Promise(resolve=>setTimeout(resolve,1000));
+const verify=async(expectedRoot:string,since:number,complete=false)=>{
+  if(!expectedRoot)throw Error('未记录原节点版本，无法确认回滚状态。');
+  const deadline=Date.now()+90000;
+  while(Date.now()<deadline) {
+    try {
+      const runtime=JSON.parse(fs.readFileSync(path.join(dir,'runtime.json'),'utf8'));
+      if(runtime.device_id===config.device_id && runtime.root===expectedRoot && runtime.started_at>=since && runtime.state==='online'){
+        process.kill(runtime.pid,0);
+        const response=await fetch(`http://127.0.0.1:${runtime.port}/api/junction/connection`,{signal:AbortSignal.timeout(1500)});
+        if(response.ok){if(complete)await progress('succeeded','complete',1);return;}
+      }
+    }catch{}
+    await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+  throw new Error(`节点尚未完成上线验证。可查看 ${path.join(dir,'node.log')} 后重试。`);
+};
+try {
+  await activateService({file:serviceFile,content:serviceContent,restart,
+    verify:since=>verify(root,since,true),verifyPrevious:since=>verify(previousRoot,since)});
+} catch(error) {
+  if(error instanceof ActivationError && error.rolledBack)save(path.join(dir,'install/rolled-back'),'true\n');
+  throw error;
 }
-if(!ready)throw new Error(`节点尚未完成上线验证。后台会自动重连；可查看 ${path.join(dir,'node.log')}，或重新执行安装命令。`);
 console.log(`  ✓ 本机服务可用，云端已确认设备在线\n节点目录：${dir}\n后台服务：${label}`);
 }
 install().catch(error=>{

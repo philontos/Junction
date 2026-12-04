@@ -2,6 +2,7 @@ import type { CommandRunner } from "../fleet/runner.js";
 import { agentAdapter, AGENT_KINDS, type AgentKind, type LaunchOpts } from "../agents/index.js";
 import { readSessionRuntimes } from "./runtime.js";
 import { randomUUID } from "node:crypto";
+import { recordSessionRelease } from '../cloud/release-usage.js';
 
 async function tmux(runner: CommandRunner, args: string[]): Promise<string> {
   return runner.exec("tmux", args);
@@ -136,6 +137,9 @@ export async function startSession(
   let started = false;
   try {
     await tmux(runner, cmd); started = true;
+    // A metadata write failure must not turn a successfully started task into
+    // a startup failure. Cleanup also checks actual process and tmux references.
+    await recordSessionRelease(runner.dataDir, session).catch(() => {});
     await ensureSessionOptions(runner, session);
   } catch (error) {
     if (!adapter.finishLaunch) await adapter.stopSession?.(runner, session).catch(() => {});

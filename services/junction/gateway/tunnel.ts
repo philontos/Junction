@@ -7,16 +7,17 @@ import WebSocket, { createWebSocketStream } from 'ws';
 import { CloudError } from './store.js';
 import type { LocalAccessRequest, LocalAccessResult } from '../../../packages/node-transport/local-access.js';
 import { isLocalWorkspaceOrigin } from '../../../packages/node-transport/local-access.js';
+import { nodeRelease, type NodeRelease } from '../../../packages/node-transport/release.js';
 
 interface Pending { device: string; resolve: (stream: Duplex) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
-interface Control { ws: WebSocket; alive: boolean; streams: Set<WebSocket>; pending: Set<string>; local: boolean; localOrigin?: string }
+interface Control { ws: WebSocket; alive: boolean; streams: Set<WebSocket>; pending: Set<string>; local: boolean; localOrigin?: string; release?: NodeRelease; releaseManagement?: boolean }
 interface Access { device: string; resolve: (result: LocalAccessResult) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
 export class TunnelBroker {
   readonly nodes = new Map<string, Control>();
   readonly pending = new Map<string, Pending>();
   private readonly access = new Map<string, Access>();
   private heartbeat: NodeJS.Timeout;
-  constructor() {
+  constructor(private readonly onRelease = (_device: string, _release: NodeRelease) => {}) {
     this.heartbeat = setInterval(() => {
       for (const [id, node] of this.nodes) {
         if (!node.alive) { this.disconnect(id); continue; }
@@ -41,6 +42,10 @@ export class TunnelBroker {
       if (message.type === 'capabilities' && Array.isArray(message.features)) {
         node.local = message.features.includes('local-workspace/1');
         node.localOrigin = node.local && message.features.includes('local-discovery/1') && isLocalWorkspaceOrigin(message.local_origin) ? message.local_origin : undefined;
+        const release = message.features.includes('node-release/1') ? nodeRelease(message.release) : null;
+        node.release = release || undefined;
+        node.releaseManagement = !!release && message.features.includes('node-releases/1');
+        if (release) this.onRelease(id, release);
         return;
       }
       const request = message.type === 'local-access-result' && this.access.get(message.id);
@@ -54,7 +59,7 @@ export class TunnelBroker {
         request.resolve({ url: url.href, expires_in: 60 });
       } catch { request.reject(new CloudError(502, '本机工作台返回了无效的地址。')); }
     });
-    ws.send(JSON.stringify({ type: 'ready', protocol: 'switchyard-tunnel/1', capabilities: ['local-workspace/1'] }));
+    ws.send(JSON.stringify({ type: 'ready', protocol: 'switchyard-tunnel/1', capabilities: ['local-workspace/1', 'node-release/1', 'node-releases/1'] }));
   }
   disconnect(id: string) {
     const node = this.nodes.get(id); if (!node) return;

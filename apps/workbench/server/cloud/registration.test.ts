@@ -82,7 +82,7 @@ test('HTTP signup waits for Junction, retries the same identity and enforces iso
   const account=await result.json() as any;assert.deepEqual(Object.keys(account).sort(),['user_id','username']);
   assert.equal(account.username,'alice');assert.equal(provisioned.size,1);
   assert.equal((await (await request('session',undefined,cookie)).json() as any).user_id,account.user_id);
-  assert.deepEqual(await (await request('devices',undefined,cookie)).json(),{items:[]});
+  assert.deepEqual(await (await request('devices',undefined,cookie)).json(),{items:[],latest_release:null});
   const pair=await (await request('pairings',{},cookie)).json() as any;assert.ok(pair.code);
   const bob=await request('register',{user:'bob',password:'other-test-password'},'','bob');assert.equal(bob.status,201);
   const bobCookie=bob.headers.get('set-cookie')!;
