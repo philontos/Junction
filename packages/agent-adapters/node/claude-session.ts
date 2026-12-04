@@ -98,8 +98,8 @@ export class ClaudeSession implements AgentSession {
     }
   }
   async models() { return this.catalog; }
-  async history(cursor: string | null = null) {
-    const page = await this.historyStore.history(cursor);
+  async history(cursor: string | null = null, limit = 48) {
+    const page = await this.historyStore.history(cursor, limit);
     if (cursor == null) {
       const ids = new Set(page.items.map(item => item.id));
       page.items = page.items.map(item => this.live.get(item.id) || item);

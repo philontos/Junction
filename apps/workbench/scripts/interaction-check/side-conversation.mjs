@@ -11,6 +11,9 @@ const until = async condition => { for (let i = 0; i < 200; i++) { if (condition
 const type = text => cdp.evaluate(`(() => { const field=document.getElementById('ti-field');field.value=${JSON.stringify(text)};field.dispatchEvent(new Event('input',{bubbles:true}));return true; })()`);
 const send = () => cdp.evaluate("document.getElementById('ti-send').click();true");
 const visible = '.ag-session:not([hidden])';
+const readingAnchor = () => cdp.evaluate(`(() => { const v=document.querySelector('${visible} .ag-scroll'), top=v.getBoundingClientRect().top;
+  const row=[...v.querySelectorAll('[data-item]')].find(n=>n.getBoundingClientRect().bottom>top);
+  return {id:row.dataset.item,offset:row.getBoundingClientRect().top-top}; })()`);
 fs.mkdirSync('.local/interaction-check', { recursive: true });
 const shot = async name => fs.writeFileSync(`.local/interaction-check/${name}.png`, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
 try {
@@ -22,7 +25,7 @@ try {
   await wait("document.querySelector('.ag-scroll')?.textContent.includes('Message 4999')");
   await pause(150);
   await cdp.evaluate("document.querySelector('.ag-scroll').scrollTop-=120;true"); await pause(100);
-  const parentTop = await cdp.evaluate("document.querySelector('.ag-scroll').scrollTop");
+  const parentAnchor = await readingAnchor();
   test.agent.active(48); await wait("document.getElementById('ti-send').dataset.action==='stop'");
   await type('/btw 这些手机和 PC 截图是如何验证的？'); await send();
   await type('主对话尚未发送的草稿');
@@ -43,7 +46,11 @@ try {
   await shot('side-mobile');
   await cdp.evaluate(`document.querySelector('${visible} .ag-side-header button').click();true`);
   assert.equal(await cdp.evaluate("document.getElementById('ti-field').value"), '主对话尚未发送的草稿');
-  assert.ok(Math.abs(await cdp.evaluate(`document.querySelector('${visible} .ag-scroll').scrollTop`) - parentTop) <= 1, 'returning preserves the parent reading position');
+  // A background history page can increase scrollTop without moving the text.
+  // Check the actual visible message after rendering the restored view.
+  await pause(150); const returnedAnchor = await readingAnchor();
+  assert.equal(returnedAnchor.id,parentAnchor.id);
+  assert.ok(Math.abs(returnedAnchor.offset-parentAnchor.offset)<=1, 'returning preserves the parent reading position: '+JSON.stringify({parentAnchor,returnedAnchor}));
   await type(''); assert.equal(await cdp.evaluate("document.getElementById('ti-send').dataset.action"), 'stop', 'main task is still running');
   await type('/btw'); await send();
   await wait(`document.querySelector('${visible} .ag-side-header')`);

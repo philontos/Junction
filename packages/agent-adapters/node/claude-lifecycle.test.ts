@@ -18,7 +18,12 @@ test('history pages immutable native IDs and only recovers incomplete derived ta
   for (let i = 0; i < 80; i++) await store.put(codexItem({ id: String(i), type: 'agentMessage', text: '中文' + i }, 'turn'));
   await store.put(codexItem({ id: '79', type: 'agentMessage', text: 'final' }, 'turn'));
   const latest = await store.history(); assert.equal(latest.items.length,48); assert.equal(latest.items.at(-1)?.text,'final');
-  assert.equal((await store.history(latest.cursor)).items.length,32); await store.close();
+  assert.equal((await store.history(latest.cursor)).items.length,32);
+  const first = await store.history(null,12), warm = await store.history(first.cursor,36);
+  assert.equal(first.items.length,12); assert.equal(warm.items.length,36);
+  assert.deepEqual([...warm.items,...first.items].map(i=>i.id),latest.items.map(i=>i.id));
+  assert.equal(warm.cursor,latest.cursor); await assert.rejects(store.history(null,0), /页大小/);
+  await store.close();
   await fs.appendFile(file, '{"partial":');
   const recovered = new ClaudeHistory(file); await recovered.open(); assert.equal(recovered.size,80); await recovered.close();
   await fs.appendFile(file, 'invalid\n');

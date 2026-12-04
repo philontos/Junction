@@ -4,6 +4,7 @@ import { CodexRpc } from "./codex-rpc.js";
 import { codexItem } from "./codex-items.js";
 import { initializeCodex } from "./codex-binding.js";
 import type { AgentEvent, AgentInteraction, AgentItem, AgentModel, AgentSession, AgentState } from "./session.js";
+import { historyPageSize } from "./session.js";
 
 type Rpc = Pick<CodexRpc, "request" | "send" | "close">;
 const display = (value: unknown) => typeof value === "string" ? value : JSON.stringify(value, null, 2);
@@ -94,14 +95,15 @@ export class CodexSession implements AgentSession {
     } while (cursor && models.length < 1000);
     return models;
   }
-  async history(cursor: string | null = null): Promise<{ items: AgentItem[]; cursor: string | null }> {
+  async history(cursor: string | null = null, limit = 48): Promise<{ items: AgentItem[]; cursor: string | null }> {
+    limit = historyPageSize(limit);
     if (this.side) {
       const items = [...this.sideItems.values()], end = cursor === null ? items.length : Number(cursor);
       if (!Number.isSafeInteger(end) || end < 0 || end > items.length) throw new Error("无效的历史位置。");
-      const start = Math.max(0, end - 48);
+      const start = Math.max(0, end - limit);
       return { items: items.slice(start, end), cursor: start ? String(start) : null };
     }
-    const page = await this.rpc.request("thread/items/list", { threadId: this.threadId, limit: 48, cursor, sortDirection: "desc" });
+    const page = await this.rpc.request("thread/items/list", { threadId: this.threadId, limit, cursor, sortDirection: "desc" });
     return { items: (page.data || []).map((entry: any) => codexItem(entry.item, entry.turnId)).reverse(), cursor: page.nextCursor || null };
   }
   async item(id: string, turnId: string) {

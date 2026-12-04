@@ -88,18 +88,18 @@ try {
   assert.match(await cdp.evaluate(`document.querySelector('[data-item="tool"]').textContent`), /继续读取/);
   await cdp.evaluate(`document.querySelector('[data-item="tool"] button').click();true`);
   await wait(`[...document.querySelectorAll('[data-item="tool"] pre')].some(node=>node.textContent.length>=64000)`);
-  const selected = await cdp.evaluate(`(() => { const node=document.querySelector('.ag-session:not([hidden]) .rd-p').firstChild;
+  const selected = await cdp.evaluate(`(() => { const node=document.querySelector('[data-item="tool"] pre').firstChild;
     const range=document.createRange();range.setStart(node,0);range.setEnd(node,Math.min(15,node.length));
     getSelection().removeAllRanges();getSelection().addRange(range);return getSelection().toString(); })()`);
   test.agent.item(48,{id:'selection-update',turnId:'t',kind:'assistant',nativeType:'agentMessage',text:'选择文字期间收到的新内容'});
   await pause(latency+100); assert.equal(await cdp.evaluate('getSelection().toString()'),selected);
   await cdp.evaluate('getSelection().removeAllRanges();true');
   // Native wheel scrolling and text selection require no remote input.
-  const writesBeforeScroll = test.writes.length;
+  const writesBeforeScroll = test.writes.length, historyBeforeScroll = test.agent.historyRequests.length;
   await cdp.evaluate(`document.querySelector('.ag-scroll').scrollTop=0;true`); await pause(100);
   assert.equal(test.writes.length,writesBeforeScroll);
-  await cdp.evaluate(`document.querySelector('.ag-session:not([hidden]) > button').click();true`);
-  await wait(`!document.querySelector('.ag-session:not([hidden]) > button').disabled`);
+  await until(() => test.agent.historyRequests.length > historyBeforeScroll);
+  await wait(`document.querySelector('.ag-session:not([hidden]) .ag-history-status').hidden`);
   assert.ok(await cdp.evaluate(`document.querySelectorAll('.ag-session:not([hidden]) .ag-row').length<40`));
   await shot('unified-desktop');
   await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});

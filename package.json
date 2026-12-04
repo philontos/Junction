@@ -36,6 +36,7 @@
     "test:context-management": "node --import tsx apps/workbench/scripts/interaction-check/context-management.mjs",
     "test:workbench-preload": "node --import tsx apps/workbench/scripts/interaction-check/workbench-preload.mjs",
     "test:device-tabs": "node --import tsx apps/workbench/scripts/interaction-check/device-tabs.mjs",
+    "test:conversation-continuity": "node --import tsx apps/workbench/scripts/interaction-check/conversation-continuity.mjs",
     "test:disclosure-stability": "node --import tsx apps/workbench/scripts/interaction-check/disclosure-stability.mjs",
     "test:mobile-keyboard": "node --import tsx apps/workbench/scripts/interaction-check/mobile-keyboard.mjs",
     "test:agent-presentation": "node --import tsx apps/workbench/scripts/interaction-check/agent-presentation.mjs",

@@ -45,3 +45,34 @@ test("a different thread clears stale history and interactions", async t => {
   assert.equal(f.channel.state.rows.length, 0); assert.equal(f.channel.interactions.size, 0);
   f.reply({ items: [], cursor: null }); await turn();
 });
+test("first paint can precede bounded background history and slow models without losing live updates", async t => {
+  const f = fixture(t);
+  f.channel.receive({ type: "ready", state: { threadId: "one" }, models: [], modelsLoading: true, commands: [] });
+  assert.equal(f.writes.at(-1).args.limit, 12);
+  f.reply({ items: [item("recent")], cursor: "older" }); await turn();
+  assert.equal(f.channel.state.loaded, true); assert.equal(f.channel.state.modelsLoading, true);
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ["recent"]);
+  const warming = f.channel.prefetch();
+  assert.deepEqual(f.writes.at(-1).args, { cursor: "older", limit: 36 });
+  assert.equal(f.channel.state.backgroundLoading, true);
+  f.channel.receive({ type: "item", item: item("live") });
+  f.reply({ items: [item("earlier")], cursor: "ancient" }); await warming;
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ["earlier", "recent", "live"]);
+  const count = f.writes.length; await f.channel.prefetch(); assert.equal(f.writes.length, count, 'background never drains the entire transcript');
+  f.channel.receive({ type: "selection", selection: null, models: [{ id: "a" }], modelsLoading: false });
+  assert.equal(f.channel.state.modelsLoading, false); assert.equal(f.channel.state.models[0].id, "a");
+});
+test("failed warm reads stay quiet and retry from the same cursor on demand", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item("recent")], cursor: "older" }); await turn();
+  const warming = f.channel.prefetch();
+  f.channel.receive({ type: "response", id: f.writes.at(-1).id, error: "temporary" }); await warming;
+  assert.equal(f.channel.state.error, ""); assert.equal(f.channel.state.cursor, "older");
+  const read = f.channel.history(true); assert.equal(f.writes.at(-1).args.cursor, "older");
+  f.reply({ items: [item("earlier")], cursor: null }); await read;
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ["earlier", "recent"]);
+});
+test("a legacy larger first page is retained intact and does not trigger extra warming", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: Array.from({ length: 48 }, (_, i) => item(String(i))), cursor: "older" }); await turn();
+  const count = f.writes.length; await f.channel.prefetch();
+  assert.equal(f.channel.state.rows.length, 48); assert.equal(f.writes.length, count);
+});

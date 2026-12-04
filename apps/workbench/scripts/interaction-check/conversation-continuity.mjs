@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { fixture } from './fixture.mjs';
+import { launchBrowser } from './browser.mjs';
+
+const test = await fixture({ unified: true, built: true });
+const latency = Number(process.env.INTERACTION_LATENCY_MS || 800);
+test.agent.delayModels(latency * 5);
+const browser = await launchBrowser().catch(async error => { await test.close(); throw error; });
+const { cdp, wait } = browser, pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const viewport = "document.querySelector('.ag-session:not([hidden]) .ag-scroll')";
+const type = text => cdp.evaluate(`(() => { const input=document.getElementById('ti-field'); input.value=${JSON.stringify(text)}; input.dispatchEvent(new Event('input',{bubbles:true})); return true; })()`);
+const anchor = () => cdp.evaluate(`(() => { const v=${viewport}, top=v.getBoundingClientRect().top; const row=[...v.querySelectorAll('[data-item]')].find(n=>n.getBoundingClientRect().bottom>top); return {id:row.dataset.item,offset:row.getBoundingClientRect().top-top}; })()`);
+const sameAnchor = async before => {
+  const after = await anchor(); assert.equal(after.id, before.id); assert.ok(Math.abs(after.offset-before.offset)<=1, JSON.stringify({before,after}));
+};
+try {
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source:"localStorage.setItem('switchyard:onboarding-seen:demo-home-studio','1');"});
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false});
+  await cdp.send('Page.navigate', {url:test.url});
+  await wait("typeof connect==='function' && document.querySelectorAll('.task').length>0");
+  const started = Date.now();
+  await cdp.evaluate('closeOnboardingModal();connect(48);true');
+  await wait("document.querySelector('[data-item=item-4999]')");
+  const firstPaintMs = Date.now()-started;
+  assert.equal(test.agent.historyRequests[0].limit,12);
+  assert.ok(firstPaintMs < latency*5, 'first readable history does not wait for model discovery');
+  await type('/model'); await cdp.evaluate("document.getElementById('ti-send').click();true");
+  assert.match(await cdp.evaluate("document.querySelector('.ag-menu').textContent"), /正在读取模型/);
+  assert.ok(await cdp.evaluate("!!document.querySelector('[data-item=item-4999]')"));
+  await wait("document.querySelector('.ag-menu').textContent.includes('model-a')");
+  await cdp.evaluate("document.getElementById('ti-field').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true");
+  assert.deepEqual(test.agent.historyRequests.map(r=>r.limit),[12,36],'only a bounded recent window is prefetched');
+  await type('保留这条草稿与光标位置');
+  await cdp.evaluate(`document.getElementById('ti-field').setSelectionRange(3,6);${viewport}.scrollTop-=500;true`);
+  await pause(350);
+  const reading = await anchor(), documentStart = await cdp.evaluate('performance.timeOrigin');
+  const primary = (await cdp.send('Target.getTargetInfo')).targetInfo.targetId;
+  const { targetId } = await cdp.send('Target.createTarget', {url:'about:blank'});
+  const { sessionId } = await cdp.send('Target.attachToTarget', {targetId,flatten:true});
+  await cdp.send('Page.bringToFront', {}, sessionId);
+  await wait("document.visibilityState==='hidden'");
+  // Output keeps arriving on the original connection while rendering sleeps.
+  test.agent.item(48,{id:'background-output',turnId:'t',kind:'assistant',nativeType:'fixture',text:'Background output stays on the original session.'});
+  await pause(latency+250);
+  assert.equal(test.agent.connections.length,1); assert.equal(test.agent.connections[0].closed,null);
+  assert.equal(test.agent.historyRequests.length,2);
+  assert.equal(await cdp.evaluate("!!document.querySelector('[data-item=background-output]')"),false,'hidden tab does not render streaming output');
+  const returnStarted = Date.now();
+  await cdp.send('Target.activateTarget',{targetId:primary});
+  await wait("document.visibilityState==='visible'"); await pause(80);
+  const returnMs = Date.now()-returnStarted;
+  assert.equal(await cdp.evaluate('performance.timeOrigin'),documentStart);
+  assert.equal(test.agent.connections.length,1); assert.equal(test.agent.historyRequests.length,2);
+  assert.equal(await cdp.evaluate("document.getElementById('ti-field').value"),'保留这条草稿与光标位置');
+  assert.deepEqual(await cdp.evaluate("[document.getElementById('ti-field').selectionStart,document.getElementById('ti-field').selectionEnd]"),[3,6]);
+  await sameAnchor(reading);
+  assert.equal(await cdp.evaluate("document.querySelector('.ag-notice').hidden"),true);
+  // Real transport failure retains the reading surface and catches up once.
+  test.agent.disconnect(48);
+  await wait("document.querySelector('.ag-notice').textContent.includes('恢复连接')");
+  assert.ok(await cdp.evaluate(`!!${viewport}.querySelector('[data-item]')`));
+  await type('网络恢复期间继续写');
+  await wait("document.querySelector('.ag-notice').hidden"); await pause(latency+100);
+  assert.equal(test.agent.connections.length,2); assert.equal(test.agent.historyRequests.length,3);
+  assert.equal(await cdp.evaluate("document.getElementById('ti-field').value"),'网络恢复期间继续写');
+  await sameAnchor(reading);
+  await cdp.evaluate("document.querySelector('.ag-jump').click();true");
+  await wait("document.querySelector('[data-item=background-output]')");
+  assert.equal(test.writes.length,0,'reading, tab switching and reconnection never execute a command');
+  await cdp.send('Target.closeTarget',{targetId});
+  assert.deepEqual(browser.errors,[]);
+  console.log(JSON.stringify({firstPaintMs,returnMs,modelDelayMs:latency*5,firstPage:12,warmPage:36,tabReconnects:0,draftAndAnchorPreserved:true,realDisconnectRecovered:true}));
+} finally { await browser.close(); await test.close(); }
