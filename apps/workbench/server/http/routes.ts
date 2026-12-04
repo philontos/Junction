@@ -227,6 +227,15 @@ app.get('/api/system/releases', async (_req,res) => {
   if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'请通过云端安装引导接入此节点。'});
   try { res.json(await releases.list()); } catch(error:any) { res.status(503).json({error:error.message}); }
 });
+app.get('/api/system/releases/cleanup', (_req,res) => {
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'此节点不支持版本管理。'});
+  res.json({cleanup:releases.cleanupStatus()});
+});
+app.post('/api/system/releases/cleanup', (req,res) => {
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'此节点不支持版本管理。'});
+  try { res.status(202).json({cleanup:releases.startCleanup(req.body?.ids)}); }
+  catch(error:any) { res.status(409).json({error:error.message}); }
+});
 app.delete('/api/system/releases/:id', async (req,res) => {
   if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'此节点不支持版本管理。'});
   try { res.json(await releases.remove(req.params.id)); } catch(error:any) { res.status(409).json({error:error.message}); }

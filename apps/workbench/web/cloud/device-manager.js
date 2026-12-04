@@ -31,6 +31,8 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
         <div class="setup-heading"><h2 id="versions-title">本地版本</h2><button id="close-versions" class="text" type="button">关闭</button></div>
         <p class="note">自动检查运行中的任务、节点和回滚版本。删除只清理所选程序版本，任务与工作文件保留。</p>
         <div class="release-summary"><span id="versions-state" role="status"></span><button id="refresh-versions" class="text" type="button">重新检查</button></div>
+        <div class="setup-actions"><button id="cleanup-versions" class="sec" type="button" hidden disabled>一键清理未使用版本</button></div>
+        <p id="cleanup-state" class="note" role="status" hidden></p>
         <div id="version-confirm" class="version-confirm" hidden><span id="version-confirm-text"></span><div><button id="delete-version" class="sec" type="button">确认删除</button><button id="cancel-delete-version" class="text" type="button">取消</button></div></div>
         <div id="versions-list" class="versions-list"></div>
       </section>
@@ -49,6 +51,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
   let setupDevice = null;
   let startingInstallation = false;
   let versionsDevice = null, versionsRequest = 0, deletingVersion = false, selectedVersion = null;
+  let versionItems=[], cleanupJob=null, cleanupTimer=0, cleanupSupported=false;
   try { installationId = sessionStorage.getItem(installationKey) || ''; } catch {}
   async function api(route, body, method = 'POST') {
     let response;
@@ -154,7 +157,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
         manage.onclick = () => {
           if(deletingVersion)return;
           versionsDevice=d; $('versions').hidden=false; $('versions-title').textContent=d.name+' · 本地版本';
-          void refreshVersions(); $('versions').scrollIntoView({block:'nearest',behavior:'instant'});
+          void refreshVersions().then(()=>{if(versionsDevice?.id===d.id)$('versions').querySelector('.setup-heading').scrollIntoView({block:'start',behavior:'instant'});});
         };
         card.querySelector('.device-actions').insertBefore(manage, card.querySelector('.device-unbind'));
       }
@@ -199,25 +202,57 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     try { await refresh(); } catch (e) { error(e.message); }
     finally { $('check-release').disabled = false; }
   };
-  const bytes = value => value == null ? '大小未知' : value >= 1024**3 ? (value / 1024**3).toFixed(1)+' GiB' : Math.max(1,Math.round(value / 1024**2))+' MiB';
-  async function versionApi(device, suffix = '', method = 'GET') {
+  const bytes = value => value == null ? '大小未知' : value === 0 ? '0 B' : value >= 1024**3 ? (value / 1024**3).toFixed(1)+' GiB' : Math.max(1,Math.round(value / 1024**2))+' MiB';
+  async function versionApi(device, suffix = '', method = 'GET', body) {
     let response;
-    try { response = await fetch('/nodes/'+encodeURIComponent(device.id)+'/api/system/releases'+suffix,{method,signal:AbortSignal.timeout(60000)}); }
+    try { response = await fetch('/nodes/'+encodeURIComponent(device.id)+'/api/system/releases'+suffix,{method,signal:AbortSignal.timeout(60000),
+      ...(body===undefined ? {} : {headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}); }
     catch { throw Error('连接中断，暂时无法确认结果。请重新检查版本列表。'); }
     const result=await response.json();
     if(!response.ok)throw Error(result.error || '版本操作未完成，请重试。');
     return result;
   }
+  function renderCleanup(job) {
+    cleanupJob=job || null;
+    const running=job?.status==='running';
+    $('cleanup-state').hidden=!job;
+    $('cleanup-state').textContent=!job ? '' : running ? `正在清理 ${job.processed}/${job.total} · 已释放 ${bytes(job.reclaimed_bytes)}`
+      : `已清理 ${job.deleted} 个版本 · 释放 ${bytes(job.reclaimed_bytes)}${job.skipped.length ? ' · '+job.skipped.length+' 个已跳过：'+[...new Set(job.skipped.map(item=>item.reason))].join('；') : ''}`;
+    $('cleanup-versions').disabled=running || deletingVersion || !versionItems.some(item=>item.can_delete);
+    for(const row of $('versions-list').children) {
+      const item=versionItems.find(item=>item.id===row.dataset.releaseId);
+      row.querySelector('button').disabled=running || deletingVersion || !item?.can_delete;
+    }
+  }
+  function pollCleanup(device,request) {
+    clearTimeout(cleanupTimer);
+    cleanupTimer=setTimeout(async()=>{
+      if(request!==versionsRequest || versionsDevice?.id!==device.id || $('versions').hidden || !dialog.open)return;
+      try {
+        const result=await versionApi(device,'/cleanup');
+        if(request!==versionsRequest || versionsDevice?.id!==device.id)return;
+        renderCleanup(result.cleanup);
+        if(result.cleanup?.status==='running')pollCleanup(device,request);
+        else {
+          await refreshVersions();
+          if(versionsDevice?.id===device.id && cleanupJob)$('cleanup-state').scrollIntoView({block:'nearest',behavior:'instant'});
+        }
+      } catch(e) { if(request===versionsRequest){$('cleanup-state').hidden=false;$('cleanup-state').textContent=e.message+' 点击「重新检查」确认结果。';} }
+    },1500);
+  }
   async function refreshVersions() {
     if (!versionsDevice || deletingVersion) return;
     const device=versionsDevice, request=++versionsRequest;
+    clearTimeout(cleanupTimer);versionItems=[];cleanupSupported=false;$('cleanup-versions').hidden=true;renderCleanup(null);
     $('versions-state').textContent='正在检查版本占用…'; $('refresh-versions').disabled=true;
     selectedVersion=null; $('version-confirm').hidden=true;
     $('versions-list').replaceChildren();
     try {
       const result=await versionApi(device);
       if(request!==versionsRequest || versionsDevice?.id!==device.id)return;
-      $('versions-state').textContent=`${result.items.length} 个版本 · ${bytes(result.items.reduce((sum,item)=>sum+(item.bytes || 0),0))}${result.complete?'':' · 占用待核实'}`;
+      versionItems=result.items;
+      cleanupSupported=Object.hasOwn(result,'cleanup');$('cleanup-versions').hidden=!cleanupSupported;
+      $('versions-state').textContent=`${result.items.length} 个版本 · ${result.items.some(item=>item.bytes==null)?'总大小待核实':bytes(result.items.reduce((sum,item)=>sum+item.bytes,0))}${result.complete?'':' · 占用待核实'}`;
       const labels={current:'当前节点',configured:'下次启动使用',rollback:'回滚保留',process:'进程使用中',task:'任务使用中',session:'会话使用中',installing:'安装进行中',preparing:'近期安装，暂时保留',unknown:'占用待核实',dependency:'被其他版本依赖'};
       const rows=result.items.map(item=>{
         const row=document.createElement('div');row.className='version-row';row.dataset.releaseId=item.id;
@@ -230,31 +265,48 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
         const size=document.createElement('span');size.textContent=bytes(item.bytes);
         const remove=document.createElement('button');remove.type='button';remove.className='text';remove.textContent='删除';remove.disabled=!item.can_delete;
         remove.onclick=()=>{
+          if(cleanupJob?.status==='running' || deletingVersion)return;
           selectedVersion={...item,device};$('version-confirm-text').textContent=`删除版本 ${item.id.slice(0,8)}，清理约 ${bytes(item.bytes)}？`;
+          $('delete-version').textContent='确认删除';
           $('version-confirm').hidden=false;$('version-confirm').scrollIntoView({block:'nearest',behavior:'instant'});$('cancel-delete-version').focus({preventScroll:true});
         };
         actions.append(size,remove);row.append(info,actions);return row;
       });
       $('versions-list').replaceChildren(...rows);
+      renderCleanup(result.cleanup);
+      if(result.cleanup?.status==='running')pollCleanup(device,request);
     } catch(e) { if(request===versionsRequest)$('versions-state').textContent=e.message; }
     finally { if(request===versionsRequest)$('refresh-versions').disabled=false; }
   }
+  $('cleanup-versions').onclick=()=>{
+    if(!versionsDevice || !cleanupSupported || deletingVersion || cleanupJob?.status==='running')return;
+    const unused=versionItems.filter(item=>item.can_delete);if(!unused.length)return;
+    selectedVersion={device:versionsDevice,ids:unused.map(item=>item.id)};
+    $('version-confirm-text').textContent=`清理 ${unused.length} 个未使用版本，预计释放 ${bytes(unused.reduce((sum,item)=>sum+(item.bytes || 0),0))}？将逐个复核，新出现的占用会自动跳过。`;
+    $('delete-version').textContent='确认清理';$('version-confirm').hidden=false;
+    $('version-confirm').scrollIntoView({block:'nearest',behavior:'instant'});$('cancel-delete-version').focus({preventScroll:true});
+  };
   $('refresh-versions').onclick=()=>{void refreshVersions();};
-  $('close-versions').onclick=()=>{if(deletingVersion)return;versionsRequest++;versionsDevice=null;$('versions').hidden=true;};
+  $('close-versions').onclick=()=>{if(deletingVersion)return;versionsRequest++;clearTimeout(cleanupTimer);versionsDevice=null;$('versions').hidden=true;};
   $('cancel-delete-version').onclick=()=>{selectedVersion=null;$('version-confirm').hidden=true;};
   $('delete-version').onclick=async()=>{
     if(!selectedVersion || deletingVersion)return;
     const selected=selectedVersion;deletingVersion=true;
     $('delete-version').disabled=$('cancel-delete-version').disabled=$('refresh-versions').disabled=$('close-versions').disabled=true;
-    $('versions-state').textContent='正在重新检查并删除所选版本…';
+    $('cleanup-versions').disabled=true;
+    $('versions-state').textContent=selected.ids ? '正在提交清理…' : '正在重新检查并删除所选版本…';
     let failure='';
-    try { await versionApi(selected.device,'/'+encodeURIComponent(selected.id),'DELETE'); }
+    try {
+      if(selected.ids)await versionApi(selected.device,'/cleanup','POST',{ids:selected.ids});
+      else await versionApi(selected.device,'/'+encodeURIComponent(selected.id),'DELETE');
+    }
     catch(e){failure=e.message;}
     finally {
       deletingVersion=false;selectedVersion=null;$('version-confirm').hidden=true;
       $('delete-version').disabled=$('cancel-delete-version').disabled=$('refresh-versions').disabled=$('close-versions').disabled=false;
       await refreshVersions();
       if(failure)$('versions-state').textContent=failure;
+      if(selected.ids && cleanupJob)$('cleanup-state').scrollIntoView({block:'nearest',behavior:'instant'});
     }
   };
   $('retry-local').onclick = async () => {
@@ -294,7 +346,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
   dialog.addEventListener('cancel', event => { if (decidingBinding) event.preventDefault(); });
   setInterval(() => { if (dialog.open && !document.hidden) refresh().catch(e => error(e.message)); }, 5000);
   return {
-    open() { if (!dialog.open) dialog.showModal(); void refresh().catch(e => error(e.message)); },
+    open() { if (!dialog.open) dialog.showModal(); void refresh().catch(e => error(e.message)); if(versionsDevice)void refreshVersions(); },
     close() { dialog.close(); },
   };
 }
