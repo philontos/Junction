@@ -187,6 +187,19 @@ body.task-open .term-input.keys-open { --ti-keys-offset: 61px; } /* 44px key + 1
   #ti-add-image { display: inline-flex; }
 }
 
+/* Unsent-message notice: a composer-level strip, never a second control in
+   .ti-row. It names what happened and offers exactly one explicit action. */
+.ti-recover { display: flex; align-items: center; gap: 8px; margin: 0 0 7px;
+  padding: 6px 6px 6px 11px; font-size: 12px; line-height: 1.4; color: var(--muted);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
+.ti-recover[hidden] { display: none; }
+.ti-recover-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ti-recover[data-state="failed"] .ti-recover-label,
+.ti-recover[data-state="unknown"] .ti-recover-label { color: var(--amber); }
+.ti-recover-action { flex: none; height: 26px; margin: 0; padding: 0 10px; font-size: 12px;
+  color: var(--text); background: var(--surface-3); border: 1px solid var(--border-hover); border-radius: 999px; }
+.ti-recover-action:active { background: var(--surface); }
+
 /* Fixed special-key control: bottom-left, paired with Latest at bottom-right. */
 .ti-float {
   display: inline-flex; position: absolute; z-index: 6;
@@ -209,8 +222,6 @@ body.task-open .term-input.keys-open { --ti-keys-offset: 61px; } /* 44px key + 1
 body:not(.task-open) #term-input, body:not(.task-open) #term-mode,
 body:not(.task-open) #term-read, body:not(.task-open) #read-banner { display: none; }
 .ti-keys { overflow-x: auto; }
-#ti-recover { flex: none; margin: 0; font-size: 12px; }
-#ti-recover[hidden] { display: none; }
 @media (min-width: 761px) {
   /* Keep draft editing local in Live too; the original terminal stays above it. */
   body.task-open .term-input { padding: 10px 12px; }

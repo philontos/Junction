@@ -10,7 +10,7 @@ import { openReading, closeReading, disposeReading, refreshReading, reflectRecei
 import { initAgentViews, openAgentView, closeAgentView, disposeAgentView, agentState, agentDraftChanged, agentKey, submitAgent, stopAgent } from "./agent-view.js";
 
 const tasks = new Map();
-let active = null, field, status, recovery, keyButtons = [];
+let active = null, field, status, recovery, recoverLabel, recoverAction, keyButtons = [];
 const mobile = () => window.matchMedia("(max-width: 760px)").matches;
 const keys = { 1: "1", 2: "2", 3: "3", tab: "\t", up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", int: "\x03" };
 const images = createImageDrafts({ upload: uploadDraftImage, change(id) {
@@ -63,6 +63,14 @@ function paintImages() {
     item.append(preview, remove); container.appendChild(item);
   }
 }
+function paintRecovery(issue) {
+  // The notice is its own composer row, so it never resizes the send row.
+  recovery.hidden = !issue;
+  if (!issue) return;
+  recovery.dataset.state = issue.state === "unknown" ? "unknown" : "failed";
+  const label = I18N.t(issue.state === "unknown" ? "interaction.recoverUnknown" : "interaction.recoverFailed");
+  if (recoverLabel.textContent !== label) recoverLabel.textContent = label;
+}
 function paintStatus() {
   if (!status || active === null) return;
   paintAction();
@@ -72,7 +80,7 @@ function paintStatus() {
     const label = current.error || (issue ? I18N.t("interaction." + issue.state) : !current.connected ? "连接中…" : current.pending ? "处理中…" : current.running ? "执行中" : "");
     if (status.textContent !== label) status.textContent = label;
     status.title = status.textContent; status.dataset.state = current.error || issue ? "failed" : "";
-    recovery.hidden = !issue; return;
+    paintRecovery(issue); return;
   }
   const issue = recoveryEntry(state)?.[1];
   const code = issue?.state || transport.error || (!transport.connected ? "connecting" : transport.pending ? "pending" : "");
@@ -80,7 +88,7 @@ function paintStatus() {
   if (status.textContent !== label) status.textContent = label;
   status.title = label;
   status.dataset.state = code;
-  recovery.hidden = !issue;
+  paintRecovery(issue);
   const pendingKeys = new Set(state.keys.values());
   for (const button of keyButtons) button.classList.toggle("is-pending", pendingKeys.has(button.dataset.k));
 }
@@ -168,6 +176,7 @@ function sendKey(key) {
 
 export function initTaskView() {
   field = $("ti-field"); status = $("term-status"); recovery = $("ti-recover");
+  recoverLabel = $("ti-recover-label"); recoverAction = $("ti-recover-action");
   initAgentViews({
     change(id) { if (id === active) paintStatus(); },
     scope(id, scope) {
@@ -286,7 +295,7 @@ export function initTaskView() {
     if ($("ti-send").dataset.action === "stop") stopAgent(active);
     else submit();
   });
-  recovery.addEventListener("click", () => {
+  recoverAction.addEventListener("click", () => {
     if (active === null) return;
     const state = get(active), item = recoveryEntry(state);
     if (!item) return;
