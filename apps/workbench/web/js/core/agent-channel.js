@@ -11,7 +11,13 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
   const notify = kind => change(state, kind);
   const send = frame => { if (!write) throw new Error("连接已断开，操作未发送。"); write(JSON.stringify(frame)); };
   const queryReceipts = ids => { for (let i = 0; i < ids.length; i += 64) send({ type: "status", ids: ids.slice(i, i + 64) }); };
-  function mark(command, value) { Object.assign(command, value); receipt(command); }
+  function mark(command, value) {
+    if (value.state === "delivered") {
+      if (command.error && state.error === command.error) state.error = "";
+      value = { ...value, error: "" };
+    }
+    Object.assign(command, value); receipt(command);
+  }
   function poll() {
     clearTimeout(timer);
     if (!state.connected || ![...commands.values()].some(c => c.state === "pending")) return;
@@ -42,7 +48,15 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       const row = { ...item, version: 0, sequence: ++sequence, open: false };
       items.set(row.id, row); if (live) state.rows.push(row);
     }
-    if (item.clientId) state.rows = state.rows.filter(row => row.id !== "local:" + item.clientId);
+    if (item.kind === "user" && item.clientId) {
+      state.rows = state.rows.filter(row => row.id !== "local:" + item.clientId);
+      // The provider's exact input ID is delivery evidence even if its RPC
+      // acknowledgement timed out. Never infer delivery from text or output.
+      const command = commands.get(item.clientId);
+      if (command?.operation === "submit" && command.state !== "delivered") {
+        mark(command, { state: "delivered" }); poll();
+      }
+    }
   }
   async function history(older = false, { limit = state.loaded ? 48 : 12, background = false } = {}) {
     if (state.loading || !state.connected || (older && !state.cursor)) return;
@@ -106,7 +120,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       frame.error ? pending.reject(new Error(frame.error)) : pending.resolve(frame.result);
     } else if (frame.type === "receipt") {
       const command = commands.get(frame.id); if (!command) return;
-      if (frame.state === "pending" && command.state === "delivered") return;
+      if (frame.state !== "delivered" && command.state === "delivered") return;
       mark(command, frame);
       // Native answers own their feedback and retry action in the prompt card.
       // The general notice retries history/connection, not a permission answer.

@@ -92,3 +92,29 @@ test('native permissions remain authoritative; questions/forms validate and call
   await assert.rejects(session.answer('form',{choice:'accept',content:{count:'wrong'}}));
   await session.answer('form',{choice:'decline'}); assert.equal((await form).action,'decline');
 });
+test('a Claude input echoed after the acknowledgement deadline retains its exact client ID in history', async t => {
+  const root = await fixture(t);
+  let prompt: AsyncIterator<any>, wake: (() => void) | undefined, ended = false;
+  const output: any[] = [];
+  let received!: (item: any) => void;
+  const itemReceived = new Promise<any>(resolve => { received = resolve; });
+  const factory: any = (config: any) => {
+    prompt = config.prompt[Symbol.asyncIterator]();
+    return { initializationResult: async () => ({}), supportedModels: async () => [], supportedCommands: async () => [],
+      async *[Symbol.asyncIterator]() {
+        while (!ended) { if (output.length) yield output.shift(); else await new Promise<void>(resolve => { wake = resolve; }); }
+      }, close() { ended = true; wake?.(); } };
+  };
+  const session = new ClaudeSession({ threadId: 'fixture', cwd: root, binary: '/fixture/claude', projection: path.join(root, 'history') },
+    event => { if (event.type === 'item') received(event.item); }, factory);
+  await session.open(); t.after(() => session.close());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const submitting = session.submit('browser-input', 'queued input', []);
+  const uncertain = assert.rejects(submitting, /尚未确认/);
+  const input = (await prompt!.next()).value;
+  t.mock.timers.tick(25001); await uncertain;
+  output.push(input); wake?.();
+  const item = await itemReceived;
+  assert.equal(item.clientId, 'browser-input'); assert.equal(item.kind, 'user');
+  assert.equal((await session.history()).items.find(row => row.id === item.id)?.clientId, 'browser-input');
+});
