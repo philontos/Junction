@@ -243,9 +243,17 @@ export class ClaudeSession implements AgentSession {
         return { behavior: 'allow', updatedInput: { ...input, answers } };
       }, decline);
     }
+    // "始终允许" is scoped to this conversation only: the rule is added at the
+    // session destination, so it never reaches user/project settings. Sessions
+    // outlive browsers and tabs, which is why the label names the conversation
+    // rather than the page. Tools whose approval is per-call (AskUserQuestion)
+    // never see this branch.
+    const allow = { behavior: 'allow', updatedInput: input } as const;
+    const always = { ...allow, updatedPermissions: [{ type: 'addRules' as const, behavior: 'allow' as const, destination: 'session' as const, rules: [{ toolName: name }] }] };
     return this.ask(id, { id, kind: 'approval', title: options.title || `允许 ${name}？`, detail: json(input),
-      choices: [{ id: 'accept', label: '允许一次' }, { id: 'decline', label: '拒绝' }] }, options.signal,
-    answer => { if (!['accept','decline'].includes(answer?.choice)) throw Error('无效的审批回答。'); return answer.choice === 'accept' ? { behavior: 'allow', updatedInput: input } : decline; }, decline);
+      choices: [{ id: 'accept', label: '允许一次' }, { id: 'always', label: '始终允许' }, { id: 'decline', label: '拒绝' }] }, options.signal,
+    answer => { if (!['accept','always','decline'].includes(answer?.choice)) throw Error('无效的审批回答。');
+      return answer.choice === 'accept' ? allow : answer.choice === 'always' ? always : decline; }, decline);
   }
   private elicitation(request: any, signal: AbortSignal) {
     const id = request.elicitationId || randomUUID(), schema = request.requestedSchema;
