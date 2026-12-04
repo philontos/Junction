@@ -99,7 +99,9 @@ async function daemon(configPath:string) {
   }
   if(!ready){stop();throw new Error('Local Switchyard startup timeout');}
   let localPort:number|undefined;
-  try {
+  // Archived browser-facing listener. The private backend and outbound relay
+  // remain active; merely having an old saved port never enables direct access.
+  if (config.legacy_local_workspace === true) try {
     local=createLocalWorkspace({root,cloudOrigin:config.server,deviceId:config.device_id,deviceName:os.hostname(),deviceToken:config.device_token,upstreamPort:port});
     localPort=await listenLocalWorkspace(local.server,path.join(dir,'local-workspace-port'));
   }catch(error){local?.close();local=undefined;console.error('Local workspace unavailable:',(error as Error).message);}

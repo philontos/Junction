@@ -14,7 +14,7 @@ import { createAgentFixture } from './agent-fixture.mjs';
 import { workspaceHtml } from '../../server/cloud/workspace.ts';
 import { publicAssetHeaders } from '../../server/http/static-assets.ts';
 import { buildWeb } from '../../../../deploy/build-web.mjs';
-export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false, contexts = null, built = false, probeDelay = 0, documentDelay = 0 } = {}) {
+export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false, contexts = null, built = false, probeDelay = 0, documentDelay = 0, installation = null } = {}) {
   const temporary = built ? await fs.mkdtemp(path.join(os.tmpdir(), 'junction-web-fixture-')) : null;
   const webRoot = temporary ? path.join(temporary, 'web') : path.resolve('apps/workbench/web');
   if (temporary) {
@@ -81,7 +81,8 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
     app.get(portal ? '/workspace/' + deviceId + '/' : '/', (_req,res) => setTimeout(() => res.type('html').send(workspaceHtml(path.dirname(webRoot), {
       deviceId: device.id, deviceName: device.name, userId: 'fixture-user', cloudOrigin: '', local: !portal,
     })), documentDelay));
-    app.get(portal ? ['/', '/contexts', '/workbench'] : '/contexts', (_req,res) => res.sendFile(path.join(webRoot, 'cloud/index.html')));
+    app.get(portal ? ['/', '/contexts', '/workbench', '/devices'] : '/contexts', (_req,res) => res.sendFile(path.join(webRoot, 'cloud/index.html')));
+    if (installation) app.get('/hub/installations/:id', (req,res) => res.json({ ...installation, id:req.params.id, device_id:deviceId, online:true }));
     app.get('/hub/devices', (_req,res) => res.json({ items: [{ ...device, ...(portal ? { local_origin: fixtureOrigin } : {}) }] }));
     if (portal) app.get('/local/identity', (_req,res) => setTimeout(() => res.status(404).json({ error: 'not this device' }), probeDelay));
     app.get('/hub/session', (_req,res) => res.json({ user_id: 'fixture-user', username: 'Fixture user', registration_open: false }));

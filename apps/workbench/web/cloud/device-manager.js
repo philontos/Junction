@@ -1,5 +1,5 @@
 import { installationView } from './install-progress.js';
-import { devicePath, forgetLocalDevice } from './device-routing.js';
+import { devicePath, forgetLocalDevice, legacyLocalWorkspaceEnabled } from './device-routing.js';
 import { discoverLocalDevice } from './local-discovery.js';
 import { reconcileChildren } from '../js/core/keyed-list.js';
 import { withContext } from './context-link.js';
@@ -30,6 +30,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
   document.body.append(dialog);
   const $ = id => dialog.querySelector('#' + id);
   const reference = () => getReference?.() || null;
+  const installedPath = device => withContext(legacyLocalWorkspaceEnabled() ? '/local/open/' + encodeURIComponent(device) : devicePath(device, user), reference());
   const enter = url => { if (onEnter) onEnter(url); else location.assign(Theme.url(url)); };
   const openDevice = (url, id) => { if (onEnter) onEnter(url, id); else enter(url); };
   const currentUser = user, installationKey = 'switchyard-install:' + user;
@@ -67,21 +68,20 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     }
     $('setup-enter').hidden=!view.complete;
     if(view.complete){
-      $('setup-enter').href=withContext('/local/open/'+encodeURIComponent(record.device_id), reference());
+      $('setup-enter').href=installedPath(record.device_id);
       $('setup-enter').textContent='开始工作';
       $('command').parentElement.hidden=true; $('setup-help').hidden=true;
     }
   }
-  function openInstalledLocal(record, items) {
-    // An online device is not proof that it belongs to this browser's computer.
-    // Only continue the installation initiated in this tab; never guess from the
-    // device list. Wait for the local listener's advertised capability as well.
-    if (!dialog.open || document.hidden || !installationView(record).complete || !items.some(d => d.id === record.device_id && d.online && d.local_workspace)) return;
+  function openInstalledWorkspace(record, items) {
+    // Only continue the installation initiated in this tab. Normal entry needs
+    // an online device; the archived direct route also needs its local listener.
+    if (!dialog.open || document.hidden || !installationView(record).complete || !items.some(d => d.id === record.device_id && d.online && (!legacyLocalWorkspaceEnabled() || d.local_workspace))) return;
     installationId = '';
     try { sessionStorage.removeItem(installationKey); } catch {}
-    $('setup-status').textContent = '连接成功 · 正在打开本机工作台';
+    $('setup-status').textContent = '连接成功 · 正在打开工作台';
     navigating = true;
-    enter(withContext('/local/open/' + encodeURIComponent(record.device_id), reference()));
+    enter(installedPath(record.device_id));
   }
   const computer = '<span class="j-icon" data-icon="monitor" aria-hidden="true"></span>';
   async function refresh() {
@@ -92,7 +92,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     const [{items}, installation] = await Promise.all([api('devices'),id ? api('installations/'+id) : null]);
     if(installation && installationId===id){
       renderInstallation(installation);
-      openInstalledLocal(installation,items);
+      openInstalledWorkspace(installation,items);
     }
     if (navigating) return;
     const discovery = await discoverLocalDevice(currentUser, items, { retry: retryDiscovery });

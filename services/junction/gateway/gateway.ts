@@ -12,16 +12,17 @@ import { TunnelBroker } from './tunnel.js';
 import { fail, proxyHttp, proxyUpgrade } from '../../../packages/node-transport/proxy.js';
 import { junctionProvisioner } from './registration.js';
 import { readContext } from './context-read.js';
-import { localEntryHtml, workspaceHtml } from '../../../apps/workbench/server/cloud/workspace.js';
+import { localEntryHtml, workspaceHtml, withLegacyLocalWorkspace } from '../../../apps/workbench/server/cloud/workspace.js';
 import { publicAssetHeaders } from '../../../apps/workbench/server/http/static-assets.js';
 
-export interface GatewayConfig { root: string; data: string; origin: string; junctionPort: number; bundle?: string; registrationTokenFile?: string }
+export interface GatewayConfig { root: string; data: string; origin: string; junctionPort: number; bundle?: string; registrationTokenFile?: string; legacyLocalWorkspace?: boolean }
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const bearer = (authorization = '') => /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization)?.[1] || '';
 const cookie = (header = '') => /(?:^|;\s*)sw_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(header)?.[1] || '';
 
 export function createGateway(config: GatewayConfig) {
   const origin = new URL(config.origin).origin, secure = origin.startsWith('https:');
+  const legacyLocalWorkspace = config.legacyLocalWorkspace === true;
   const provision = config.registrationTokenFile ? junctionProvisioner(config.junctionPort,config.registrationTokenFile) : null;
   const store = new CloudStore(config.data), broker = new TunnelBroker();
   const app = express(); app.disable('x-powered-by');
@@ -88,12 +89,13 @@ export function createGateway(config: GatewayConfig) {
     for (const [socket,binding] of terminals) if(digest(binding.session)===digest(token)) socket.destroy();
     res.setHeader('Set-Cookie',`sw_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`); res.json({ok:true});
   });
-  const devices = (userId: string) => store.devices(userId).map(d=>({...d,online:broker.nodes.has(d.id),local_workspace:broker.localAvailable(d.id),local_origin:broker.localOrigin(d.id)}));
+  const devices = (userId: string) => store.devices(userId).map(d=>({...d,online:broker.nodes.has(d.id),local_workspace:legacyLocalWorkspace && broker.localAvailable(d.id),local_origin:legacyLocalWorkspace ? broker.localOrigin(d.id) : undefined}));
   app.get('/hub/devices', (req,res) => res.json({items:devices(user(req).id)}));
   app.post('/hub/devices/:id/local-access', async (req,res) => {
     try {
       csrf(req);const u=user(req);rate('local-access:'+u.id,120);
       const device=store.device(req.params.id,u.id);if(!device)throw new CloudError(404,'设备不存在。');
+      if (!legacyLocalWorkspace) throw new CloudError(410,'本机直连已停用，请从工作台进入该设备。');
       const result=await broker.localAccess(device.id,{user_id:u.id,username:u.username,task_id:typeof req.body?.task_id==='string'?req.body.task_id:undefined});
       if(!store.session(cookie(req.headers.cookie)) || !store.device(device.id,u.id))throw new CloudError(401,'登录或设备绑定已失效。');
       res.json({...result,user_id:u.id});
@@ -182,18 +184,19 @@ export function createGateway(config: GatewayConfig) {
   app.get(new RegExp(`^/workspace/(${uuid})/?$`), (req,res) => {
     const u=store.session(cookie(req.headers.cookie));if(!u){res.redirect('/?next='+encodeURIComponent(req.originalUrl));return;}
     const device=store.device(req.params[0],u.id);if(!device)throw new CloudError(404,'设备不存在。');
-    res.type('html').send(workspaceHtml(config.root,{deviceId:device.id,deviceName:device.name,userId:u.id,cloudOrigin:origin}));
+    res.type('html').send(workspaceHtml(config.root,{deviceId:device.id,deviceName:device.name,userId:u.id,cloudOrigin:origin,legacyLocalWorkspace}));
   });
   app.get(new RegExp(`^/local/open/(${uuid})$`), (req,res) => {
     const u=store.session(cookie(req.headers.cookie));
     if(!u){res.redirect('/?next='+encodeURIComponent(req.originalUrl));return;}
     const device=store.device(req.params[0],u.id);if(!device)throw new CloudError(404,'设备不存在。');
-    res.type('html').send(localEntryHtml(config.root,origin,device.id));
+    if (!legacyLocalWorkspace) { res.redirect('/workspace/' + device.id + '/' + new URL(req.originalUrl, origin).search); return; }
+    res.type('html').send(localEntryHtml(config.root,origin,device.id,'cloud',true));
   });
   // Public shell only: the browser checks its same-tab nonce and authenticated
   // account before remembering a routing preference. This grants no API access.
-  app.get('/local/connected', (_req,res) => res.type('html').send(localEntryHtml(config.root,origin,'','confirm')));
-  app.get(['/', '/contexts', '/devices', '/workbench'], (_req,res) => res.sendFile(path.join(config.root,'web/cloud/index.html')));
+  app.get('/local/connected', (_req,res) => res.type('html').send(localEntryHtml(config.root,origin,'','confirm',legacyLocalWorkspace)));
+  app.get(['/', '/contexts', '/devices', '/workbench'], (_req,res) => res.type('html').send(withLegacyLocalWorkspace(fs.readFileSync(path.join(config.root,'web/cloud/index.html'),'utf8'),legacyLocalWorkspace)));
   app.get('/install.sh', (_req,res) => {
     const script=fs.readFileSync(path.join(config.root,'scripts/cloud-install.sh'),'utf8').replaceAll('__SWITCHYARD_ORIGIN__',origin);
     res.type('text/plain').send(script);
