@@ -109,7 +109,29 @@ try {
   await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=pending]')");
   test.agent.receipt(48, submitted.id, 'delivered');
   await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=delivered]')");
+  // Consecutive inputs can be accepted after their acknowledgement times out.
+  // A native item with the exact client ID must clear only its own warning.
+  for (const text of ['追加要求一', '追加要求二']) {
+    await cdp.evaluate(`(()=>{const input=document.getElementById('ti-field');input.value=${JSON.stringify(text)};input.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('ti-send').click();})()`);
+  }
+  await until(() => test.writes.filter(write => write.operation === 'submit').length === 3);
+  const pendingInputs=test.writes.filter(write => write.operation === 'submit').slice(-2);
+  for (const input of pendingInputs) test.agent.receipt(48,input.id,'unknown','等待消息确认超时：'+input.id);
+  await wait("!document.getElementById('ti-recover').hidden");
+  await cdp.evaluate("document.getElementById('ti-field').value='尚未发送的草稿';document.getElementById('ti-field').dispatchEvent(new Event('input',{bubbles:true}));true");
+  const confirmInput=input=>test.agent.item(48,{id:'native-'+input.id,clientId:input.id,turnId:'late',kind:'user',nativeType:'user',text:input.args.text});
+  confirmInput(pendingInputs[1]);
+  await wait(`document.querySelector('[data-item="native-${pendingInputs[1].id}"]')`);
+  assert.equal(await cdp.evaluate("document.getElementById('ti-recover').hidden"),false,'one acknowledged input cannot clear another unresolved input');
+  confirmInput(pendingInputs[0]);
+  await wait("document.getElementById('ti-recover').hidden && !document.getElementById('term-status').textContent.includes('待确认')");
+  test.agent.receipt(48,pendingInputs[0].id,'unknown','迟到的旧回执');
+  await pause(400);
+  assert.equal(await cdp.evaluate("document.getElementById('ti-recover').hidden"),true,'an old receipt cannot restore a resolved recovery warning');
+  assert.equal(await cdp.evaluate("document.getElementById('ti-field').value"),'尚未发送的草稿');
+  assert.equal(test.writes.filter(write => write.operation === 'submit').length,3,'settling receipts never resends an input');
+  await shot('late-input-confirmed');
   assert.deepEqual(browser.errors, []);
-  console.log('feedback: stable 1440/390/320px layouts; light/dark; reduced motion; preserved fields; explicit retry; no replay on unknown/reconnect; one error notice; shared message receipts passed');
+  console.log('feedback: stable 1440/390/320px layouts; light/dark; reduced motion; preserved fields; explicit retry; no replay on unknown/reconnect; one error notice; shared message receipts; consecutive delayed inputs clear their own warnings without disturbing drafts');
 } catch (error) { await shot('failure'); throw error; }
 finally { await browser.close(); await test.close(); }

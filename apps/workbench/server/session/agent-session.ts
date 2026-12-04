@@ -30,7 +30,7 @@ export class AgentTaskSession {
   private catalogLoaded = false;
   private catalogError = "";
   private listeners = new Set<(event: object) => void>();
-  private records = new Map<string, { signature: string; receipt: Receipt; at: number }>();
+  private records = new Map<string, { signature: string; operation: string; receipt: Receipt; at: number }>();
   private content = new Map<string, AgentItem>();
   private contentBytes = 0;
   private queue = Promise.resolve();
@@ -85,7 +85,15 @@ export class AgentTaskSession {
   listen(fn: (event: object) => void) { this.touched = Date.now(); this.listeners.add(fn); return () => { this.touched = Date.now(); this.listeners.delete(fn); }; }
   close() { this.closed = true; this.side?.session.close(); this.side = null; this.adapter.close(); this.listeners.clear(); this.content.clear(); this.contentBytes = 0; }
   private emit(event: object) { for (const listener of this.listeners) listener(event); }
+  private confirmInput(item: AgentItem) {
+    if (item.kind !== "user" || !item.clientId) return;
+    const entry = this.records.get(item.clientId);
+    if (entry?.operation !== "submit" || entry.receipt.state === "delivered") return;
+    entry.receipt = { type: "receipt", id: item.clientId, state: "delivered" };
+    this.emit(entry.receipt);
+  }
   private remember(item: AgentItem) {
+    this.confirmInput(item);
     const old = this.content.get(item.id);
     if (old) this.contentBytes -= old.text.length + (old.detail?.length || 0);
     this.content.set(item.id, item); this.contentBytes += item.text.length + (item.detail?.length || 0);
@@ -111,7 +119,10 @@ export class AgentTaskSession {
   }
   async history(cursor?: string | null, limit?: number) {
     const page = await this.adapter.history(cursor, historyPageSize(limit));
-    for (const item of page.items) if (!this.content.has(item.id)) this.remember(item);
+    for (const item of page.items) {
+      this.confirmInput(item);
+      if (!this.content.has(item.id)) this.remember(item);
+    }
     return { items: page.items.map(previewItem), cursor: page.cursor };
   }
   async item(id: string, turnId: string) {
@@ -124,7 +135,14 @@ export class AgentTaskSession {
     return { text: text.slice(offset, offset + 64000), total: text.length, offset };
   }
   async status() { return { ...await this.adapter.status(), nextModel: this.selection }; }
-  receipt(id: string): Receipt { return this.records.get(id)?.receipt || { type: "receipt", id, state: "unknown" }; }
+  receipt(id: string): Receipt {
+    const existing = this.records.get(id)?.receipt;
+    if (existing) return existing;
+    // A restarted workbench may have history from the still-running host but
+    // no in-memory operation ledger. Only an exact native input proves delivery.
+    const confirmed = [...this.content.values()].some(item => item.kind === "user" && item.clientId === id);
+    return { type: "receipt", id, state: confirmed ? "delivered" : "unknown" };
+  }
   execute(id: string, operation: string, args: any, alive: () => boolean) {
     const signature = createHash("sha256").update(JSON.stringify([operation, args])).digest("hex");
     const old = this.records.get(id);
@@ -133,7 +151,7 @@ export class AgentTaskSession {
     if (this.records.size >= 1000 || [...this.records.values()].filter(r => r.receipt.state === "pending").length >= 32) {
       return { type: "receipt", id, state: "failed", error: "待处理操作过多，请稍后重试。" };
     }
-    const entry = { signature, receipt: { type: "receipt", id, state: "pending" } as Receipt, at: Date.now() };
+    const entry = { signature, operation, receipt: { type: "receipt", id, state: "pending" } as Receipt, at: Date.now() };
     this.records.set(id, entry);
     const run = async () => {
       try {
@@ -141,7 +159,7 @@ export class AgentTaskSession {
         const result = await this.perform(id, operation, args, alive);
         entry.receipt = { type: "receipt", id, state: "delivered", ...(result ? { result } : {}) };
       } catch (error) {
-        entry.receipt = { type: "receipt", id, state: error instanceof AgentOperationError && error.uncertain ? "unknown" : "failed", error: error instanceof Error ? error.message : "操作失败" };
+        if (entry.receipt.state !== "delivered") entry.receipt = { type: "receipt", id, state: error instanceof AgentOperationError && error.uncertain ? "unknown" : "failed", error: error instanceof Error ? error.message : "操作失败" };
       }
       this.emit(entry.receipt);
     };
