@@ -175,6 +175,17 @@ body.task-open .term-input.keys-open { --ti-keys-offset: 61px; } /* 44px key + 1
   min-height: 44px; height: 44px; max-height: 160px; padding: 10px 9px;
   resize: none; overflow-y: auto; }
 #ti-send { flex: none; width: auto; height: 44px; margin: 0; padding: 0 18px; font-size: 14px; }
+#ti-add-image { display: none; flex: none; align-items: center; justify-content: center;
+  width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0;
+  color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 8px; }
+#ti-add-image .j-icon { width: 20px; height: 20px; }
+#ti-add-image .sr-only { position: absolute; width: 1px; height: 1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+#ti-add-image:hover, #ti-add-image:active { color: var(--text); background: var(--surface-3); }
+#ti-add-image:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px), (any-pointer: coarse) {
+  #ti-add-image { display: inline-flex; }
+}
 
 /* Fixed special-key control: bottom-left, paired with Latest at bottom-right. */
 .ti-float {
