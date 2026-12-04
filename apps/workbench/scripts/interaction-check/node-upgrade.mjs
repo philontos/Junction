@@ -52,9 +52,12 @@ try {
   await click('.manage-versions');
   await wait("document.querySelectorAll('.version-row').length===3");
   assert.equal(await cdp.evaluate("document.querySelectorAll('.version-row button:not(:disabled)').length"),1);
+  await cdp.evaluate("document.querySelector('.version-row').style.minHeight='1400px';document.querySelector('.version-row:last-child').scrollIntoView({block:'center'});true");
   await click('.version-row:last-child button');
+  assert.ok(await cdp.evaluate("(()=>{const box=document.querySelector('#version-confirm').getBoundingClientRect(),dialog=document.querySelector('.device-manager').getBoundingClientRect();return box.top>=dialog.top && box.bottom<=dialog.bottom;})()"),'cleanup confirmation is visible even below a long version list');
   assert.equal(upgrades.deletions.length,0,'cleanup requires an explicit confirmation');
   await click('#cancel-delete-version');
+  await cdp.evaluate("document.querySelector('.version-row').style.minHeight='';true");
   assert.equal(upgrades.deletions.length,0);
   await click('.version-row:last-child button');upgrades.refuseDelete=true;
   await click('#delete-version');
