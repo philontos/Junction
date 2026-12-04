@@ -76,3 +76,14 @@ test("a legacy larger first page is retained intact and does not trigger extra w
   const count = f.writes.length; await f.channel.prefetch();
   assert.equal(f.channel.state.rows.length, 48); assert.equal(f.writes.length, count);
 });
+test("failed native answers keep their receipt without offering the unrelated history retry", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  const id = f.channel.command("answer", { id: "permission", answer: { choice: "accept", content: {} } });
+  f.channel.receive({ type: "receipt", id, state: "failed", error: "回答未发送，请重试。" });
+  assert.equal(f.channel.commands.get(id).state, "failed");
+  assert.equal(f.channel.commands.get(id).error, "回答未发送，请重试。");
+  assert.equal(f.channel.state.error, "");
+  const other = f.channel.command("compact", {});
+  f.channel.receive({ type: "receipt", id: other, state: "failed", error: "压缩失败" });
+  assert.equal(f.channel.state.error, "压缩失败", "other command errors still reach the general notice");
+});

@@ -41,6 +41,7 @@
     "test:mobile-keyboard": "node --import tsx apps/workbench/scripts/interaction-check/mobile-keyboard.mjs",
     "test:mobile-images": "node --import tsx apps/workbench/scripts/interaction-check/mobile-images.mjs",
     "test:agent-presentation": "node --import tsx apps/workbench/scripts/interaction-check/agent-presentation.mjs",
+    "test:interaction-feedback": "node --import tsx apps/workbench/scripts/interaction-check/interaction-feedback.mjs",
     "test:side-conversation": "node --import tsx apps/workbench/scripts/interaction-check/side-conversation.mjs",
     "test:side-native": "node --import tsx apps/workbench/scripts/interaction-check/native-side.mjs",
     "test:agent-native": "node --import tsx apps/workbench/scripts/interaction-check/native-agent.mjs",

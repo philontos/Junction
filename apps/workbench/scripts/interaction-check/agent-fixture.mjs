@@ -1,6 +1,7 @@
 // Deterministic protocol peer. No model, user log, filesystem task or tmux runs.
 export function createAgentFixture(tasks, latency, writes) {
   const sessions = new Map(), clients = new Map(), historyRequests = [], connections = []; let drop = false, failHistory = false, modelsDelay = 0;
+  const heldCommands = new Set();
   const models = ["model-a", "model-b"].map(id => ({ id, name: id, description: "Fixture model", efforts: ["low", "high"], defaultEffort: "low" }));
   const commands = ["model", "status", "compact", "review", "stop", "help", "btw"].map(name => ({ name, description: name + " fixture", kind: name === "stop" ? "interrupt" : name === "btw" ? "side" : name }));
   function session(id, side = false) {
@@ -17,6 +18,12 @@ export function createAgentFixture(tasks, latency, writes) {
   function broadcast(id, frame) { for (const client of clients.get(id) || []) client.send(frame); }
   return {
     historyRequests, connections,
+    holdCommands(...operations) { operations.forEach(operation => heldCommands.add(operation)); },
+    receipt(id, commandId, state, error) {
+      const receipt = { type: "receipt", id: commandId, state, ...(error ? { error } : {}) };
+      session(id).receipts.set(commandId, receipt); broadcast(id, receipt);
+    },
+    resolveInteraction(id, interactionId) { session(id).interactions.delete(interactionId); broadcast(id, { type: "resolved", id: interactionId }); },
     delayModels(ms) { modelsDelay = ms; },
     disconnect(id) { for (const client of clients.get(id) || []) client.ws.terminate(); },
     replaceHistory(id, items) { session(id).items = items; },
@@ -56,6 +63,10 @@ export function createAgentFixture(tasks, latency, writes) {
           if (frame.type === "command") {
             if (s.receipts.has(frame.id)) { send(s.receipts.get(frame.id)); return; }
             writes.push({ session: query.get("session"), sideId, ...frame });
+            if (heldCommands.has(frame.operation)) {
+              const pending = { type: "receipt", id: frame.id, state: "pending" };
+              s.receipts.set(frame.id, pending); send(pending); return;
+            }
             const receipt = { type: "receipt", id: frame.id, state: "delivered" }; s.receipts.set(frame.id, receipt);
             if (frame.operation === "submit") {
               const item = { id: "echo-" + frame.id, turnId: "latest", kind: "user", nativeType: "userMessage", clientId: frame.id,
