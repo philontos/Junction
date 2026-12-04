@@ -39,6 +39,7 @@ export function startNodeTunnel(server: string, token: string, port: number, onS
           ...(localAccess && m.capabilities?.includes('local-workspace/1') ? ['local-workspace/1', ...(localOrigin ? ['local-discovery/1'] : [])] : []),
           ...(release && m.capabilities?.includes('node-release/1') ? ['node-release/1'] : []),
           ...(release && m.capabilities?.includes('node-releases/1') ? ['node-releases/1'] : []),
+          ...(release && ['darwin','linux'].includes(process.platform) && m.capabilities?.includes('node-upgrade/1') ? ['node-upgrade/1'] : []),
         ];
         if (features.length) ws.send(JSON.stringify({ type: 'capabilities', features, local_origin: localOrigin, release: features.includes('node-release/1') ? release : undefined }));
         return;

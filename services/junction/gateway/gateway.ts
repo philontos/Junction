@@ -94,7 +94,7 @@ export function createGateway(config: GatewayConfig) {
     for (const [socket,binding] of terminals) if(digest(binding.session)===digest(token)) socket.destroy();
     res.setHeader('Set-Cookie',`sw_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`); res.json({ok:true});
   });
-  const devices = (userId: string) => store.devices(userId).map(d=>({...d,online:broker.nodes.has(d.id),release:broker.nodes.has(d.id) ? broker.nodes.get(d.id)?.release || null : store.deviceRelease(d.id) || null,release_management:broker.nodes.get(d.id)?.releaseManagement === true,local_workspace:legacyLocalWorkspace && broker.localAvailable(d.id),local_origin:legacyLocalWorkspace ? broker.localOrigin(d.id) : undefined}));
+  const devices = (userId: string) => store.devices(userId).map(d=>({...d,online:broker.nodes.has(d.id),release:broker.nodes.has(d.id) ? broker.nodes.get(d.id)?.release || null : store.deviceRelease(d.id) || null,release_management:broker.nodes.get(d.id)?.releaseManagement === true,automatic_upgrade:broker.nodes.get(d.id)?.automaticUpgrade === true,local_workspace:legacyLocalWorkspace && broker.localAvailable(d.id),local_origin:legacyLocalWorkspace ? broker.localOrigin(d.id) : undefined}));
   app.get('/hub/devices', (req,res) => res.json({items:devices(user(req).id),latest_release:publishedRelease(config.bundle)}));
   app.post('/hub/devices/:id/local-access', async (req,res) => {
     try {
@@ -138,7 +138,7 @@ export function createGateway(config: GatewayConfig) {
     if (target?.device_id && device?.id !== target.device_id) throw new CloudError(403, '请在指定设备的终端执行升级命令，保留原节点凭据。');
     const row=store.claimInstallation(String(req.body.code || ''),String(req.body.instance_id || ''));
     if(device && store.recordAccountConflict(row,device))throw new CloudError(412,'这台设备已绑定其他账号，请回到网页选择保留原绑定或切换账号。');
-    res.json({id:row.id,expires:row.expires,bundle_hash:target?.bundle_hash || null});
+    res.json({id:row.id,expires:row.expires,bundle_hash:target?.bundle_hash || null,target:target || null});
   });
   app.post('/hub/installations/progress', (req,res) => {
     rate('install-progress:'+clientIp(req),1200);
