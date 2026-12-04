@@ -30,6 +30,16 @@ export function devicePath(device, user, task) {
   const local = localDevice(user)?.device === device;
   return (local ? '/local/open/' + device : '/workspace/' + device + '/') + (validTask(task) ? '?task=' + encodeURIComponent(task) : '');
 }
+// Keep each desktop tab pinned to its execution device. Native anchors open
+// synchronously from the user's click, preserving modifier keys and theme links.
+export function configureDeviceLink(link, device, currentDevice) {
+  const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/.test(navigator.userAgent || '')
+    || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const newTab = device !== currentDevice && !mobile && matchMedia('(hover: hover) and (pointer: fine)').matches;
+  link.target = newTab ? '_blank' : '';
+  link.rel = newTab ? 'noopener' : '';
+  link.title = newTab ? (globalThis.I18N?.lang === 'zh' ? '在新标签页打开此设备' : 'Open this device in a new tab') : '';
+}
 export function forgetLocalDevice(user, device) {
   if (localDevice(user)?.device !== device) return;
   remembered.delete(user);
