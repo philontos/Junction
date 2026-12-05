@@ -25,7 +25,10 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
         response.on('error',reject);
         response.on('end',()=>{try{const value=JSON.parse(text);if(response.statusCode!>=400) reject(new CloudError(response.statusCode!,value.error || '节点操作失败。'));else resolve(value);}catch{reject(new Error('节点响应无效，请升级节点。'));}finally{stream.destroy();}});
       });
-      request.setTimeout(120_000,()=>request.destroy(new Error('设备操作超时；请核对执行记录。')));
+      // The relay is a WebSocket Duplex, not a net.Socket. ClientRequest's
+      // setTimeout calls socket.setTimeout and crashes on that stream type.
+      const timeout=setTimeout(()=>request.destroy(new Error('设备操作超时；请核对执行记录。')),120_000);
+      timeout.unref();request.on('close',()=>clearTimeout(timeout));
       request.on('error',error=>{stream.destroy();reject(error);}); request.end(data);
     });
   }
