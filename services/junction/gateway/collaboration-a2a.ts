@@ -27,6 +27,16 @@ export function installA2A(app: Express, store: CollaborationStore, origin: stri
   const taskStore:TaskStore={
     async save(task,context) {
       const owner=scope(context); if(!owner) throw new Error('Authentication required');
+      // The SDK persists cancellation directly after an event bus has closed.
+      // Keep that transition in the delivery domain too, so a later owner
+      // approval cannot revive a request canceled while waiting for consent.
+      if(task.status?.state===TaskState.TASK_STATE_CANCELED) {
+        const previous=store.db.prepare('SELECT body FROM collaboration_a2a_tasks WHERE id=? AND owner=?').get(task.id,owner) as {body:string}|undefined;
+        const requestId=previous && Task.fromJSON(JSON.parse(previous.body)).metadata?.requestId;
+        if(typeof requestId!=='string' || requestId!==task.metadata?.requestId)throw new Error('Unknown delivery');
+        const changed=store.db.prepare("UPDATE collaboration_requests SET state='canceled' WHERE id=? AND state IN ('ready','auth-required')").run(requestId);
+        if(!changed.changes && store.request(requestId)?.state!=='canceled')throw new Error('Delivery has already started.');
+      }
       // A task ID may never be rebound to another authenticated actor.
       store.db.prepare('INSERT INTO collaboration_a2a_tasks VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body WHERE owner=excluded.owner').run(task.id,owner,JSON.stringify(Task.toJSON(task)));
     },

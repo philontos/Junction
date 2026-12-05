@@ -113,6 +113,12 @@ test('official A2A JSON-RPC roundtrip: authorization, approval, task persistence
     store.decide('alice','sdk-message',true);await dispatch('sdk-message');
     const completed=await rpc(a.token,'GetTask',{id:task.id});assert.equal(completed.result.status.state,'TASK_STATE_COMPLETED');
     assert.equal(completed.result.artifacts[0].name,'Delivery receipt');
+    const waiting=await rpc(a.token,'SendMessage',{message:{messageId:'canceled-message',role:'ROLE_USER',contextId:room.id,parts:[{text:'Cancel before approval'}],metadata:{junction:{target:b.actor.id,action:'execute'}}}});
+    assert.ok((await rpc(c.token,'CancelTask',{id:waiting.result.task.id})).error);
+    assert.equal(store.request('canceled-message')?.state,'auth-required');
+    const canceled=await rpc(a.token,'CancelTask',{id:waiting.result.task.id});assert.equal(canceled.error,undefined,JSON.stringify(canceled));
+    assert.equal(store.request('canceled-message')?.state,'canceled');
+    store.decide('alice','canceled-message',true);assert.equal(store.claim('canceled-message'),null,'later approval cannot revive a canceled delivery');
   }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));db.close();}
 });
 test('real gateway enforces account, origin and device boundaries before opening native sessions',async t=>{
