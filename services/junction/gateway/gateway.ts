@@ -14,6 +14,7 @@ import { junctionProvisioner } from './registration.js';
 import { readContext } from './context-read.js';
 import { localEntryHtml, workspaceHtml } from '../../../apps/workbench/server/cloud/workspace.js';
 import { publicAssetHeaders } from '../../../apps/workbench/server/http/static-assets.js';
+import { registerCollaboration } from './collaboration.js';
 
 export interface GatewayConfig { root: string; data: string; origin: string; junctionPort: number; bundle?: string; registrationTokenFile?: string }
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -61,6 +62,15 @@ export function createGateway(config: GatewayConfig) {
     next();
   });
   app.get('/healthz', (_req,res) => res.json({status:'ok',service:'switchyard-cloud',protocol:'switchyard-tunnel/1'}));
+  registerCollaboration(app,store,broker,origin,req=>{
+    const token=bearer(req.headers.authorization);
+    if(token) {
+      const device=store.deviceByToken(token);
+      if(!device) throw new CloudError(401,'设备凭证无效。');
+      return device.user_id;
+    }
+    csrf(req);return user(req).id;
+  });
   app.use('/hub', express.json({limit:'8kb'}));
   app.post('/hub/register', async (req,res) => {
     try {

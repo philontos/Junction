@@ -13,6 +13,7 @@ import { toast, showLoading, hideLoading } from "../core/feedback.js";
 import { confirmDialog, confirmDialogWithCheckbox } from "../core/dialog.js";
 import { Selects } from "../core/select.js";
 import { state } from "../core/state.js";
+import { collaborationAvailable, createSpace } from './collaboration.js';
 import { taskLifecycle, taskRuntimePresentation } from "../core/task-lifecycle.js";
 import { openPty, disposePty, prunePanes, setClaudeSession, setTaskReferences,
          openPending, updatePending, failPending, closePending, pendingIsActive, showPending } from "./terminal.js";
@@ -233,6 +234,12 @@ export function openTaskModal(repoId = null) {
   refreshAgentChoices(nodeTask?.hostId ?? null);
   sheetOpened();   // claim the mobile history entry BEFORE the sheet paints (list still on the glass)
   $("task-modal").style.display = "flex";
+  $("task-modal").classList.toggle("space-create", collaborationAvailable());
+  if (collaborationAvailable()) {
+    $("t-prompt").placeholder = "任务原则、目标与约束（可选）";
+    const existing = $("t-workspace").querySelector('option[value="directory"]');
+    if (existing) existing.disabled = true;
+  }
   if (modalProviderAvailable) refreshProviders();      // fill the target node's backend picker
   setTimeout(() => $("t-title").focus(), 30);
 }
@@ -258,6 +265,7 @@ export function cancelTaskModal() { closeTaskModal(); sheetCancelled(); }
 // here. Branches are listed live by the node itself (its mirror is over there);
 // title and prompt behave exactly like a local dispatch.
 export function openNodeTaskModal(hostId, repoId) {
+  $("task-modal").classList.remove("space-create");
   const repo = state.fleet[hostId]?.repos?.find(r => r.id === repoId && (!r.status || r.status === "ready"));
   if (!repo) return toast(t("toast.repoNotReady"), "error");
   nodeTask = { hostId, repo };
@@ -391,6 +399,15 @@ export async function addTask() {
   if (directoryCheckPending) return;
   if ((nodeTask || taskRepoId) && !taskBranchLoader.ready) return toast(t("task.branchesRequired"), "error");
   if (nodeTask) return addNodeTask();
+  if (collaborationAvailable()) {
+    directoryCheckPending = true;
+    try {
+      await createSpace($("t-title").value.trim(), $("t-prompt").value, {repo_id:taskRepoId,base_branch:taskRepoId?Selects["t-base"].value:null});
+      closeTaskModal();
+    } catch(error) { toast(error.message,"error"); }
+    finally { directoryCheckPending = false; }
+    return;
+  }
   let destination;
   try { destination = workspaceSelection($("t-workspace").value, $("t-cwd").value); }
   catch (e) { $("t-cwd").focus(); return toast(e.message, "error"); }

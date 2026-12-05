@@ -627,6 +627,16 @@ export function showTermEmpty() {
 }
 function hideTermEmpty() { $("term-empty").classList.add("hidden"); }
 
+// Logical task spaces have a browser-owned surface, and no terminal until an
+// explicit recipient starts working. They share the same navigation/composer.
+export function openTaskSurface(id, title) {
+  hidePendingView();
+  for (const pane of panes.values()) pane.pane.style.display = "none";
+  activeId = null; activePending = null;
+  hideTermEmpty(); pendingBar(title);
+  onShow?.(id);
+}
+
 // ---- pending creation windows ----
 // A task being created has no tmux session yet, so it can't own a real pane. While
 // the POST is in flight we drop a lightweight placeholder into the #term stack: a

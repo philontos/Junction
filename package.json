@@ -5,7 +5,8 @@
   "type": "module",
   "workspaces": [
     "apps/workbench",
-    "packages/agent-adapters/node"
+    "packages/agent-adapters/node",
+    "services/junction/gateway"
   ],
   "engines": {
     "node": ">=22"
@@ -20,6 +21,7 @@
     "tdsp": "npm run tdsp --workspace=@junction/workbench --",
     "typecheck": "node deploy/context-types.mjs --check && tsc --noEmit --allowImportingTsExtensions",
     "test:targeted": "node deploy/test-node.mjs",
+    "test:collaboration": "node --import tsx --test services/junction/gateway/collaboration.test.ts && node --import tsx apps/workbench/scripts/interaction-check/collaboration.mjs",
     "test:context": ".venv/bin/python -m pytest services/junction/tests/test_parsers.py services/junction/tests/test_pi.py services/junction/tests/test_fidelity.py services/junction/tests/test_content_contract.py",
     "build": "node deploy/build.mjs",
     "postinstall": "node deploy/postinstall.mjs",

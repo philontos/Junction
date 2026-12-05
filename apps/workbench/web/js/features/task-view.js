@@ -10,6 +10,10 @@ import { initAgentViews, openAgentView, closeAgentView, disposeAgentView, agentS
 
 const tasks = new Map();
 let active = null, field, status, recovery, keyButtons = [];
+let surface = null;
+export function registerTaskSurface(value) { surface = value; }
+export function refreshTaskSurface() { if (active !== null && surface?.owns(active)) paintStatus(); }
+const custom = id => surface?.owns(id);
 const mobile = () => window.matchMedia("(max-width: 760px)").matches;
 const keys = { 1: "1", 2: "2", 3: "3", tab: "\t", up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", int: "\x03" };
 const images = createImageDrafts({ upload: uploadDraftImage, change(id) {
@@ -33,7 +37,7 @@ function grow() {
 }
 function paintAction() {
   const button = $("ti-send"), hasDraft = !!(field.value.trim() || images.items(active).length);
-  const current = active !== null && get(active).unified ? agentState(active) : null;
+  const current = custom(active) ? surface.state() : active !== null && get(active).unified ? agentState(active) : null;
   const stop = current?.running && !hasDraft, key = stop ? "m.stop" : "m.send";
   button.dataset.action = stop ? "stop" : "send"; button.dataset.i18n = key;
   button.textContent = I18N.t(key);
@@ -63,6 +67,7 @@ function paintStatus() {
   if (!status || active === null) return;
   paintAction();
   const state = get(active), transport = interactionState(active);
+  if (custom(active)) { status.textContent = surface.state().error || ""; recovery.hidden = true; return; }
   if (state.unified) {
     const current = agentState(active), issue = recoveryEntry(state)?.[1];
     const label = current.error || (issue ? I18N.t("interaction." + issue.state) : !current.connected ? "连接中…" : current.pending ? "处理中…" : current.running ? "执行中" : "");
@@ -82,7 +87,7 @@ function paintStatus() {
 }
 
 export function activateTaskView(id, readable) {
-  capture(); active = id;
+  capture(); surface?.hide(); active = id;
   const state = get(id); state.readable = !!readable; state.unified = !!agentTarget(id);
   field.value = state.draft;
   field.setSelectionRange(state.start ?? field.value.length, state.end ?? field.value.length);
@@ -94,17 +99,21 @@ export function activateTaskView(id, readable) {
 }
 
 export function deactivateTaskView() {
-  capture(); active = null; closeReading(); closeAgentView();
+  capture(); surface?.hide(); active = null; closeReading(); closeAgentView();
   document.body.classList.remove("task-open");
   document.body.classList.add("mode-live");
   if (status) status.textContent = "";
 }
 export function resumeTaskView() { if (active !== null) setTaskMode(get(active).mode); }
-export function suspendTaskView() { closeReading(); closeAgentView(); }
+export function suspendTaskView() { closeReading(); closeAgentView(); surface?.hide(); }
 
 export function setTaskMode(mode) {
   if (active === null) return;
   const state = get(active), live = mode === "live" || !state.readable;
+  if (custom(active)) {
+    closeReading(); closeAgentView(); document.body.classList.remove("mode-live");
+    surface.show(active); return;
+  }
   if (state.unified) {
     closeReading(); document.body.classList.remove("mode-live"); openAgentView(active, agentTarget(active));
     if (!mobile()) field.focus({ preventScroll: true }); return;
@@ -123,6 +132,19 @@ function submit(kind = "submit") {
   if (active === null) return;
   capture();
   const id = active, state = get(id);
+  if (custom(id)) {
+    if (!state.draft.trim()) return;
+    const draft = state.draft;
+    void surface.submit(draft).then(accepted => {
+      if (!accepted) return;
+      if (active === id) capture();
+      if (state.draft === draft) {
+        state.draft = ""; state.start = state.end = 0;
+        if (active === id) { field.value = ""; grow(); }
+      }
+    }).catch(error => { if (active === id) status.textContent = error.message; });
+    return;
+  }
   if (!images.ready(id)) { status.textContent = I18N.t(images.items(id).some(image => image.state === "failed") ? "image.failed" : "image.pending"); return; }
   if (state.unified) {
     if (!state.draft.trim() && !images.items(id).length) return;
@@ -152,7 +174,7 @@ function submit(kind = "submit") {
 
 function sendKey(key) {
   if (active === null || !keys[key]) return;
-  if (get(active).unified) return;
+  if (get(active).unified || custom(active)) return;
   if (key === "tab" && field.value) { submit("complete"); return; }
   if (!sendToPane(active, "input", keys[key])) {
     status.textContent = I18N.t("interaction.unavailable"); status.dataset.state = "unavailable";
@@ -218,18 +240,24 @@ export function initTaskView() {
     },
     dispose(id) { disposeAgentView(id); tasks.delete(id); images.clear(id); disposeReading(id); },
   });
-  field.addEventListener("input", () => { capture(); grow(); if (active !== null && get(active).unified) agentDraftChanged(field.value); });
+  field.addEventListener("input", () => { capture(); grow(); if (custom(active)) surface.draft(field.value); else if (active !== null && get(active).unified) agentDraftChanged(field.value); });
   // First-touch focus, caret placement and keyboard panning belong to the
   // browser. mobile.js follows its geometry without overriding the gesture.
   field.addEventListener("paste", event => {
     if (active === null) return;
     const files = clipboardImages(event);
+    if (files.length && custom(active)) { event.preventDefault(); status.textContent = "图片请在该 Agent 的原会话中发送。"; return; }
     if (files.length && !images.add(active, files)) {
       status.textContent = I18N.t("image.limit"); status.dataset.state = "failed";
     }
   });
   field.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
+    if (custom(active)) {
+      if (surface.key?.(event)) return;
+      if (event.key === "Enter" && !event.shiftKey && (!mobile() || event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
+      return;
+    }
     if (active !== null && get(active).unified) {
       if (agentKey(event)) return;
       if (event.key === "Enter" && !event.shiftKey && (!mobile() || event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
@@ -252,7 +280,7 @@ export function initTaskView() {
   $("ti-send").addEventListener("click", event => {
     if (event.detail > 1) return; // A send double-click must not become a stop.
     paintAction();
-    if ($("ti-send").dataset.action === "stop") stopAgent(active);
+    if ($("ti-send").dataset.action === "stop") { if(custom(active)) surface.stop(); else stopAgent(active); }
     else submit();
   });
   recovery.addEventListener("click", () => {

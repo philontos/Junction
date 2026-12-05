@@ -188,7 +188,9 @@ verify_tools() {
 }
 verify_release() {
   (cd "$1" && node --input-type=module - <<'JS'
-import Database from 'better-sqlite3';
+import { createRequire } from 'node:module';
+const require = createRequire(process.cwd() + '/apps/workbench/package.json');
+const Database = require('better-sqlite3');
 import pty from 'node-pty';
 const db = new Database(':memory:');
 if (db.prepare('SELECT 1 AS ok').get().ok !== 1) process.exit(1);

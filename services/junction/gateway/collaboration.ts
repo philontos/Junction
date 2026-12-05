@@ -1,0 +1,140 @@
+import crypto from 'node:crypto';
+import http from 'node:http';
+import type { Express, Request } from 'express';
+import express from 'express';
+import { CloudStore, CloudError, digest } from './store.js';
+import { TunnelBroker } from './tunnel.js';
+import { CollaborationStore, publicParticipant, type RequestRecord } from './collaboration-store.js';
+import { fail, proxyHttp } from '../../../packages/node-transport/proxy.js';
+import type { Principal } from '../../../packages/collaboration/permissions.js';
+import { installA2A } from './collaboration-a2a.js';
+
+export function registerCollaboration(app: Express, accounts: CloudStore, broker: TunnelBroker, origin: string,
+  authenticate: (req: Request) => string) {
+  const store=new CollaborationStore(accounts.db);
+  async function node(device: string, owner: string, route: string, body?: object) {
+    if(!accounts.device(device,owner)) throw new CloudError(404,'执行设备已解绑或不属于当前账号。');
+    const stream=await broker.open(device);
+    if(!accounts.device(device,owner)) { stream.destroy(); throw new CloudError(403,'设备绑定已变更。'); }
+    return new Promise<any>((resolve,reject) => {
+      const data=body ? JSON.stringify(body) : '';
+      const request=http.request({host:'127.0.0.1',path:route,method:body?'POST':'GET',createConnection:()=>stream,
+        headers:{connection:'close',...(body?{'content-type':'application/json','content-length':Buffer.byteLength(data)}:{})}}, response => {
+        let text=''; response.setEncoding('utf8');
+        response.on('data',chunk=>{text+=chunk;if(text.length>4*1024*1024) request.destroy(new Error('响应过大。'));});
+        response.on('error',reject);
+        response.on('end',()=>{try{const value=JSON.parse(text);if(response.statusCode!>=400) reject(new CloudError(response.statusCode!,value.error || '节点操作失败。'));else resolve(value);}catch{reject(new Error('节点响应无效，请升级节点。'));}finally{stream.destroy();}});
+      });
+      request.setTimeout(120_000,()=>request.destroy(new Error('设备操作超时；请核对执行记录。')));
+      request.on('error',error=>{stream.destroy();reject(error);}); request.end(data);
+    });
+  }
+  const executing=new Map<string,Promise<void>>();
+  async function dispatch(id: string) {
+    const entry=store.request(id); if(!entry) return;
+    // Serialize startup and submission per native session, including concurrent
+    // tabs and A2A senders. The durable claim is the authority across restarts.
+    const previous=executing.get(entry.target) || Promise.resolve();
+    const pending=previous.catch(()=>{}).then(async()=>{
+      const request=store.claim(id);if(!request) return;
+      const target=store.actor(request.target)!;
+      if(!accounts.device(target.device,target.owner)) {store.finish(id,'failed','执行设备已解绑。');return;}
+      if(request.action==='receive') {store.finish(id,'delivered');return;}
+      const room=store.room(target.owner,request.room);
+      let token: string | undefined;
+      if(!target.task) { token=crypto.randomBytes(32).toString('base64url');store.db.prepare('UPDATE collaboration_actors SET token_hash=? WHERE id=?').run(digest(token),target.id); }
+      try {
+        const result=await node(target.device,target.owner,'/api/collaboration-runtime/send',{
+          id,actor:publicParticipant(target),room:{id:room.id,title:room.title,description:room.description},
+          text:request.text,source:request.source,origins:JSON.parse(request.origins),references:JSON.parse(request.references),
+          connection:token?{url:origin+'/a2a',token}:undefined,
+        });
+        if(result.task) store.db.prepare('UPDATE collaboration_actors SET task=? WHERE id=?').run(result.task,target.id);
+        store.finish(id,result.state==='delivered'?'delivered':result.state==='failed'?'failed':'unknown',result.error);
+      } catch(error:any) {store.finish(id,error instanceof CloudError && error.status<500?'failed':'unknown',error.message);}
+    });
+    executing.set(entry.target,pending); try{await pending;}finally{if(executing.get(entry.target)===pending) executing.delete(entry.target);}
+  }
+  const handler=express.Router(); handler.use(express.json({limit:'96kb'}));
+  handler.use((req,res,next)=>{try{res.locals.owner=authenticate(req);next();}catch(error){fail(res,error);}});
+  const route=(fn:(req:Request,owner:string)=>any)=>(req:Request,res:express.Response)=>{Promise.resolve().then(()=>fn(req,res.locals.owner)).then(value=>res.json(value)).catch(error=>fail(res,error));};
+  handler.get('/',route(async(_req,owner)=>({rooms:store.rooms(owner),devices:accounts.devices(owner).map(d=>({id:d.id,name:d.name,online:broker.nodes.has(d.id)})),owner})));
+  handler.post('/rooms',route((req,owner)=>{
+    const env=req.body.environment || {};
+    if(!accounts.device(env.device,owner)) throw new CloudError(400,'请选择自己的执行设备。');
+    if(env.repo_id!=null && (!Number.isSafeInteger(env.repo_id) || env.repo_id<1 || typeof env.base_branch!=='string' || env.base_branch.length>256)) throw new CloudError(400,'仓库或分支无效。');
+    return store.create(owner,req.body.title,req.body.description,{device:env.device,repo_id:env.repo_id || null,base_branch:env.base_branch || null});
+  }));
+  handler.post('/join',route((req,owner)=>store.join(owner,String(req.body.token || ''))));
+  handler.get('/rooms/:id',route((req,owner)=>{
+    const snapshot=store.snapshot(owner,req.params.id,typeof req.query.cursor==='string'?req.query.cursor:undefined);
+    return {...snapshot,participants:snapshot.participants.map(p=>({...p,deviceName:accounts.device(p.device,p.owner)?.name || '已解绑设备'}))};
+  }));
+  handler.post('/rooms/:id/invite',route((req,owner)=>({token:store.invite(owner,req.params.id)})));
+  handler.get('/devices/:id/catalog',route(async(req,owner)=>({options:await node(req.params.id,owner,'/api/tasks/options'),tasks:await node(req.params.id,owner,'/api/tasks')})));
+  handler.post('/rooms/:id/actors',route(async(req,owner)=>{
+    const room=store.room(owner,req.params.id), device=accounts.device(String(req.body.device),owner);
+    if(!device) throw new CloudError(404,'只能添加自己设备上的 Agent。');
+    if(req.body.task!=null && (!Number.isSafeInteger(req.body.task) || req.body.task<1))throw new CloudError(400,'原生会话编号无效。');
+    const env=req.body.task ? {task_id:Number(req.body.task)} : room.environment.device===device.id ? room.environment : {};
+    if(env.task_id) {
+      const tasks=await node(device.id,owner,'/api/tasks');
+      const task=tasks.find((t:any)=>t.id===env.task_id && t.status!=='cleaned');
+      if(!task) throw new CloudError(404,'会话不存在。');
+      req.body.agent=task.kind==='local'?'shell':task.agent;
+    }
+    const created=store.add(owner,room.id,device.id,req.body.agent,req.body.description,env);
+    return publicParticipant(created.actor);
+  }));
+  handler.patch('/actors/:id',route((req,owner)=>{store.policy(owner,req.params.id,req.body.policy);return {ok:true};}));
+  handler.post('/trust',route((req,owner)=>{
+    const a=store.actor(req.body.from),b=store.actor(req.body.to);
+    if(!a || !b || !['receive','execute'].includes(req.body.action)) throw new CloudError(400,'授权范围无效。');
+    store.member(owner,a.room);
+    if(a.room!==b.room || ![a.owner,b.owner].includes(owner))throw new CloudError(403,'无权修改这份授权。');
+    store.permissions.consent(owner,a,b,req.body.action,req.body.allow===true);
+    return {active:store.permissions.trusted(a,b,req.body.action)};
+  }));
+  handler.post('/messages',route((req,owner)=>{
+    const message=store.submit({owner},req.body);void dispatch(message.id).catch(()=>{});return message;
+  }));
+  handler.post('/messages/:id/decision',route((req,owner)=>{
+    if(typeof req.body.accept!=='boolean') throw new CloudError(400,'审批决定无效。');
+    const message=store.decide(owner,req.params.id,req.body.accept);void dispatch(message.id).catch(()=>{});return message;
+  }));
+  handler.get('/actors/:id/history',route(async(req,owner)=>{
+    const actor=store.actor(req.params.id);
+    if(!actor || actor.owner!==owner) throw new CloudError(404,'只能读取自己的原生会话。');
+    if(!actor.task) return {items:[],cursor:null};
+    return node(actor.device,owner,`/api/collaboration-runtime/history/${actor.task}?cursor=${encodeURIComponent(String(req.query.cursor || ''))}`);
+  }));
+  handler.get('/actors/:id/image',async(req,res)=>{
+    try {
+      const actor=store.actor(req.params.id),owner=res.locals.owner;
+      if(!actor || actor.owner!==owner || !actor.task || !accounts.device(actor.device,owner))throw new CloudError(404,'图片不可用。');
+      const query=new URLSearchParams();
+      for(const key of ['item','turn','index']) {
+        if(typeof req.query[key]!=='string' || (req.query[key] as string).length>256)throw new CloudError(400,'图片引用无效。');
+        query.set(key,req.query[key] as string);
+      }
+      const stream=await broker.open(actor.device);
+      if(!accounts.device(actor.device,owner)){stream.destroy();throw new CloudError(403,'设备绑定已变更。');}
+      proxyHttp(req,res,`/api/tasks/${actor.task}/agent-image?${query}`,stream);
+    }catch(error){fail(res,error);}
+  });
+  handler.post('/actors/:id/operation',route(async(req,owner)=>{
+    const actor=store.actor(req.params.id);
+    if(!actor || actor.owner!==owner || !actor.task) throw new CloudError(404,'会话尚未启动或不属于当前账号。');
+    return node(actor.device,owner,'/api/collaboration-runtime/operation',{task:actor.task,operation:req.body.operation,args:req.body.args});
+  }));
+  // Mounted before /hub's smaller account-form body parser.
+  app.use('/hub/collaboration',handler);
+  installA2A(app,store,origin,token=>{
+    const principal=store.authenticate(token);
+    if(!principal?.actor) return null;
+    const actor=store.actor(principal.actor)!;
+    return accounts.device(actor.device,actor.owner)?principal:null;
+  },dispatch);
+  for(const entry of store.db.prepare("SELECT id FROM collaboration_requests WHERE state='ready'").all() as {id:string}[]) void dispatch(entry.id).catch(()=>{});
+  return {store,dispatch};
+}

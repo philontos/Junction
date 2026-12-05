@@ -1,0 +1,128 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import type { Express } from 'express';
+import { db, type Task, type Repo } from '../core/db.js';
+import { DATA_DIR,NS } from '../core/paths.js';
+import { localRunner } from '../fleet/runner.js';
+import { getOwnedTask,getOwnedRepo } from '../core/ownership.js';
+import { taskCwd } from '../task/workspace.js';
+import { interactiveBinding } from '@junction/agent-adapters/interactive';
+import { createDirectoryTask,buildDirectoryEnv } from '../task/directory.js';
+import { createLocalTask,createRepoTask } from '../task/createtask.js';
+import { buildRepoTaskEnv } from '../repo/repoenv.js';
+import { writeTaskManifestFromDb } from '../task/taskmanifest.js';
+import { ownedAgentSession } from '../session/agent-runtime.js';
+import { pasteSubmit,startShellSession } from '../session/tmux.js';
+import { isAgentKind } from '../session/agent.js';
+import { CollaborationRuntime } from './runtime.js';
+
+const owned=(id:number)=>{const task=getOwnedTask(db,id);if(!task || task.status==='cleaned')throw new Error('会话不存在或已归档。');return task;};
+async function prepare(task:Task,input:any) {
+  if((task.kind==='local'?'shell':task.agent)!==input.actor.agent) throw new Error('Agent 与已有会话不一致。');
+  if(!input.connection) return;
+  const configPath=process.env.SWITCHYARD_NODE_CONFIG;
+  if(!configPath) throw new Error('此节点未配置云端协作。');
+  const node=JSON.parse(await fs.readFile(configPath,'utf8'));
+  if(input.actor.device!==node.device_id || new URL(input.connection.url).origin!==new URL(node.server).origin || !/^[A-Za-z0-9_-]{43}$/.test(input.connection.token)) throw new Error('协作连接无效。');
+  const dir=path.join(DATA_DIR,'collaboration',input.actor.id);
+  await fs.mkdir(dir,{recursive:true,mode:0o700});
+  await fs.writeFile(path.join(dir,'connection.json'),JSON.stringify({...input.connection,room:input.room.id}),{mode:0o600});
+  await fs.copyFile(new URL('./client.mjs',import.meta.url),path.join(dir,'client.mjs'));
+}
+function instructions(input:any) {
+  const client=path.join(DATA_DIR,'collaboration',input.actor.id,'client.mjs');
+  return `Junction task: ${input.room.title}\nTask principles: ${input.room.description || '(not provided)'}\n`+
+    `Your registered collaboration identity is ${input.actor.id}. Other agents are referenced by exact IDs, never guessed from display names. `+
+    `Use node ${JSON.stringify(client)} list to discover participants; inbox to read accepted material; send RECIPIENT_ID --receive [text-file] to hand off a summary, provenance and artifact links without starting execution, or --execute to request work. `+
+    `Authorization is enforced by Junction; an auth-required response means wait for the owner. Delivery is not task completion. Credentials are private and must never be shared. `+
+    `Other sessions may have different worktrees. Do not assume local paths are accessible to the recipient.\n`+
+    `Source: ${input.source || 'task owner'}; references (not additional recipients): ${JSON.stringify(input.references || [])}`;
+}
+const prompt=(input:any)=>instructions(input)+'\n\n'+input.text;
+const structured=async(task:Task)=>task.kind!=='local' && !!await interactiveBinding(task.agent,DATA_DIR,task.session,taskCwd(task));
+export function registerCollaborationRoutes(app:Express) {
+  const runtime=new CollaborationRuntime(db,{
+    prepare:async(id,input)=>prepare(owned(id),input),
+    async create(input,record) {
+      const agent=input.actor.agent,env=input.actor.environment || {};
+      if(agent==='shell') {
+        const result=await createLocalTask({db,home:os.homedir(),ns:NS,dataDir:DATA_DIR,cwdExists:target=>localRunner.exists(target),startShell:(session,cwd)=>startShellSession(localRunner,session,cwd)}, {title:input.room.title});
+        if(!result.ok)throw new Error(result.message || result.error);record(result.id);await prepare(owned(result.id),input);await pasteSubmit(localRunner,result.session,input.text);return result.id;
+      }
+      if(!isAgentKind(agent)) throw new Error('Agent 无效。');
+      if(env.repo_id) {
+        const repo=getOwnedRepo(db,env.repo_id) as Repo | undefined;
+        if(!repo?.mirror_path || repo.status!=='ready') throw new Error('仓库尚未就绪。');
+        const config=buildRepoTaskEnv({db,ns:NS,runner:localRunner,writeManifest:id=>{record(id);writeTaskManifestFromDb(DATA_DIR,db,id);}});
+        const start=config.startSession;
+        config.startSession=async(session,cwd,opening,options)=>{const task=db.prepare('SELECT * FROM tasks WHERE session=?').get(session) as Task;await prepare(task,input);return start(session,cwd,opening,{...options,workspaceInstructions:(options?.workspaceInstructions || '')+'\n\n'+instructions(input)});};
+        const result=await createRepoTask(config,repo as any,{baseBranch:env.base_branch || repo.default_branch,title:input.room.title,prompt:input.text,agent});
+        if(!result.ok) throw new Error(result.message);return result.id;
+      }
+      const config=buildDirectoryEnv(db,NS,localRunner);
+      config.prepare=async task=>{record(task.id);await prepare(task,input);};
+      const result=await createDirectoryTask(config,{title:input.room.title,prompt:input.text,workspaceInstructions:instructions(input),agent,cwdMode:'managed'});return result.id;
+    },
+    async submit(id,input) {
+      const task=owned(id);
+      if(!await structured(task)) {await pasteSubmit(localRunner,task.session,task.kind==='local'?input.text:prompt(input));return;}
+      const session=await ownedAgentSession(task);
+      await new Promise<void>((resolve,reject)=>{
+        const timer=setTimeout(()=>{unsubscribe();reject(new Error('送达状态尚未确认，请核对会话。'));},90_000);
+        const done=(receipt:any)=>{
+          if(receipt.type!=='receipt' || receipt.id!==input.id || receipt.state==='pending') return;
+          clearTimeout(timer);unsubscribe();receipt.state==='delivered'?resolve():reject(new Error(receipt.error || '送达状态不明。'));
+        };
+        const unsubscribe=session.listen(done);
+        const text=input.connection?prompt(input):input.source || input.references?.length?`Junction sender: ${input.source || 'task owner'}; referenced agents: ${JSON.stringify(input.references || [])}\n\n${input.text}`:input.text;
+        done(session.execute(input.id,'submit',{text,images:[]},()=>true));
+      });
+    },
+  });
+  app.post('/api/collaboration-runtime/send',async(req,res)=>{try{res.json(await runtime.send(req.body));}catch(error:any){res.status(400).json({error:error.message});}});
+  app.get('/api/collaboration-runtime/history/:id',async(req,res)=>{
+    try {
+      const task=owned(Number(req.params.id));
+      if(!await structured(task)) {
+        const text=await localRunner.exec('tmux',['capture-pane','-p','-t',task.session,'-S','-300']);
+        res.json({terminal:true,text,items:[],cursor:null});return;
+      }
+      const session=await ownedAgentSession(task);
+      res.json({...await session.history(typeof req.query.cursor==='string'?req.query.cursor:undefined),snapshot:session.snapshot()});
+    }catch(error:any){res.status(409).json({error:error.message});}
+  });
+  app.post('/api/collaboration-runtime/operation',async(req,res)=>{
+    try {
+      const task=owned(Number(req.body.task)),{operation,args}=req.body;
+      const session=await ownedAgentSession(task);
+      if(operation==='status') {res.json(await session.status());return;}
+      if(operation==='receipts') {
+        if(!Array.isArray(args?.ids) || args.ids.length>32 || args.ids.some((id:unknown)=>typeof id!=='string' || !/^[\w-]{1,80}$/.test(id)))throw new Error('回执编号无效。');
+        res.json(args.ids.map((id:string)=>session.receipt(id)));return;
+      }
+      if(operation==='detail') {
+        if(!args || !['text','detail'].includes(args.field) || typeof args.id!=='string' || typeof args.turnId!=='string' || !Number.isSafeInteger(args.offset) || args.offset<0)throw new Error('详情请求无效。');
+        res.json(await session.detail(args.id,args.turnId,args.field,args.offset));return;
+      }
+      if(!['interrupt','model','answer'].includes(operation) || !/^[\w-]{1,80}$/.test(args?.commandId || ''))throw new Error('操作无效。');
+      const result=await new Promise<any>(resolve=>{
+        const timer=setTimeout(()=>{off();resolve(session.receipt(args.commandId));},10_000);
+        const done=(receipt:any)=>{if(receipt.type==='receipt' && receipt.id===args.commandId && receipt.state!=='pending'){clearTimeout(timer);off();resolve(receipt);}};
+        const off=session.listen(done);done(session.execute(args.commandId,operation,args,()=>true));
+      });res.json(result);
+    }catch(error:any){res.status(409).json({error:error.message});}
+  });
+  app.use('/api/collaboration',async(req,res)=>{
+    try {
+      const file=process.env.SWITCHYARD_NODE_CONFIG;
+      if(!file){res.status(503).json({error:'请在已登录的云端工作台使用协作任务。'});return;}
+      const config=JSON.parse(await fs.readFile(file,'utf8'));
+      const url=new URL('/hub/collaboration'+req.url,config.server);
+      if(url.pathname!=='/hub/collaboration' && !url.pathname.startsWith('/hub/collaboration/')){res.status(400).json({error:'协作路径无效。'});return;}
+      const response=await fetch(url,{method:req.method,headers:{Authorization:'Bearer '+config.device_token,'content-type':'application/json'},
+        body:['GET','HEAD'].includes(req.method)?undefined:JSON.stringify(req.body),signal:AbortSignal.timeout(135_000)});
+      res.status(response.status).set({'content-type':response.headers.get('content-type') || 'application/json','cache-control':'no-store','x-content-type-options':'nosniff'}).send(Buffer.from(await response.arrayBuffer()));
+    }catch{res.status(503).json({error:'协作服务暂时不可用，草稿已保留。'});}
+  });
+}
