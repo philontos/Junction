@@ -69,9 +69,13 @@ try {
   for(const [width,theme] of [[320,'dark'],[390,'light'],[1024,'light']]){
     await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});
     await cdp.evaluate(`Theme.set('${theme}');true`);await pause(150);
-    const layout=await cdp.evaluate(`(() => {const b=document.getElementById('ti-add-image').getBoundingClientRect(),f=document.getElementById('ti-field').getBoundingClientRect();return {button:b.toJSON(),field:f.toJSON(),overflow:document.documentElement.scrollWidth>innerWidth};})()`);
+    const layout=await cdp.evaluate(`(() => {const b=document.getElementById('ti-add-image').getBoundingClientRect(),f=document.getElementById('ti-field').getBoundingClientRect(),s=document.getElementById('ti-send').getBoundingClientRect();return {button:b.toJSON(),field:f.toJSON(),send:s.toJSON(),overflow:document.documentElement.scrollWidth>innerWidth};})()`);
     assert.equal(layout.overflow,false);assert.ok(layout.button.width>=44&&layout.button.height>=44);
-    assert.ok(layout.field.x>=layout.button.right&&layout.field.width>=120);
+    if(width<=760) {
+      assert.ok(layout.field.width>=width-32,'writing uses the full composer width on small screens');
+      assert.ok(layout.field.bottom<=layout.button.top&&layout.field.bottom<=layout.send.top,'actions never cover draft text');
+      assert.ok(layout.send.width>=44&&layout.send.height>=44,'compact Send retains an easy touch target');
+    } else assert.ok(layout.field.x>=layout.button.right&&layout.field.width>=120);
     await fs.writeFile('.local/interaction-check/mobile-images-'+width+'.png',Buffer.from((await cdp.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
   }
   await cdp.evaluate("document.getElementById('ti-field').blur();document.querySelector('.ti-image-remove').click();true");

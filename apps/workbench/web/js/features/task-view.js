@@ -36,8 +36,10 @@ function paintAction() {
   const button = $("ti-send"), hasDraft = !!(field.value.trim() || images.items(active).length);
   const current = active !== null && get(active).unified ? agentState(active) : null;
   const stop = current?.running && !hasDraft, key = stop ? "m.stop" : "m.send";
-  button.dataset.action = stop ? "stop" : "send"; button.dataset.i18n = key;
-  button.textContent = I18N.t(key);
+  button.dataset.action = stop ? "stop" : "send";
+  const label = button.querySelector(".ti-send-label");
+  label.dataset.i18n = key; label.textContent = I18N.t(key);
+  button.querySelector(".ti-send-icon").dataset.icon = stop ? "stop" : "arrow-up";
   button.setAttribute("aria-label", I18N.t(stop && current.stopping ? "m.stopping" : key));
   button.disabled = stop ? !current.connected || current.stopping : !hasDraft || !images.ready(active);
 }

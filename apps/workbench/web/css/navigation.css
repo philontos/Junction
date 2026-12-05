@@ -55,7 +55,7 @@
   header.compact-header > .header-spacer,
   header.compact-header > .header-actions { display: none; }
   .primary-nav.mobile-tabs { flex: none; flex-direction: row; align-items: stretch; gap: 4px; width: 100%;
-    padding: 4px max(12px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    padding: 4px max(12px, env(safe-area-inset-right)) max(4px, calc(env(safe-area-inset-bottom) - 8px)) max(12px, env(safe-area-inset-left));
     border: 0; border-top: 1px solid var(--border); background: var(--bg); }
   .primary-nav.mobile-tabs a { flex: 1; min-width: 0; min-height: 48px; padding: 6px 8px; gap: 3px;
     border: 0; border-radius: 8px; font-size: 11px; line-height: 1.2; }
