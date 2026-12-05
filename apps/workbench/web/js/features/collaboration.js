@@ -231,6 +231,7 @@ function manage(s) {
 }
 async function submit(s,text) {
   if(s.pending)return false;
+  picker.hidden=true;
   if(text.startsWith('/')) {
     if(text.trim()==='/help'){const d=dialog('指令');d.box.append(element('p','','@ 选择接收方；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
     if(text.trim()==='/stop'){await command(s,'interrupt');return true;}

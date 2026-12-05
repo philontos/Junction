@@ -78,6 +78,7 @@ try {
   await field('/stop');await cdp.evaluate("document.querySelector('#ti-send').click();true");
   await wait("document.querySelector('#ti-field').value===''");
   assert.equal(operations.at(-1).task,service.store.actor(second).task,'composer controls stay with the named recipient, not the reading tab');
+  assert.equal(await cdp.evaluate("document.querySelector('.co-picker').hidden"),true,'sent slash commands dismiss the picker');
   await cdp.evaluate("[...document.querySelectorAll('.co-tab')].find(b=>b.textContent.startsWith('协作记录')).click();true");
   for(const width of [390,1440]) {
     await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});await pause(200);
