@@ -60,8 +60,12 @@ try {
   assert.equal(await cdp.evaluate("document.querySelector('.ag-toolbar')"), null, 'no redundant toolbar above the composer');
   test.agent.active(48);
   await wait("document.getElementById('ti-send').dataset.action==='stop'");
+  assert.equal(await cdp.evaluate("document.querySelector('.ti-send-icon').dataset.icon"),'stop');
+  const actionRect=await cdp.evaluate("document.getElementById('ti-send').getBoundingClientRect().toJSON()");
   await type('后续输入');
   assert.equal(await cdp.evaluate("document.getElementById('ti-send').dataset.action"), 'send', 'drafts can be sent during execution');
+  assert.equal(await cdp.evaluate("document.querySelector('.ti-send-icon').dataset.icon"),'arrow-up');
+  assert.deepEqual(await cdp.evaluate("document.getElementById('ti-send').getBoundingClientRect().toJSON()"),actionRect,'send and stop keep the same position and touch area');
   await type('');
   await cdp.evaluate("document.getElementById('ti-field').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));true");
   assert.equal(test.writes.filter(write=>write.operation==='interrupt').length, 0, 'empty Enter never stops execution');

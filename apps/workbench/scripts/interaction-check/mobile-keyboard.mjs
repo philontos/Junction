@@ -77,7 +77,7 @@ try {
     for (const sample of result.samples) {
       assert.equal(sample.top-sample.offsetTop, 0, 'the title and back button stay at the visible top');
       assert.ok(Math.abs(sample.composerBottom-sample.height)<=1, 'input stays docked to the visible bottom, including split height/pan updates');
-      assert.equal(sample.padding, sample.height===844?34:7, 'the keyboard consumes the home-indicator inset');
+      assert.equal(sample.padding, sample.height===844?26:7, 'compact spacing retains home-indicator clearance until the keyboard consumes it');
       assert.ok(sample.writes<=2, 'event bursts are coalesced into one geometry update per frame');
       if (browsing) assert.ok(Math.abs(sample.inset-result.anchor.inset)<=1, 'the visible history messages move with the input bar');
       else assert.ok(sample.gap<=1, 'bottom following survives keyboard resize: '+JSON.stringify(result));
