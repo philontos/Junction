@@ -10,6 +10,7 @@ import { registerJunctionRoutes } from "../junction/routes.js";
 import { permitsNodeRequest } from "./nodeguard.js";
 import { browserAssets } from "@junction/agent-adapters/browser";
 import { publicAssetHeaders } from './static-assets.js';
+import { registerCollaborationRoutes } from '../collaboration/routes.js';
 
 export function createApp() {
   const app = express();
@@ -25,6 +26,7 @@ export function createApp() {
   app.use(express.static(WEB_DIR, { setHeaders: publicAssetHeaders }));
   app.use("/packages/agent-adapters/node/browser", express.static(browserAssets, { dotfiles: "deny", setHeaders: publicAssetHeaders }));
   registerRoutes(app);
+  registerCollaborationRoutes(app);
   registerJunctionRoutes(app);
   return app;
 }

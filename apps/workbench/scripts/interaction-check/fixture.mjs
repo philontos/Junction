@@ -180,7 +180,7 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   fixtureOrigin = `http://127.0.0.1:${server.address().port}`;
-  return {url:fixtureOrigin, writes, tasks, uploads, agent, requests, deviceId, contextDeletes, webRoot,
+  return {app,url:fixtureOrigin, writes, tasks, uploads, agent, requests, deviceId, contextDeletes, webRoot,
     failNextList(name){failedLists.add('/'+name);},
     failContextDelete(){failContextDelete=true;},
     holdContextList(){holdContextList=true;},

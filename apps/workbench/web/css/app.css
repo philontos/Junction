@@ -218,6 +218,49 @@ header { padding: 12px 18px; background: var(--surface); border-bottom: 1px soli
 .rail { border-right: 1px solid var(--border); overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px 0; }
 .list { border-right: 1px solid var(--border); overflow-y: auto; padding: 14px; min-width: 0; }
 #m-list { scrollbar-width: none; }
+.co-list { padding:0 0 10px; }
+.co-list:empty { display:none; }
+.co-list-head, .co-dialog-head, .co-header, .co-message-footer { display:flex; align-items:center; gap:8px; }
+.co-list-head { justify-content:space-between; padding:8px 0; color:var(--muted); font-size:12px; }
+.co-task { display:flex; width:100%; flex-direction:column; align-items:stretch; gap:5px; text-align:left; margin:0 0 6px; }
+.co-task strong,.co-task span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.co-mount { display:none; min-height:0; flex:1; overflow:hidden; }
+.collaboration-open .co-mount { display:flex; }
+.collaboration-open #term,.collaboration-open #term-mode,.collaboration-open .ti-keys { display:none !important; }
+.collaboration-open #term-read,.collaboration-open #read-jump,.collaboration-open #read-banner { display:none !important; }
+.collaboration-open #ti-float,.collaboration-open #term-attach,.collaboration-open #term-share-context { display:none !important; }
+.collaboration-open #ti-add-image { display:none !important; }
+.collaboration-open .ti-row { padding-left:0; }
+.co-space { min-height:0; min-width:0; flex:1; display:flex; flex-direction:column; }
+.co-space[hidden] { display:none; }
+.co-header { flex-shrink:0; padding:8px 12px 3px; }
+.co-recipient { min-width:0; flex:1; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-left:3px solid var(--co-ink,var(--accent)); }
+.co-tabs { display:flex; overflow:auto; gap:5px; padding:4px 12px 8px; flex-shrink:0; scrollbar-width:none; }
+.co-tab { flex-shrink:0; font-size:12px; padding:4px 8px; border-color:transparent; }
+.co-tab.active { border-color:var(--co-ink,var(--accent)); }
+[data-agent="codex"] { --co-ink:#537b74; }
+[data-agent="claude"] { --co-ink:#b07554; }
+[data-agent="pi"] { --co-ink:#7778a1; }
+[data-agent="kimi"] { --co-ink:#527f9d; }
+[data-agent="shell"] { --co-ink:#7c806b; }
+.co-space .ag-row[data-agent] { border-left:2px solid var(--co-ink,transparent); padding-left:12px; }
+.co-notice { font-size:12px; padding:2px 12px 6px; opacity:.7; white-space:pre-wrap; overflow-wrap:anywhere; }
+.co-message .ag-row { padding:0; margin:6px 0; }
+.co-message-footer { flex-wrap:wrap; font-size:12px; }
+.co-picker { position:absolute; left:8px; right:8px; bottom:100%; max-height:min(50dvh,400px); overflow:auto; z-index:30; padding:8px; background:var(--surface); border:1px solid var(--border); border-radius:12px; box-shadow:0 6px 24px #0002; }
+.co-picker[hidden] { display:none; }
+.co-picker-title { padding:6px 8px; font-size:12px; opacity:.65; }
+.co-choice { display:flex; flex-direction:column; text-align:left; width:100%; gap:4px; padding:10px; margin:3px 0; border-left:3px solid var(--co-ink,var(--border)); }
+.co-choice span { font-size:12px; overflow-wrap:anywhere; }
+.co-choice.selected { outline:1px solid var(--accent); outline-offset:-1px; }
+.co-dialog { display:flex; z-index:300; }
+.co-dialog .modal { max-height:85dvh; overflow:auto; }
+.co-dialog-head { justify-content:space-between; margin-bottom:14px; }
+.co-dialog-head h2 { margin:0; }
+.co-policy { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--border); }
+.co-policy strong { width:100%; }
+.co-principles { white-space:pre-wrap; overflow-wrap:anywhere; }
+.space-create #t-agent-sec,.space-create #t-provider-sec,.space-create #t-codex-sec,.space-create #t-ref-sec { display:none !important; }
 #m-list::-webkit-scrollbar { display: none; }
 .list.drag-scroll-locked { overflow-y: hidden; overscroll-behavior: none; -webkit-overflow-scrolling: auto; touch-action: none; }
 .termcol { display: flex; flex-direction: column; min-width: 0; position: relative; }

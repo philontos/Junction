@@ -22,6 +22,8 @@ import { addReferenceSnapshotFromBranch, removeWorktree } from "../repo/git.js";
 export type DirectoryMode = "managed" | "existing";
 
 export interface DirectoryOptions {
+  /** Node-owned task instructions, separate from the user's first message. */
+  workspaceInstructions?: string;
   cwd?: string | null;
   cwdMode?: DirectoryMode;
   title?: string | null;
@@ -155,7 +157,8 @@ export async function startDirectorySession(runner: Runner, task: Task, options:
   const instructions = `${taskMarker(task)} Switchyard runs this task in its recorded working directory. ` +
     "This directory is not necessarily a repository. Follow its applicable instructions and verify the current environment before continuing historical work. " +
     TASK_WORKSPACE_INSTRUCTIONS.replace("The primary repository in the current working directory is editable.", "The current working directory is editable.")
-      .replace(TASK_REFERENCE_MANIFEST, JSON.stringify(path.join(control, TASK_REFERENCE_MANIFEST)));
+      .replace(TASK_REFERENCE_MANIFEST, JSON.stringify(path.join(control, TASK_REFERENCE_MANIFEST))) +
+      (options.workspaceInstructions ? '\n\n' + options.workspaceInstructions : '');
   const kimiFile = path.join(control, "kimi-agent.md");
   await fs.writeFile(kimiFile, `---\nname: switchyard-directory\ndescription: Switchyard directory task\n---\n\n\${base_prompt}\n\n${instructions}\n`, { mode: 0o600 });
   let sessionId = task.claude_session || undefined;

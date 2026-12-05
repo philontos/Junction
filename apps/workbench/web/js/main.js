@@ -12,6 +12,7 @@ import { initCompactHeader } from "./features/compact-header.js";
 import { contextReference } from "../cloud/context-link.js";
 import { initCloudWorkspace, repaintCloudWorkspace, restoreCloudWorkspace } from "./features/cloud-workspace.js";
 import { $ } from "./core/dom.js";
+import { initCollaboration } from './features/collaboration.js';
 import { toast } from "./core/feedback.js";
 import { Selects, csMount } from "./core/select.js";
 import { initTerm, showTermEmpty, applyTermTheme, setViewHooks, setCodeViewOpener, setReferenceOpener } from "./features/terminal.js";
@@ -154,6 +155,7 @@ setViewHooks(
 initMobile({ closeSheet: closeTaskModal });
 initReading();
 initTaskView();
+initCollaboration();
 showTermEmpty();
 initHostMenuDismiss();   // close the machine ⚙ menu on any outside click
 initReorder();           // long-press drag-to-reorder of repo task cards (session-only)

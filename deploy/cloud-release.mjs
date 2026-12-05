@@ -58,7 +58,7 @@ export async function deployCloudRelease(artifacts,base,options={}) {
       if(source.dirty!==false || source.revision!==manifest.revision || source.version!==manifest.version)throw Error('The bundled source identity does not match the release manifest.');
       await run(npm,['ci','--no-audit','--no-fund','--fetch-timeout=60000','--fetch-retries=2'],{cwd:work});
       await run(node,['--import','tsx','--input-type=module','-e',
-        "import Database from 'better-sqlite3'; const db=new Database(':memory:'); if(db.prepare('select 1 as ok').get().ok!==1)throw Error('database check'); db.close(); await import('./services/junction/gateway/gateway.ts');"],{cwd:work});
+        "import { createRequire } from 'node:module'; const require=createRequire(process.cwd()+'/services/junction/gateway/package.json'); const Database=require('better-sqlite3'); const db=new Database(':memory:'); if(db.prepare('select 1 as ok').get().ok!==1)throw Error('database check'); db.close(); await import('./services/junction/gateway/gateway.ts');"],{cwd:work});
       await fs.copyFile(path.join(artifacts,'release.json'),path.join(work,'release.json'));
       await fs.writeFile(path.join(work,'.installed'),'');
       await run('chmod',['-R','a+rX',work]);
