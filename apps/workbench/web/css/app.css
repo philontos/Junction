@@ -229,6 +229,7 @@ header { padding: 12px 18px; background: var(--surface); border-bottom: 1px soli
 .collaboration-open #term,.collaboration-open #term-mode,.collaboration-open .ti-keys { display:none !important; }
 .collaboration-open #term-read,.collaboration-open #read-jump,.collaboration-open #read-banner { display:none !important; }
 .collaboration-open #ti-float,.collaboration-open #term-attach,.collaboration-open #term-share-context { display:none !important; }
+.collaboration-open #ti-add-image { display:none !important; }
 .collaboration-open .ti-row { padding-left:0; }
 .co-space { min-height:0; min-width:0; flex:1; display:flex; flex-direction:column; }
 .co-space[hidden] { display:none; }
@@ -640,7 +641,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   color: var(--muted); background: var(--bg); }
 .term-code { width: 28px; padding: 0; }
 .term-ref { width: auto; padding: 0 8px; gap: 2px; color: var(--accent-text); font-size: 11.5px; }
-.term-ref-plus { font-size: 14px; line-height: 1; }
+.term-ref-plus { display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+.term-ref-plus .j-icon { --icon-size: 16px; }
 .term-ref-count { min-width: 16px; height: 16px; margin-left: 3px; padding: 0 4px; box-sizing: border-box;
   display: inline-flex; align-items: center; justify-content: center; border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 18%, transparent); font-size: 9.5px; font-weight: 650; }
@@ -825,15 +827,16 @@ a { color: var(--accent-bar); }
 .discovery-actions { margin-top: 12px; }
 /* toast */
 #toasts { position: fixed; top: 14px; right: 14px; z-index: 100; display: flex; flex-direction: column; gap: 8px; }
-.toast { min-width: 220px; max-width: 360px; padding: 10px 14px; border-radius: 8px; background: var(--surface-2);
+.toast { min-width: min(220px, calc(100vw - 28px)); max-width: min(360px, calc(100vw - 28px)); padding: 10px 14px; border-radius: 8px; background: var(--surface-2);
   border: 1px solid var(--border); border-left: 3px solid var(--faint); box-shadow: 0 6px 24px var(--shadow);
   font-size: 13px; animation: tin .18s ease; word-break: break-word; }
 .toast.success { border-left-color: var(--green-2); }
 .toast.error { border-left-color: var(--red); }
 .toast.info { border-left-color: var(--accent-bar); }
 .toast.out { animation: tout .25s ease forwards; }
-@keyframes tin { from { opacity: 0; transform: translateX(16px); } }
-@keyframes tout { to { opacity: 0; transform: translateX(16px); } }
+@keyframes tin { from { opacity: 0; } }
+@keyframes tout { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .toast, .toast.out { animation: none; } .toast.out { opacity: 0; } }
 /* dialog — sits above the other modals so a confirm triggered from inside a
    modal (e.g. delete a repo) is on top, not hidden behind it */
 #dialog { z-index: 90; }
@@ -948,7 +951,8 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   .term-ref { position: relative; }
   .term-code .code-ico { width: 16px; height: 16px; }
   .term-ref-label { display: none; }
-  .term-ref-plus { font-size: 21px; font-weight: 300; }
+  .term-ref-plus { line-height: 1; }
+  .term-ref-plus .j-icon { --icon-size: 16px; }
   .term-ref-count { position: absolute; top: 4px; right: 3px; min-width: 15px; height: 15px; padding: 0 3px; font-size: 9px; }
   .term-code:active, .term-ref:active { color: var(--text); background: var(--surface-2); }
 

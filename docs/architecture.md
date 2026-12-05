@@ -3,11 +3,13 @@
 The repository is unified; the applications remain independently deployable.
 
 ```text
-Browser ── loopback ── Workbench / local node ── local Agent, Git, tmux
-   │                         │
-   │ remote device           │ share / retrieve Context
-   ▼                         ▼
-Cloud gateway ────────── Junction Context service ── SQLite + raw archives
+Browser ── Cloud gateway ── outbound tunnel ── selected node ── Agent, Git, tmux
+                │                                  │
+                │         share / retrieve Context │
+                ▼                                  │
+        Junction Context service ◄─────────────────┘
+                │
+        SQLite + raw archives
 ```
 
 `apps/workbench` owns task execution and the shared web interface. `services/junction/gateway` owns browser accounts, node enrollment and remote relay. The Python service owns Context identity, immutable versions, normalization and storage. Account provisioning connects these two cloud services without sharing browser credentials with nodes.
@@ -16,7 +18,9 @@ The Node adapter package depends on structural task/runner interfaces. The Pytho
 
 The gateway renders the workbench's web assets, but never launches Agents. Existing workbench import paths delegate to the shared modules. This compatibility layer is intentional and contains no duplicated provider implementation.
 
-Public contracts retain their existing versions: `junction.context/1`, optional environment metadata, and `switchyard-tunnel/1`. The monorepo move did not alter Context IDs, database schemas, device IDs or existing data locations. Local workbench support is negotiated as `local-workspace/1`, so old nodes can still use remote relay.
+Public contracts retain their existing versions: `junction.context/1`, optional environment metadata, and `switchyard-tunnel/1`. The monorepo move did not alter Context IDs, database schemas, device IDs or existing data locations. All normal browser entry points now use the cloud workspace and the same relay, including the browser's own computer. Browser-owned input and reading remain local; execution stays on the selected device.
+
+Direct browser loopback support (`local-workspace/1`, `local-discovery/1`) is archived behind explicit gateway and node opt-ins, documented in [cloud workspace](../apps/workbench/docs/cloud-workspace.md#本机直连已封存). Default pages ignore old local preferences, never probe loopback or request local-network permission, and redirect old cloud local-entry links to the same device workspace. The gateway hides local capability advertisements even from older nodes and issues no local grants. Upgraded nodes do not start the extra browser listener by default; their private backend listener and outbound tunnel are unchanged. Existing tasks, IDs, evidence and data paths are retained. Cloud connectivity is required for browser execution requests; raw TUI round trips still incur network latency.
 
 The merge contains both original Git histories. `git log --all` exposes their commits; `git log --follow -- <file>` tracks moved files. New development happens in Junction; the old Switchyard checkout is retained for rollback/reference and is not the ongoing source of release builds.
 

@@ -38,7 +38,6 @@ try {
     if (${browsing}) { viewport.scrollTop -= 300; await frame(); }
     const visible = [...viewport.querySelectorAll('[data-item]')].findLast(n => n.getBoundingClientRect().top < viewport.getBoundingClientRect().bottom);
     const anchor = {id:visible.dataset.item,inset:visible.getBoundingClientRect().bottom-viewport.getBoundingClientRect().bottom};
-    const initialScroll=viewport.scrollTop;
     let writes = 0;
     const observer = new MutationObserver(records => writes += records.length);
     observer.observe(document.documentElement,{attributes:true,attributeFilter:['style']});
@@ -65,20 +64,26 @@ try {
     const after=document.querySelector('.termcol').getBoundingClientRect().toJSON();
     Object.assign(keyboardViewport,{height:844,offsetTop:0,scale:1});
     keyboardViewport.dispatchEvent(new Event('resize'));await frame();observer.disconnect();
-    return {samples,anchor,restoredScroll:Math.abs(viewport.scrollTop-initialScroll)<=1,pinchUnchanged:before.top===after.top&&before.height===after.height};
+    // Background pagination may prepend rows during these native events.
+    // Preserve the visible message and offset, not an obsolete scrollTop.
+    const restored=viewport.querySelector('[data-item="'+anchor.id+'"]');
+    const restoredPosition=${browsing}
+      ? !!restored && Math.abs(restored.getBoundingClientRect().bottom-viewport.getBoundingClientRect().bottom-anchor.inset)<=1
+      : viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<=1;
+    return {samples,anchor,restoredPosition,pinchUnchanged:before.top===after.top&&before.height===after.height};
   })()`);
   for (const browsing of [false,true]) {
     const result = await exercise(browsing);
     for (const sample of result.samples) {
       assert.equal(sample.top-sample.offsetTop, 0, 'the title and back button stay at the visible top');
       assert.ok(Math.abs(sample.composerBottom-sample.height)<=1, 'input stays docked to the visible bottom, including split height/pan updates');
-      assert.equal(sample.padding, sample.height===844?34:7, 'the keyboard consumes the home-indicator inset');
+      assert.equal(sample.padding, sample.height===844?26:7, 'compact spacing retains home-indicator clearance until the keyboard consumes it');
       assert.ok(sample.writes<=2, 'event bursts are coalesced into one geometry update per frame');
       if (browsing) assert.ok(Math.abs(sample.inset-result.anchor.inset)<=1, 'the visible history messages move with the input bar');
       else assert.ok(sample.gap<=1, 'bottom following survives keyboard resize: '+JSON.stringify(result));
     }
     assert.equal(result.pinchUnchanged,true,'pinch zoom does not resize the app as though a keyboard opened');
-    assert.equal(result.restoredScroll,true,'keyboard dismissal restores the same reading position');
+    assert.equal(result.restoredPosition,true,'keyboard dismissal restores the same reading position');
     const closing=result.samples.slice(5,10);
     assert.ok(closing.every((sample,i)=>!i || sample.bottom>=closing[i-1].bottom), 'visible keyboard dismissal does not overshoot and rebound');
   }

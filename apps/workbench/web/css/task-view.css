@@ -144,7 +144,7 @@ body.task-open .term-input.keys-open { --ti-keys-offset: 61px; } /* 44px key + 1
   /* The keyboard already covers the home-indicator area. Consume that inset
      using native viewport occlusion, restoring it as the keyboard recedes. */
   body.view-terminal.task-open .term-input {
-    padding-bottom: max(7px, calc(env(safe-area-inset-bottom) - max(0px, 100dvh - var(--vvh, 100dvh))));
+    padding-bottom: max(7px, calc(env(safe-area-inset-bottom) - 8px - max(0px, 100dvh - var(--vvh, 100dvh))));
   }
 }
 /* quick keys: a popover floating just above the input row, shown while .keys-open
@@ -175,6 +175,31 @@ body.task-open .term-input.keys-open { --ti-keys-offset: 61px; } /* 44px key + 1
   min-height: 44px; height: 44px; max-height: 160px; padding: 10px 9px;
   resize: none; overflow-y: auto; }
 #ti-send { flex: none; width: auto; height: 44px; margin: 0; padding: 0 18px; font-size: 14px; }
+.ti-send-icon { display: none; }
+#ti-add-image { display: none; order: -1; flex: none; align-items: center; justify-content: center;
+  width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0;
+  color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 8px; }
+#ti-add-image .j-icon { width: 20px; height: 20px; }
+#ti-add-image .sr-only { position: absolute; width: 1px; height: 1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+#ti-add-image:hover, #ti-add-image:active { color: var(--text); background: var(--surface-3); }
+#ti-add-image:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px), (any-pointer: coarse) {
+  #ti-add-image { display: inline-flex; }
+}
+
+/* Unsent-message notice: a composer-level strip, never a second control in
+   .ti-row. It names what happened and offers exactly one explicit action. */
+.ti-recover { display: flex; align-items: center; gap: 8px; margin: 0 0 7px;
+  padding: 6px 6px 6px 11px; font-size: 12px; line-height: 1.4; color: var(--muted);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
+.ti-recover[hidden] { display: none; }
+.ti-recover-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ti-recover[data-state="failed"] .ti-recover-label,
+.ti-recover[data-state="unknown"] .ti-recover-label { color: var(--amber); }
+.ti-recover-action { flex: none; height: 26px; margin: 0; padding: 0 10px; font-size: 12px;
+  color: var(--text); background: var(--surface-3); border: 1px solid var(--border-hover); border-radius: 999px; }
+.ti-recover-action:active { background: var(--surface); }
 
 /* Fixed special-key control: bottom-left, paired with Latest at bottom-right. */
 .ti-float {
@@ -198,8 +223,6 @@ body.task-open .term-input.keys-open { --ti-keys-offset: 61px; } /* 44px key + 1
 body:not(.task-open) #term-input, body:not(.task-open) #term-mode,
 body:not(.task-open) #term-read, body:not(.task-open) #read-banner { display: none; }
 .ti-keys { overflow-x: auto; }
-#ti-recover { flex: none; margin: 0; font-size: 12px; }
-#ti-recover[hidden] { display: none; }
 @media (min-width: 761px) {
   /* Keep draft editing local in Live too; the original terminal stays above it. */
   body.task-open .term-input { padding: 10px 12px; }
@@ -214,6 +237,32 @@ body:not(.task-open) #term-read, body:not(.task-open) #read-banner { display: no
   .rd-text { font-size: 14px; }
 }
 @media (max-width: 760px) {
+  /* One full-width writing surface. Actions sit below the text, with small
+     visible controls and unchanged 44px touch targets. */
+  .ti-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 0; padding: 0 4px; background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 14px; }
+  .ti-row:focus-within { border-color: var(--border-hover); }
+  #ti-field { grid-column: 1 / -1; grid-row: 1; width: 100%;
+    min-height: 40px; height: 40px; padding: 8px;
+    border: 0; border-radius: 0; outline: none; box-shadow: none; background: transparent; }
+  #ti-add-image { grid-column: 1; grid-row: 2; order: 0; position: relative; border-radius: 50%; }
+  #ti-add-image, #ti-add-image:hover, #ti-add-image:active { background: transparent; }
+  #ti-add-image::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; }
+  #ti-add-image:hover::before, #ti-add-image:active::before { background: var(--surface-3); }
+  #ti-add-image .j-icon { position: relative; }
+  #ti-send { grid-column: 3; grid-row: 2; position: relative; display: inline-flex;
+    align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
+    background: transparent; border: 0; border-radius: 50%; }
+  #ti-send::before { content: ""; position: absolute; inset: 6px;
+    border-radius: 50%; background: var(--accent-strong); transition: background .12s; }
+  #ti-send:not(:disabled):hover::before { background: var(--accent-strong-h); }
+  #ti-send:disabled { opacity: 1; color: var(--faint); }
+  #ti-send:disabled::before { background: var(--surface-3); }
+  #ti-send:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  #ti-send .ti-send-icon { display: block; position: relative; --icon-size: 20px; }
+  #ti-send .ti-send-label { position: absolute; width: 1px; height: 1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   .read-session { padding: 14px 13px 20px; }
   .termbar { gap: 6px; }
   .termbar-spacer { display: none; }

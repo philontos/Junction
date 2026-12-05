@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-import { devicePath, localDevice, preferredDevice, rememberWorkspace } from './device-routing.js';
+import { devicePath, localDevice, preferredDevice, rememberWorkspace, configureDeviceLink } from './device-routing.js';
 import { discoverLocalDevice } from './local-discovery.js';
 import { contextReference, withContext, safeWorkspaceReturn } from './context-link.js';
 import { reconcileChildren } from '../js/core/keyed-list.js';
@@ -117,7 +117,10 @@ function renderDirectory() {
   for (const device of directory) {
     const row = document.createElement('a'); row.className = 'cloud-device-option'; row.dataset.themeLink = '';
     row.classList.toggle('current', device.id === selected?.id);
-    if (device.online) row.href = withContext(devicePath(device.id, currentUser), continuation);
+    if (device.online) {
+      row.href = withContext(devicePath(device.id, currentUser), continuation);
+      configureDeviceLink(row, device.id, selected?.id);
+    }
     else { row.setAttribute('aria-disabled', 'true'); row.tabIndex = -1; }
     const dot = document.createElement('span'); dot.className = 'cloud-dot' + (device.online ? ' online' : '');
     const info = document.createElement('span'); info.className = 'cloud-option-info';
@@ -126,6 +129,7 @@ function renderDirectory() {
     info.append(name, status); row.append(dot, info);
     row.onclick = event => {
       if (!device.online) { event.preventDefault(); return; }
+      if (row.target === '_blank') { $('portal-device-switcher').open = false; return; }
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); enterDevice(device);
     };
@@ -143,11 +147,9 @@ function refreshDirectory() {
       const { items } = await api('devices');
       directory = items;
       const candidate = preferredDevice(items, currentUser);
-      // Metadata is read-only: begin it alongside routing discovery. Neither
-      // process starts a task, and routing still waits for desktop identity.
+      // Metadata is read-only. Archived local discovery is a no-op unless the
+      // gateway explicitly enables it; normal entry never waits for loopback.
       if (!document.hidden && candidate?.online && localDevice(currentUser)?.device !== candidate.id) void warmWorkbenchData(currentUser, candidate.id);
-      // Identity checks run independently of Context. Never route a confirmed
-      // local device through the relay just because discovery is still pending.
       const discovery = await discoverLocalDevice(currentUser, items);
       directoryReady = true;
       directoryError = discovery.blocked ? '请允许浏览器访问本地网络后重试。' : '';

@@ -85,12 +85,13 @@ test('account switch preserves the node and requires fresh proof plus the target
   assert.throws(()=>store.attachInstallation(code,credential()),/已处理/);
   assert.equal(store.installation(id,'bob')?.issue,'account_kept');
   assert.throws(()=>store.claimInstallation(code,'aaaaaaaa'),/已处理/);
-  const next=store.pair('bob'),nextId=digest(next);
+  const next=store.pair('bob',{release:{revision:'a'.repeat(40),version:'0.5.0',bundle_hash:'b'.repeat(64)}}),nextId=digest(next);
   store.recordAccountConflict(store.claimInstallation(next,'aaaaaaaa'),credential());
   // A different instance cannot register a proof for this device.
   const wrong=store.pair('bob');
   assert.throws(()=>store.recordAccountConflict(store.claimInstallation(wrong,'bbbbbbbb'),credential()),/不匹配/);
   assert.deepEqual(store.rebindInstallation(nextId,'bob'),{device_id:device.device_id,changed:true});
+  assert.equal(store.installationTarget(nextId),undefined,'account transfer does not claim to upgrade the existing node');
   assert.equal(credential().user_id,'bob');assert.equal(credential().instance_id,'aaaaaaaa');
   assert.equal(store.device(device.device_id,'alice'),undefined);
   assert.deepEqual(store.rebindInstallation(nextId,'bob'),{device_id:device.device_id,changed:false});
@@ -146,6 +147,24 @@ test('checksum failure is rejected and cannot become an installed archive',t=>{
   assert.equal(fs.existsSync(path.join(dir,'archive')),false);assert.equal(fs.existsSync(path.join(dir,'archive.part')),false);
 });
 
+test('release installation uses the pinned cloud artifact and reuses its validated installation',t=>{
+  const dir=temp(t), bin=path.join(dir,'bin'), hash='a'.repeat(64);fs.mkdirSync(bin);fs.mkdirSync(path.join(dir,'cache'));fs.mkdirSync(path.join(dir,'releases'));
+  executable(path.join(bin,'curl'),'exit 99'); // A mutable latest checksum must not be fetched.
+  executable(path.join(bin,'npm'),'exit 0');
+  const code=`PINNED_BUNDLE_HASH=${hash}
+SWITCHYARD_ORIGIN=https://example.test
+download() { printf '%s\\n' "$1 $3" >> "$INSTALL_DIR/downloads"; }
+tar() { :; }
+verify_release() { :; }
+step() { :; }
+install_release
+install_release`;
+  const result=shell(dir,code,{PATH:bin+':'+process.env.PATH});
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(fs.readFileSync(path.join(dir,'downloads'),'utf8'),`https://example.test/downloads/bundles/${hash}.tar.gz ${hash}\n`);
+  assert.equal(fs.readdirSync(path.join(dir,'releases')).length,1);
+});
+
 test('Linux installs only missing tools, verifies them and skips installation on retry',t=>{
   const dir=temp(t),bin=path.join(dir,'bin');fs.mkdirSync(bin);
   for(const tool of ['git','tmux','zsh','python3','make','c++'])executable(path.join(bin,tool),`[ -f "$MOCK_DIR/${tool}" ]`);
@@ -163,6 +182,16 @@ test('a package manager reporting success is insufficient when the binary still 
   executable(path.join(bin,'tmux'),'exit 1');executable(path.join(bin,'apt-get'),'exit 0');
   const result=shell(dir,'sudo_ready() { :; }; as_admin() { "$@"; }; install_linux_tools; verify_tools',{PATH:bin+':'+process.env.PATH});
   assert.notEqual(result.status,0);assert.match(result.stderr,/安装后仍无法运行/);
+});
+
+test('unattended upgrades stop with a manual handoff instead of opening system installers or prompting for passwords',t=>{
+  const dir=temp(t),bin=path.join(dir,'bin');fs.mkdirSync(bin);
+  executable(path.join(bin,'tmux'),'exit 1');
+  executable(path.join(bin,'apt-get'),'echo unexpected-system-change;exit 99');
+  const result=shell(dir,'install_linux_tools',{PATH:bin+':'+process.env.PATH,SWITCHYARD_UNATTENDED:'1'});
+  assert.notEqual(result.status,0);assert.match(result.stderr,/终端升级/);assert.doesNotMatch(result.stdout,/unexpected/);
+  const mac=shell(dir,'clt_ok() { return 1; }; install_mac_tools',{SWITCHYARD_UNATTENDED:'1'});
+  assert.notEqual(mac.status,0);assert.match(mac.stderr,/终端升级/);
 });
 
 test('macOS waits for the system tools, installs only missing formulae and verifies on retry',t=>{

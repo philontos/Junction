@@ -36,6 +36,11 @@ test("joins the exact existing thread without configuration overrides, history p
   assert.ok(f.session.commands.some(c => c.name === "status"));
   assert.deepEqual((await f.session.history()).items.map(i => i.text), ["second", "first"]);
   assert.equal((await f.session.history()).cursor, "next");
+  await f.session.history(null, 12);
+  assert.deepEqual(f.calls.at(-1)?.params, { threadId: "owned", limit: 12, cursor: null, sortDirection: "desc" });
+  await f.session.history("next", 36);
+  assert.equal(f.calls.at(-1)?.params.cursor, "next"); assert.equal(f.calls.at(-1)?.params.limit, 36);
+  await assert.rejects(f.session.history(null, 10000), /页大小/);
 });
 test("wrong task cwd fails before attaching", async t => {
   const f = await fixture(t, os.tmpdir()); await assert.rejects(f.session.open(), /不匹配/);

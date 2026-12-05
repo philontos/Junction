@@ -12,21 +12,23 @@ try {
  await cdp.send('Page.addScriptToEvaluateOnNewDocument',{source:"localStorage.setItem('switchyard:onboarding-seen:demo-home-studio','1')"});
  await cdp.send('Page.navigate',{url:test.url}); await wait("typeof connect==='function' && document.querySelectorAll('.task').length>0");
  await cdp.evaluate('closeOnboardingModal();connect(48);true');await wait("document.querySelector('[data-item=auto-100]')");await pause(500);
- assert.equal(test.agent.historyRequests.length,1,'initial bottom view does not drain history');
+ await pause(1000);
+ assert.equal(test.agent.historyRequests.length,2,'initial view warms only one recent page');
+ assert.deepEqual(test.agent.historyRequests.map(r=>r.limit),[12,36]);
  assert.equal(await cdp.evaluate("[...document.querySelectorAll('.ag-session button')].some(n=>n.textContent.includes('加载更早'))"),false);
  test.agent.failHistory();
  await cdp.evaluate(`${viewport}.scrollTop=0;true`);await wait("!document.querySelector('.ag-history-status').hidden");
  const anchor=await first();
  await wait("document.querySelector('.ag-notice').textContent.includes('历史读取失败')");
- await pause(400);assert.equal(test.agent.historyRequests.length,2,'a failed page does not retry in a loop');
+ await pause(400);assert.equal(test.agent.historyRequests.length,3,'a failed page does not retry in a loop');
  assert.ok(Math.abs(await position(anchor.id)-anchor.top)<=1,'failed request retains the reading position');
  await cdp.evaluate("document.querySelector('.ag-notice button').click();true");
  await wait("!document.querySelector('.ag-history-status').hidden");
  await wait("document.querySelector('.ag-history-status').hidden");await pause(250);
- assert.equal(test.agent.historyRequests.length,3);
- assert.equal(test.agent.historyRequests[1].cursor,test.agent.historyRequests[2].cursor,'retry requests the failed older cursor');
+ assert.equal(test.agent.historyRequests.length,4);
+ assert.equal(test.agent.historyRequests[2].cursor,test.agent.historyRequests[3].cursor,'retry requests the failed older cursor');
  assert.ok(Math.abs(await position(anchor.id)-anchor.top)<=1,'prepend retains visible message and offset');
- await pause(400);assert.equal(test.agent.historyRequests.length,3,'no idle pagination loop');
+ await pause(400);assert.equal(test.agent.historyRequests.length,4,'no idle pagination loop');
  // A page can finish while a finger is held. Keep native scrolling untouched
  // until touch/momentum ends, then prepend using the same visible anchor.
  await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
@@ -42,9 +44,9 @@ try {
  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
  await wait(viewport+'.scrollTop > 0');await pause(300);
  assert.ok(Math.abs(await position(held.id)-held.top)<=1,'anchor survives touch completion: '+JSON.stringify({held,now:await position(held.id),scroll:await cdp.evaluate(viewport+'.scrollTop'),requests:test.agent.historyRequests}));
- assert.equal(test.agent.historyRequests.length,4);
+ assert.equal(test.agent.historyRequests.length,5);
  await cdp.evaluate(`${viewport}.scrollTop=0;true`);await pause(1200);
- assert.equal(test.agent.historyRequests.length,4,'exhausted cursor never requests more');
+ assert.equal(test.agent.historyRequests.length,5,'exhausted cursor never requests more');
  assert.equal(await cdp.evaluate(`getComputedStyle(${viewport}).overscrollBehaviorY`),'contain','native edge effect stays enabled while chaining is contained');
  assert.equal(await cdp.evaluate(`getComputedStyle(${viewport}).scrollBehavior`),'auto','no scripted smooth-scroll competes with native momentum');
  assert.deepEqual(browser.errors,[]);

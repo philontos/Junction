@@ -20,7 +20,7 @@ async function fixture(t: any) {
   const task = { id: 1, session: "owned", created_at: "fixture", kind: "directory", cwd: directory, agent: "codex" } as any;
   const runner = { kind: "local", dataDir: directory } as any;
   const session = new AgentTaskSession(task, runner, "thread", onEvent => { emit = onEvent; return adapter; });
-  t.after(() => session.close()); await session.open();
+  t.after(() => session.close()); await session.open(); await session.models();
   const done = async (id: string) => {
     for (let i = 0; i < 100; i++) { if (session.receipt(id).state !== "pending") return session.receipt(id); await new Promise(r => setTimeout(r, 5)); }
     throw new Error("receipt timeout");
@@ -35,6 +35,29 @@ test("duplicate command executes once, reconnect queries receipts and never repl
   f.adapter.submit = async () => { throw new RpcError("connection lost", true); };
   f.session.execute("uncertain", "submit", args, () => true);
   assert.equal((await f.done("uncertain")).state, "unknown"); assert.equal(f.session.receipt("missing").state, "unknown");
+});
+test("exact native input evidence settles an unknown receipt and survives a late transport failure", async t => {
+  const f = await fixture(t), events: any[] = [];
+  f.session.listen(event => events.push(event));
+  const native = (id: string) => ({ id: 'native-' + id, turnId: 't', kind: 'user' as const, nativeType: 'user', text: 'input', clientId: id });
+  f.adapter.submit = async () => { throw new RpcError('ack timed out', true); };
+  f.session.execute('late', 'submit', { text: 'input', images: [] }, () => true);
+  assert.equal((await f.done('late')).state, 'unknown');
+  f.emit({ type: 'item', item: { ...native('other'), text: 'input' } });
+  f.emit({ type: 'item', item: { ...native('late'), id: 'assistant', kind: 'assistant' } });
+  assert.equal(f.session.receipt('late').state, 'unknown');
+  f.emit({ type: 'item', item: native('late') });
+  assert.equal(f.session.receipt('late').state, 'delivered');
+  assert.ok(events.some(e => e.type === 'receipt' && e.id === 'late' && e.state === 'delivered'));
+  f.adapter.submit = async id => {
+    f.emit({ type: 'item', item: native(id) });
+    throw new RpcError('ack response lost after native input', true);
+  };
+  f.session.execute('racing', 'submit', { text: 'input', images: [] }, () => true);
+  assert.equal((await f.done('racing')).state, 'delivered');
+  f.adapter.history = async () => ({ items: [native('restored')], cursor: null });
+  await f.session.history();
+  assert.equal(f.session.receipt('restored').state, 'delivered', 'a receipt query after reconnect can use exact native history');
 });
 test("model choices are validated and persisted for this thread, without changing the running model", async t => {
   const f = await fixture(t);
@@ -87,4 +110,41 @@ test("side commands are deduplicated, scoped to this task, and never overwrite p
   assert.equal(f.session.selection?.effort, "low"); assert.equal(await fs.readFile(settings, "utf8"), before);
   f.session.execute("side-return", "side", { text: "", images: [] }, () => true); await f.done("side-return");
   assert.equal(forks, 1); assert.equal(sideCalls.length, 1, 'opening an existing side without text makes no model request');
+});
+test("slow model discovery does not block history, but restored selections wait for validation", { timeout: 5000 }, async t => {
+  const f = await fixture(t); f.session.close();
+  await fs.mkdir(path.join(f.directory, 'tasks/1'), { recursive: true });
+  await fs.writeFile(path.join(f.directory, 'tasks/1/agent-selection.json'), JSON.stringify({ threadId: 'thread', model: 'a', effort: 'high' }));
+  let release!: (models: any[]) => void;
+  f.adapter.models = () => new Promise(resolve => { release = resolve; });
+  const s = new AgentTaskSession(f.task, f.runner, 'thread', () => f.adapter); t.after(() => s.close());
+  await s.open(); assert.equal(s.snapshot().modelsLoading, true);
+  assert.deepEqual(await s.history(null, 12), { items: [], cursor: null });
+  s.execute('restored', 'submit', { text: 'hello', images: [] }, () => true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.calls.length, 0, 'never silently submits with a default while saved selection is pending');
+  release([{ id: 'a', efforts: ['high'] }]); await s.models(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.calls[0].at(-1), { model: 'a', effort: 'high' });
+  assert.equal(s.receipt('restored').state, 'delivered');
+});
+test("catalog failure leaves history readable and failed saved selections never execute; retry recovers", async t => {
+  const f = await fixture(t); f.session.close();
+  await fs.mkdir(path.join(f.directory, 'tasks/1'), { recursive: true });
+  await fs.writeFile(path.join(f.directory, 'tasks/1/agent-selection.json'), JSON.stringify({ threadId: 'thread', model: 'a' }));
+  f.adapter.models = async () => { throw Error('catalog offline'); };
+  const s = new AgentTaskSession(f.task, f.runner, 'thread', () => f.adapter); t.after(() => s.close());
+  await s.open(); await assert.rejects(s.models(), /catalog offline/);
+  assert.deepEqual(await s.history(), { items: [], cursor: null });
+  s.execute('failed', 'submit', { text: 'hello', images: [] }, () => true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(s.receipt('failed').state, 'failed'); assert.equal(f.calls.length, 0);
+  f.adapter.models = async () => [{ id: 'a', name: 'A', description: '', efforts: [] }];
+  await s.models(); assert.equal(s.snapshot().modelsError, '');
+  let alive = true, release!: (models: any[]) => void;
+  f.adapter.models = () => new Promise(resolve => { release = resolve; });
+  const refreshing = s.models(true);
+  s.execute('cancelled', 'submit', { text: 'hello', images: [] }, () => alive);
+  await new Promise(resolve => setImmediate(resolve)); alive = false; release([{ id: 'a', efforts: [] }]);
+  await refreshing; await new Promise(resolve => setImmediate(resolve));
+  assert.equal(s.receipt('cancelled').state, 'failed'); assert.equal(f.calls.length, 0);
 });

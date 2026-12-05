@@ -15,9 +15,12 @@ export function initAgentViews(callbacks) {
   menu = createAgentMenu($("term-input"), field);
   window.addEventListener("online", () => { for (const s of allSessions()) disconnect(s); if (active) connect(active); });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") { for (const s of allSessions()) disconnect(s); }
-    else if (active) connect(active);
+    // A tab switch is not a disconnect. Keep receipts and output flowing while
+    // rendering sleeps; reconnect only if the transport actually went away.
+    if (document.visibilityState !== "hidden" && active) { schedule(active); connect(active); }
   });
+  window.addEventListener("pagehide", () => { for (const s of allSessions()) disconnect(s); });
+  window.addEventListener("pageshow", () => { if (active) { schedule(active); connect(active); } });
 }
 function create(id, target, parent = null, sideId = null) {
   const root = element("section", "ag-session"), historyStatus = element("div", "ag-history-status", "正在加载历史…");
@@ -39,7 +42,7 @@ function create(id, target, parent = null, sideId = null) {
   root.hidden = true;
   const s = { id, target, parent, sideId, root, viewport, historyStatus, forms, notice, note, retry, jump, panel,
     appendDraft(text) { hooks.append?.(id, text); },
-    interactionNodes: new Map(), ws: null, timer: null, timeout: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
+    interactionNodes: new Map(), ws: null, timer: null, timeout: null, warmTimer: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
   s.channel = createAgentChannel({ change: (_state, kind) => {
     if (kind === "content" || kind === "receipt" || kind === "prepend" || kind === "history" || kind === "ready") s.contentDirty = true;
     schedule(s);
@@ -78,14 +81,20 @@ function openSide(parent, sideId, operationId) {
   if (active?.id === parent.id && active !== parent.side) selectSession(parent.side);
 }
 function schedule(s) {
-  if (!s.shown || s.frame !== null || s.disposed) return;
-  s.frame = requestAnimationFrame(() => { s.frame = null; paint(s); });
+  if (!s.shown || s.frame !== null || s.disposed || document.visibilityState === "hidden") return;
+  s.frame = requestAnimationFrame(() => {
+    s.frame = null; paint(s);
+    if (s.channel.state.recentPending && s.warmTimer === null) s.warmTimer = setTimeout(() => {
+      s.warmTimer = null;
+      if (s.shown && !s.disposed && document.visibilityState !== "hidden") void s.channel.prefetch();
+    }, 120);
+  });
 }
 function paint(s) {
   const state = s.channel.state;
   if (s.contentDirty) { s.contentDirty = false; s.view.update(state.rows.filter(hasAgentContent)); }
-  s.historyStatus.hidden = !(state.loading && state.loaded && state.cursor);
-  s.note.textContent = state.error || (!state.connected ? "正在连接会话…" : !state.loaded ? "正在读取会话…" : !state.rows.length ? "会话已连接，可以开始输入。" : "");
+  s.historyStatus.hidden = !(state.loading && !state.backgroundLoading && state.loaded && state.cursor);
+  s.note.textContent = state.error || (!state.connected ? (state.loaded ? "正在恢复连接，已有内容仍可阅读…" : "正在连接会话…") : !state.loaded ? "正在读取最近对话…" : !state.rows.length ? "会话已连接，可以开始输入。" : "");
   s.notice.hidden = !s.note.textContent; s.retry.hidden = !state.error;
   for (const [id, form] of s.interactionNodes) if (!s.channel.interactions.has(id)) { form.node.remove(); s.interactionNodes.delete(id); }
   for (const [id, interaction] of s.channel.interactions) {
@@ -98,6 +107,7 @@ function paint(s) {
 }
 function disconnect(s) {
   clearTimeout(s.timer); clearTimeout(s.timeout); s.timer = s.timeout = null;
+  clearTimeout(s.warmTimer); s.warmTimer = null;
   const ws = s.ws; s.ws = null;
   if (ws) { ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null; ws.close(); }
   s.channel.close();
@@ -147,7 +157,7 @@ export function openAgentView(id, target) {
 }
 export function closeAgentView() {
   menu?.hide(); document.body.classList.remove("agent-unified");
-  // Navigation keeps accepted/in-flight sends alive. Only page suspension,
+  // Navigation keeps accepted/in-flight sends alive. Only page departure,
   // disposal or the six-view cache limit closes the connection.
   if (active) { active.root.hidden = true; active.shown = false; active = null; }
 }
@@ -179,6 +189,16 @@ function showCommands(s, query) {
 }
 function showModels(s) {
   if (!s) return;
+  if (s.channel.state.modelsLoading || s.channel.state.modelsError) {
+    menu.show("正在读取模型…", [], () => {}, "models-loading", "对话可以继续阅读。");
+    void s.channel.request("models").then(result => {
+      s.channel.receive({ type: "selection", ...result });
+      if (s === active && menu.mode === "models-loading") showModels(s);
+    }).catch(error => {
+      if (s === active && menu.mode === "models-loading") menu.show("模型列表暂时不可用", [{ label: "重试", description: error.message }], () => showModels(s), "models-error");
+    });
+    return;
+  }
   menu.show("下一轮使用的模型", s.channel.state.models.map(m => ({ ...m, label: m.name })), model => {
     const apply = effort => s.channel.command("model", { model: model.id, effort });
     if (model.efforts.length > 1) menu.show(model.name + " · 推理强度", model.efforts.map(e => ({ label: e, value: e,

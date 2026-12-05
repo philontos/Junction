@@ -1,7 +1,7 @@
 import { $, nodeBase } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { duringAutoFollow } from "./mobile.js";
-import { devicePath, rememberWorkspace } from "../../cloud/device-routing.js";
+import { devicePath, rememberWorkspace, configureDeviceLink } from "../../cloud/device-routing.js";
 import { withView } from "../../cloud/context-link.js";
 import { watchLocalSession } from "../../cloud/local-session.js";
 
@@ -71,7 +71,10 @@ function renderDevices() {
     const row = element("a", "cloud-device-option" + (current ? " current" : ""));
     row.dataset.deviceId = device.id;
     row.dataset.themeLink = "";
-    if (device.online) row.href = direct && current ? "/" : cloudOrigin + devicePath(device.id, switcher.dataset.userId);
+    if (device.online) {
+      row.href = direct && current ? "/" : cloudOrigin + devicePath(device.id, switcher.dataset.userId);
+      configureDeviceLink(row, device.id, switcher.dataset.deviceId);
+    }
     else { row.setAttribute("aria-disabled", "true"); row.tabIndex = -1; }
     if (current) row.setAttribute("aria-current", "location");
     const name = element("span", "cloud-option-name", device.name);
@@ -82,10 +85,11 @@ function renderDevices() {
       const check = element("span", "cloud-option-check j-icon");
       check.dataset.icon = "check"; check.setAttribute("aria-hidden", "true"); row.append(check);
     }
-    // Ordinary links preserve browser support for opening another device in a
-    // new tab. A normal click on this node returns from an advanced SSH target.
+    // Other desktop devices open in a new tab; this page keeps its live task.
+    // A normal click on this node returns from an advanced SSH target.
     row.onclick = event => {
       if (!device.online) { event.preventDefault(); return; }
+      if (row.target === '_blank') { switcher.open = false; return; }
       if (current && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && localHost()) {
         event.preventDefault(); chooseHost(localHost().id);
       }
@@ -203,6 +207,7 @@ export function initCloudWorkspace(callbacks) {
   add.onclick = () => { switcher.open = false; window.openDiscoveryModal(); };
   advanced.append(add); panel.append(advanced); switcher.append(panel);
   const manage = element('a', 'cloud-menu-action'); manage.href = cloudOrigin + '/devices'; manage.dataset.themeLink = '';
+  manage.dataset.deviceSettings = '';
   manage.textContent = I18N.lang === 'zh' ? '设备接入与配置' : 'Device settings';
   if (direct) {
     // Account management requires the cloud browser session. Keep local PTYs

@@ -94,12 +94,20 @@
         <button class="ti-key" data-k="esc" type="button">Esc</button>
       </div>
       <div id="ti-images" class="ti-images" hidden></div>
+      <input id="ti-image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+      <!-- A failed or unconfirmed send is a composer-level notice, not a second
+           control competing with 发送. It states what happened and offers one
+           explicit action; the send row itself never changes. -->
+      <div id="ti-recover" class="ti-recover" role="status" hidden>
+        <span id="ti-recover-label" class="ti-recover-label"></span>
+        <button id="ti-recover-action" class="ti-recover-action" type="button" data-i18n="interaction.recover"></button>
+      </div>
       <div class="ti-row">
         <!-- Desktop: Enter sends, Shift+Enter inserts a newline. Mobile: Enter
              inserts a newline. IME confirmation never submits the composer. -->
         <textarea id="ti-field" rows="1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-i18n-ph="m.inputPh"></textarea>
-        <button id="ti-recover" class="sec" type="button" data-i18n="interaction.recover" hidden></button>
-        <button id="ti-send" class="primary" type="button" data-i18n="m.send"></button>
+        <button id="ti-add-image" class="sec" type="button" data-i18n-title="image.add"><span class="j-icon" data-icon="plus" aria-hidden="true"></span><span class="sr-only" data-i18n="image.add"></span></button>
+        <button id="ti-send" class="primary" type="button"><span class="ti-send-icon j-icon" data-icon="arrow-up" aria-hidden="true"></span><span class="ti-send-label" data-i18n="m.send"></span></button>
       </div>
       <!-- Fixed mobile overlay controls: keyboard at bottom-left, latest at bottom-right.
            Both rise with this composer and with the open quick-key row. -->

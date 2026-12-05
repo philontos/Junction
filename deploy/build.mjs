@@ -19,6 +19,16 @@ const copy = (source, target) => {
   else fs.copyFileSync(input, target);
 };
 const hashes = {};
+const source = { schema_version: 'junction.release/1', revision: run(['rev-parse', 'HEAD']),
+  dirty: !!run(['status', '--porcelain']), version: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version };
+function publicModes(directory) {
+  fs.chmodSync(directory,0o755);
+  for(const entry of fs.readdirSync(directory,{withFileTypes:true})) {
+    const file=path.join(directory,entry.name);
+    if(entry.isDirectory())publicModes(file);
+    else if(entry.isFile())fs.chmodSync(file,fs.statSync(file).mode & 0o111 ? 0o755 : 0o644);
+  }
+}
 try {
   const node = path.join(stage, 'node'), context = path.join(stage, 'context'); fs.mkdirSync(node); fs.mkdirSync(context);
   for (const file of files) {
@@ -34,17 +44,19 @@ try {
   // Existing installers and systemd units enter through server/. Runtime code
   // resolves to apps/workbench; this compatibility path ships only in releases.
   fs.symlinkSync('apps/workbench/server', path.join(node, 'server'));
+  fs.writeFileSync(path.join(node, 'release-source.json'), JSON.stringify(source, null, 2) + '\n');
   await buildWeb(path.join(node, 'apps/workbench/web'));
   const docker = path.join(context, 'Dockerfile'), compose = path.join(context, 'deploy/compose.yaml');
   fs.writeFileSync(docker, fs.readFileSync(docker, 'utf8').replaceAll('services/junction/', '').replaceAll('packages/agent-adapters/python', 'agent-adapters'));
   fs.writeFileSync(compose, fs.readFileSync(compose, 'utf8').replace('context: ../..', 'context: ..').replace('dockerfile: services/junction/Dockerfile', 'dockerfile: Dockerfile'));
   for (const [name, directory] of [['node', node], ['junction', context]]) {
+    publicModes(directory);
     const archive = path.join(output, name + '.tar.gz');
     execFileSync('tar', ['-czf', archive, '-C', directory, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
     hashes[name] = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
     fs.writeFileSync(archive + '.sha256', hashes[name] + '\n');
   }
-  const manifest = { revision: run(['rev-parse', 'HEAD']), dirty: !!run(['status', '--porcelain']), artifacts: hashes };
+  const manifest = { ...source, artifacts: hashes };
   fs.writeFileSync(path.join(output, 'release.json'), JSON.stringify(manifest, null, 2) + '\n');
   console.log(JSON.stringify(manifest, null, 2));
 } finally { fs.rmSync(stage, { recursive: true, force: true }); }

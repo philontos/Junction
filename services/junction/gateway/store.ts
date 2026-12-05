@@ -2,13 +2,14 @@ import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { NodeRelease } from '../../../packages/node-transport/release.js';
 
 export const secret = () => crypto.randomBytes(32).toString('base64url');
 export const digest = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 export interface CloudUser { id: string; username: string; password: string | null; junction_token_file: string; provisioned: number }
 export interface CloudDevice { id: string; user_id: string; instance_id: string; name: string; created_at: number; revoked_at: number | null }
 export const installSteps = ['check','runtime','tools','download','dependencies','start','complete'] as const;
-export const installIssues = ['none','network','permission','tools','download','integrity','dependencies','binding','account','account_kept','account_changed','service','interrupted','unsupported','unknown'] as const;
+export const installIssues = ['none','network','permission','tools','download','integrity','dependencies','binding','account','account_kept','account_changed','service','rolled_back','interrupted','unsupported','unknown'] as const;
 export interface CloudInstallation { id: string; user_id: string; instance_id: string | null; device_id: string | null; step: string; status: string; issue: string; updated_at: number; expires: number }
 import { CloudError } from '../../../packages/node-transport/errors.js';
 export { CloudError } from '../../../packages/node-transport/errors.js';
@@ -48,6 +49,10 @@ export class CloudStore {
       CREATE INDEX IF NOT EXISTS installation_user ON installations(user_id,updated_at);
       CREATE TABLE IF NOT EXISTS installation_bindings(installation_id TEXT PRIMARY KEY REFERENCES installations(id),
         device_id TEXT NOT NULL REFERENCES devices(id), previous_user_id TEXT NOT NULL REFERENCES users(id), token_hash TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS installation_targets(installation_id TEXT PRIMARY KEY REFERENCES installations(id) ON DELETE CASCADE,
+        device_id TEXT REFERENCES devices(id), bundle_hash TEXT NOT NULL, revision TEXT NOT NULL, version TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS device_releases(device_id TEXT PRIMARY KEY REFERENCES devices(id),
+        bundle_hash TEXT NOT NULL, revision TEXT NOT NULL, version TEXT NOT NULL, observed_at INTEGER NOT NULL);
     `);
     this.db.transaction(() => {
       const columns = this.db.prepare('PRAGMA table_info(users)').all() as {name:string}[];
@@ -130,7 +135,9 @@ export class CloudStore {
     return account?.provisioned ? account : undefined;
   }
   logout(token: string) { this.db.prepare('DELETE FROM sessions WHERE hash=?').run(digest(token)); }
-  pair(user: string) {
+  pair(user: string, target?: { release: NodeRelease; deviceId?: string }) {
+    const device = target?.deviceId ? this.device(target.deviceId, user) : undefined;
+    if (target?.deviceId && !device) throw new CloudError(404, '设备不存在。');
     const token = crypto.randomBytes(12).toString('hex');
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM pairings WHERE expires<=?').run(Date.now());
@@ -139,11 +146,27 @@ export class CloudStore {
       const expires=Date.now()+10*60_000;
       this.db.prepare('INSERT INTO pairings VALUES (?,?,?)').run(digest(token), user, expires);
       this.db.prepare("INSERT INTO installations VALUES (?,?,NULL,NULL,'check','pending','none',?,?)").run(digest(token),user,Date.now(),expires);
+      if (target) {
+        this.db.prepare('INSERT INTO installation_targets VALUES (?,?,?,?,?)').run(digest(token), device?.id || null,
+          target.release.bundle_hash, target.release.revision, target.release.version);
+        if (device) this.db.prepare('UPDATE installations SET instance_id=?,device_id=? WHERE id=?').run(device.instance_id, device.id, digest(token));
+      }
     })();
     return token;
   }
   installation(id: string, user: string) {
     return this.db.prepare('SELECT * FROM installations WHERE id=? AND user_id=?').get(id,user) as CloudInstallation | undefined;
+  }
+  installationTarget(id: string) {
+    return this.db.prepare('SELECT device_id,bundle_hash,revision,version FROM installation_targets WHERE installation_id=?').get(id) as (NodeRelease & { device_id: string | null }) | undefined;
+  }
+  recordRelease(device: string, release: NodeRelease) {
+    this.db.prepare(`INSERT INTO device_releases VALUES (?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
+      bundle_hash=excluded.bundle_hash,revision=excluded.revision,version=excluded.version,observed_at=excluded.observed_at`)
+      .run(device, release.bundle_hash, release.revision, release.version, Date.now());
+  }
+  deviceRelease(device: string) {
+    return this.db.prepare('SELECT bundle_hash,revision,version,observed_at FROM device_releases WHERE device_id=?').get(device) as (NodeRelease & { observed_at: number }) | undefined;
   }
   claimInstallation(code: string, instance: string) {
     if (!/^[a-z0-9]{8,64}$/.test(instance)) throw new CloudError(400,'设备信息无效。');
@@ -154,7 +177,7 @@ export class CloudStore {
       if(row.instance_id && row.instance_id!==instance)throw new CloudError(409,'安装码已由另一台设备使用，请生成新命令。');
       // A code must START within ten minutes. Claiming binds it to one local
       // installation and allows a fixed 24-hour recovery window, never sliding.
-      if(!row.instance_id){
+      if(!row.instance_id || row.status === 'pending'){
         const expires=Date.now()+86400_000;
         this.db.prepare("UPDATE installations SET instance_id=?,status='running',updated_at=?,expires=? WHERE id=?").run(instance,Date.now(),expires,row.id);
         this.db.prepare('UPDATE pairings SET expires=? WHERE hash=?').run(expires,row.id);
@@ -177,6 +200,8 @@ export class CloudStore {
       const live=this.db.prepare('SELECT * FROM devices WHERE id=? AND user_id=? AND revoked_at IS NULL').get(device.id,device.user_id) as (CloudDevice & {token_hash:string}) | undefined;
       const current=this.installation(row.id,row.user_id);
       if(!live || !current || current.expires<=Date.now() || current.instance_id!==live.instance_id)throw new CloudError(403,'安装记录与当前设备不匹配。');
+      const target = this.installationTarget(row.id);
+      if (target?.device_id && (target.device_id !== live.id || live.user_id !== current.user_id)) throw new CloudError(403, '升级命令仅适用于原账号下的指定设备。');
       if(live.user_id===current.user_id)return false;
       if(['account_kept','account_changed'].includes(current.issue))throw new CloudError(409,'账号绑定已处理，请生成新的安装命令。');
       this.db.prepare('INSERT INTO installation_bindings VALUES (?,?,?,?) ON CONFLICT(installation_id) DO UPDATE SET device_id=excluded.device_id,previous_user_id=excluded.previous_user_id,token_hash=excluded.token_hash').run(row.id,live.id,live.user_id,live.token_hash);
@@ -216,6 +241,9 @@ export class CloudStore {
       this.db.prepare('UPDATE devices SET user_id=? WHERE id=?').run(user,conflict.device_id);
       this.db.prepare("UPDATE installations SET device_id=?,step='complete',status='succeeded',issue='account_changed',updated_at=? WHERE id=?").run(conflict.device_id,Date.now(),id);
       this.db.prepare('DELETE FROM installation_bindings WHERE installation_id=?').run(id);
+      // Account transfer reuses the installed software; it does not perform
+      // the version installation originally offered by the connection guide.
+      this.db.prepare('DELETE FROM installation_targets WHERE installation_id=?').run(id);
       this.db.prepare('DELETE FROM pairings WHERE hash=?').run(id);
       return {device_id:conflict.device_id,changed:true};
     })();

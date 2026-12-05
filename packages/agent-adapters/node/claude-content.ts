@@ -50,6 +50,15 @@ export class ClaudeContent {
     const blocks = typeof o.message.content === 'string' ? [{ type: 'text', text: o.message.content }] : o.message.content || [];
     const id = o.uuid || o.message.id;
     if (!id) return [];
+    // Claude Code records harness-injected context as user-role records: skill
+    // bodies, re-invocation notes, image references and compact summaries.
+    // Native JSONL marks them `isMeta`; the live SDK stream and replay convert
+    // the same records to `isSynthetic`. They were never typed by the person,
+    // and the CLI's own transcript hides them, so they must not become "你"
+    // turns here. Tool results keep their user-role envelope because they
+    // answer a tool_use, even when the CLI synthesized that envelope.
+    if (o.type === 'user' && !blocks.some((b: any) => b.type === 'tool_result')
+      && (o.isMeta === true || o.is_meta === true || o.isSynthetic === true)) return [];
     if (o.type === 'user' && !o.isSynthetic && blocks.some((b: any) => b.type === 'text' || b.type === 'image')) this.turnId = id;
     if (o.type === 'user' && !blocks.some((b: any) => b.type === 'tool_result')) {
       return [this.row(id, o, blocks.map(claudeBlock), { images: blocks.map(claudeImage).filter(Boolean) })];

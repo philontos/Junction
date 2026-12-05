@@ -90,6 +90,8 @@ import {
   recordMobileCheckin,
 } from "../onboarding/status.js";
 import { setKeepAwake } from "../onboarding/power.js";
+import { ReleaseManager } from '../cloud/release-manager.js';
+import { WebUpgrade } from '../cloud/web-upgrade.js';
 
 function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
@@ -220,7 +222,36 @@ function sendReferenceFailure(req: Request, res: Response, result: Exclude<AddTa
 
 export function registerRoutes(app: Express) {
 // ---------- system ----------
+const webUpgrade=new WebUpgrade({nodeHome:path.resolve(DATA_DIR,'../..'),root:ROOT});
+app.get('/api/system/upgrade',async(_req,res)=>{
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'请使用云端节点升级引导。'});
+  try{res.json({upgrade:await webUpgrade.status()});}catch{res.status(503).json({error:'无法检查本机升级状态，请稍后重试。'});}
+});
+app.post('/api/system/upgrade',async(req,res)=>{
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'请使用云端节点升级引导。'});
+  try{res.status(202).json(await webUpgrade.start(req.body?.code));}catch(error:any){res.status(409).json({error:error.message});}
+});
+const releases = new ReleaseManager({ nodeHome:path.resolve(DATA_DIR,'../..'), currentRoot:ROOT, dataDir:DATA_DIR,
+  tasks:() => listOwnedTasks(db).map(task => ({ id:task.id, session:task.session, title:task.title })) });
+app.get('/api/system/releases', async (_req,res) => {
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'请通过云端安装引导接入此节点。'});
+  try { res.json(await releases.list()); } catch(error:any) { res.status(503).json({error:error.message}); }
+});
+app.get('/api/system/releases/cleanup', (_req,res) => {
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'此节点不支持版本管理。'});
+  res.json({cleanup:releases.cleanupStatus()});
+});
+app.post('/api/system/releases/cleanup', (req,res) => {
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'此节点不支持版本管理。'});
+  try { res.status(202).json({cleanup:releases.startCleanup(req.body?.ids)}); }
+  catch(error:any) { res.status(409).json({error:error.message}); }
+});
+app.delete('/api/system/releases/:id', async (req,res) => {
+  if(process.env.SWITCHYARD_CLOUD_MANAGED!=='1')return res.status(409).json({error:'此节点不支持版本管理。'});
+  try { res.json(await releases.remove(req.params.id)); } catch(error:any) { res.status(409).json({error:error.message}); }
+});
 app.post("/api/system/update", async (_req, res) => {
+  if (process.env.SWITCHYARD_CLOUD_MANAGED === '1') return res.status(409).json({ error: '请在设备管理中查看正式版本并按升级指引更新节点。', action: 'device-settings' });
   const updated = await updateInstalledCode();
   if (!updated.ok) return res.status(500).json({ error: updated.error });
   try {

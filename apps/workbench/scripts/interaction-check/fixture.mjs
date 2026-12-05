@@ -14,7 +14,7 @@ import { createAgentFixture } from './agent-fixture.mjs';
 import { workspaceHtml } from '../../server/cloud/workspace.ts';
 import { publicAssetHeaders } from '../../server/http/static-assets.ts';
 import { buildWeb } from '../../../../deploy/build-web.mjs';
-export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false, contexts = null, built = false, probeDelay = 0, documentDelay = 0 } = {}) {
+export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false, contexts = null, built = false, probeDelay = 0, documentDelay = 0, installation = null, extraDevices = [], upgrades = null } = {}) {
   const temporary = built ? await fs.mkdtemp(path.join(os.tmpdir(), 'junction-web-fixture-')) : null;
   const webRoot = temporary ? path.join(temporary, 'web') : path.resolve('apps/workbench/web');
   if (temporary) {
@@ -23,6 +23,8 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   }
   const app = express(), ledger = new TerminalCommands(), native = new Map(), writes = [], uploads = [], terminalHistories = new Map();
   const deviceId = portal ? '11111111-1111-1111-1111-111111111111' : 'fixture-device', requests = [];
+  const devices = [{ id:deviceId, name:'WangdeMacBook-Pro.local-very-long-device-name', online:true }, ...extraDevices];
+  if(upgrades)Object.assign(devices[0],{release:upgrades.current,release_management:true});
   let contextItems = structuredClone(contexts), failContextDelete = false, holdContextList = false;
   const contextDeletes = [], heldLists = [];
   if (contexts) for (const prefix of ['/api/junction', '/hub/context']) {
@@ -43,8 +45,8 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   if (portal) app.use((req, res, next) => {
     requests.push({ method: req.method, path: req.path, at: Date.now() });
     res.setHeader('Cache-Control', 'no-store');
-    const prefix = '/nodes/' + deviceId;
-    if (req.url.startsWith(prefix + '/')) req.url = req.url.slice(prefix.length);
+    const device = devices.find(d => req.url.startsWith('/nodes/' + d.id + '/'));
+    if (device) req.url = req.url.slice(('/nodes/' + device.id).length);
     next();
   });
   let failUpload = false;
@@ -77,12 +79,50 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   app.get('/api/junction/connection', (_req,res) => res.json({ configured: false }));
   app.get('/api/junction/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));
   if (cloud) {
-    const device = { id: deviceId, name: 'WangdeMacBook-Pro.local-very-long-device-name', online: true };
-    app.get(portal ? '/workspace/' + deviceId + '/' : '/', (_req,res) => setTimeout(() => res.type('html').send(workspaceHtml(path.dirname(webRoot), {
-      deviceId: device.id, deviceName: device.name, userId: 'fixture-user', cloudOrigin: '', local: !portal,
-    })), documentDelay));
-    app.get(portal ? ['/', '/contexts', '/workbench'] : '/contexts', (_req,res) => res.sendFile(path.join(webRoot, 'cloud/index.html')));
-    app.get('/hub/devices', (_req,res) => res.json({ items: [{ ...device, ...(portal ? { local_origin: fixtureOrigin } : {}) }] }));
+    app.get(portal ? '/workspace/:device/' : '/', (req,res) => {
+      const device = portal ? devices.find(d => d.id === req.params.device) : devices[0];
+      if (!device) return res.sendStatus(404);
+      setTimeout(() => res.type('html').send(workspaceHtml(path.dirname(webRoot), {
+        deviceId: device.id, deviceName: device.name, userId: 'fixture-user', cloudOrigin: '', local: !portal,
+      })), documentDelay);
+    });
+    app.get(portal ? ['/', '/contexts', '/workbench', '/devices'] : '/contexts', (_req,res) => res.sendFile(path.join(webRoot, 'cloud/index.html')));
+    if (installation) app.get('/hub/installations/:id', (req,res) => res.json({ ...installation, id:req.params.id, device_id:deviceId, online:true }));
+    app.get('/hub/devices', (_req,res) => res.json({ items: (upgrades?.hideDevices ? [] : devices).map((d,i) => ({ ...d, ...(upgrades && !i ? {release:upgrades.current,release_management:!!upgrades.current,automatic_upgrade:!!upgrades.automatic} : {}), ...(portal && !i ? { local_origin: fixtureOrigin } : {}) })),...(upgrades ? {latest_release:upgrades.latest} : {}) }));
+    if(upgrades) {
+      app.post('/hub/pairings',express.json(),(req,res)=>{
+        upgrades.requests.push(req.body);
+        upgrades.upgradeReceipt=null;
+        upgrades.target={...upgrades.latest,device_id:req.body.device_id || null};
+        upgrades.record={status:'pending',step:'check',issue:'none',online:true,expires:Date.now()+600000,updated_at:Date.now(),device_id:deviceId,device_name:devices[0].name};
+        res.json({code:'a'.repeat(24),origin:fixtureOrigin,installation_id:'b'.repeat(64),target:upgrades.target});
+      });
+      app.get('/hub/installations/:id',(_req,res)=>res.json({...upgrades.record,target:upgrades.target}));
+      app.get('/api/system/upgrade',(_req,res)=>res.json({upgrade:upgrades.upgradeReceipt || null}));
+      app.post('/api/system/upgrade',express.json(),(req,res)=>{
+        upgrades.upgradePosts=(upgrades.upgradePosts || 0)+1;
+        if(upgrades.refuseUpgrade)return res.status(409).json({error:'此设备正在清理版本，请稍后再升级。'});
+        if(!upgrades.upgradeReceipt){
+          (upgrades.upgradeRequests ||= []).push(req.body);
+          Object.assign(upgrades.record,{status:'running',step:'download'});
+          upgrades.upgradeReceipt={installation_id:'b'.repeat(64),state:'running',issue:'none'};
+        }
+        if(upgrades.dropUpgradeResponse){req.socket.destroy();return;}
+        res.status(202).json({accepted:true,installation_id:'b'.repeat(64)});
+      });
+      app.get('/api/system/releases',(_req,res)=>res.json({items:upgrades.versions,complete:true,checked_at:Date.now(),cleanup:upgrades.cleanup || null}));
+      app.get('/api/system/releases/cleanup',(_req,res)=>res.json({cleanup:upgrades.cleanup || null}));
+      app.post('/api/system/releases/cleanup',express.json(),(req,res)=>{
+        (upgrades.cleanups ||= []).push(req.body.ids);
+        upgrades.cleanup={id:'fixture-cleanup',status:'running',total:req.body.ids.length,processed:0,deleted:0,reclaimed_bytes:0,skipped:[]};
+        res.status(202).json({cleanup:upgrades.cleanup});
+      });
+      app.delete('/api/system/releases/:id',(req,res)=>{
+        upgrades.deletions.push(req.params.id);
+        if(upgrades.refuseDelete)return res.status(409).json({error:'此版本正在被任务使用，无法删除。'});
+        upgrades.versions=upgrades.versions.filter(item=>item.id!==req.params.id);res.json({deleted:req.params.id});
+      });
+    }
     if (portal) app.get('/local/identity', (_req,res) => setTimeout(() => res.status(404).json({ error: 'not this device' }), probeDelay));
     app.get('/hub/session', (_req,res) => res.json({ user_id: 'fixture-user', username: 'Fixture user', registration_open: false }));
     app.get('/hub/context/contexts', (_req,res) => res.json({ items: [], next_cursor: null }));

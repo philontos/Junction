@@ -29,11 +29,15 @@ test('local workbench: cloud ownership, one-use login, direct HTTP/PTY, offline 
   t.after(() => { for (const ws of pty.clients) ws.terminate(); pty.close(); backend.closeAllConnections(); backend.close(); });
   const probe = http.createServer(); const cloudPort = await listen(probe); await new Promise<void>(r => probe.close(() => r()));
   const cloud = 'http://127.0.0.1:' + cloudPort;
-  const gateway = createGateway({ root, data: path.join(dir, 'gateway'), origin: cloud, junctionPort: 1 });
+  const gateway = createGateway({ root, data: path.join(dir, 'gateway'), origin: cloud, junctionPort: 1, legacyLocalWorkspace: true });
   gateway.server.listen(cloudPort, '127.0.0.1'); await once(gateway.server, 'listening'); t.after(() => gateway.close());
   const alice = gateway.store.activate(gateway.store.activation('alice', '/unused'), 'local-test-password');
   const bob = gateway.store.activate(gateway.store.activation('bob', '/unused'), 'local-test-password');
   const device = gateway.store.enroll(gateway.store.pair('alice'), 'localtest', 'Local laptop');
+  for (const route of ['/', '/workspace/' + device.device_id + '/', '/local/open/' + device.device_id, '/local/connected']) {
+    const html = await (await fetch(cloud + route, { headers: { Cookie: 'sw_session=' + alice.token } })).text();
+    assert.match(html, /name="junction-legacy-local-workspace" content="true"/, 'legacy routing requires the explicit gateway opt-in');
+  }
   const local = createLocalWorkspace({ root, cloudOrigin: cloud, deviceId: device.device_id, deviceToken: device.device_token, deviceName: 'Local laptop', upstreamPort: backendPort });
   const localPort = await listenLocalWorkspace(local.server, path.join(dir, 'local-port')); t.after(() => local.close());
   assert.equal(fs.readFileSync(path.join(dir, 'local-port'), 'utf8'), String(localPort));

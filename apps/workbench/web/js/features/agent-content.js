@@ -1,6 +1,8 @@
 import { projectContext, updateContextFields } from "../../../../../packages/agent-adapters/node/browser/context-model.js";
 import { markdown } from "./context-markdown.js";
 import { nodePath } from "../core/dom.js";
+import { interactionStatus, interactionTone } from "../core/interaction-state.js";
+import { toast } from "../core/feedback.js";
 import { transcriptSummary, transcriptBody } from "./transcript-card.js";
 
 export const element = (tag, className = "", text = "") => {
@@ -9,8 +11,14 @@ export const element = (tag, className = "", text = "") => {
 export function button(text, action, className = "sec") {
   const node = element("button", className, text); node.type = "button"; node.addEventListener("click", action); return node;
 }
-export const deliveryLabel = state => ({ pending: "发送中…", delivered: "已送达", failed: "未发送", unknown: "结果待确认" }[state] || "");
+export const deliveryLabel = interactionStatus;
 export const runLabel = state => ({ active: "执行中", idle: "就绪", systemError: "执行异常", notLoaded: "未加载", connecting: "连接中" }[state] || state || "—");
+
+function feedbackContent(node, state, label = interactionStatus(state)) {
+  node.dataset.state = interactionTone(state) || "idle";
+  const icon = element("span", "ag-feedback-icon"); icon.setAttribute("aria-hidden", "true");
+  node.replaceChildren(icon, element("span", "", label));
+}
 
 function textBlock(text, code = false, tablePositions = null) {
   if (code) return element('pre', 'rd-out rd-blkbody', text);
@@ -108,7 +116,8 @@ export function renderAgentRow(s, row) {
   if (row.local) {
     const command = s.channel.commands.get(row.commandId);
     if (command?.args.images?.length) node.append(element("div", "rd-delivery", `${command.args.images.length} 张图片`));
-    node.append(element("div", "rd-delivery", deliveryLabel(command?.state)));
+    const feedback = element("div", "rd-delivery ag-feedback");
+    feedbackContent(feedback, command?.state); node.append(feedback);
   }
   return node;
 }
@@ -116,8 +125,13 @@ export function renderAgentRow(s, row) {
 // Interactive forms live outside the virtualized history: streaming output,
 // scrolling and receipt updates must never recreate a field under the user's cursor.
 export function interactionForm(s, interaction) {
-  const card = element("form", "ag-interaction"); card.dataset.interaction = interaction.id;
-  card.append(element("strong", "", interaction.title));
+  const card = element("form", "ag-interaction"); card.dataset.interaction = interaction.id; card.dataset.state = "idle";
+  const head = element("div", "ag-interaction-head");
+  const feedback = element("div", "ag-interaction-status");
+  feedback.setAttribute("role", "status"); feedback.setAttribute("aria-live", "polite"); feedback.setAttribute("aria-atomic", "true");
+  const status = button("", () => { if (card.dataset.state === "failed") answer(lastChoice, true); }, "ag-feedback");
+  feedback.append(status); head.append(element("strong", "", interaction.title), feedback); card.append(head);
+  let lastChoice, retrying = false, notifiedFailure = null, dismissFailure = null;
   if (interaction.detail) {
     const detail = element("details", "rd-blk"); detail.append(element("summary", "", "查看详情"), textBlock(interaction.detail, true)); card.append(detail);
   }
@@ -132,7 +146,10 @@ export function interactionForm(s, interaction) {
     } else { input = element("input"); input.type = spec.secret ? "password" : ["integer", "number"].includes(spec.type) ? "number" : "text"; }
     if (spec.options) {
       const options = element("div", "ag-options");
-      for (const option of spec.options) options.append(button(option, () => { input.value = option; input.focus(); }));
+      for (const option of spec.options) {
+        const control = button(option, () => { input.value = option; input.focus(); });
+        controls.push(control); options.append(control);
+      }
       label.append(options);
     }
     input.autocomplete = "off"; input.required = !!spec.required; label.append(input); card.append(label);
@@ -147,8 +164,23 @@ export function interactionForm(s, interaction) {
       if (["https:", "http:"].includes(url.protocol)) { const link = element("a", "", "打开授权页面"); link.href = url.href; link.target = "_blank"; link.rel = "noopener noreferrer"; card.append(link); }
     } catch { /* invalid provider URL is not actionable */ }
   }
-  const feedback = element("div", "rd-delivery"), actions = element("div", "ag-options");
-  function answer(choice) {
+  const actions = element("div", "ag-options");
+  function setState(state, detail = "") {
+    card.dataset.state = interactionTone(state) || "idle";
+    if (state !== "failed" && dismissFailure) { dismissFailure(); dismissFailure = null; }
+    const label = state === "failed" ? "重试" : state === "pending" && retrying ? "重试中" : interactionStatus(state);
+    // Receipt polling must not repeatedly replace or announce the same status.
+    if (status.dataset.state !== card.dataset.state || status.textContent !== label) feedbackContent(status, state, label);
+    status.disabled = state !== "failed";
+    status.title = state === "failed" ? `${detail || "回答未发送"} · 重试上次选择`
+      : state === "unknown" ? detail || "发送结果尚未确认，请先核对会话。"
+      : state === "delivered" ? "回答已送达，等待交互完成。" : label;
+    status.setAttribute("aria-label", status.title);
+    controls.forEach(control => control.disabled = !["idle", "failed"].includes(card.dataset.state));
+  }
+  function answer(choice, retry = false) {
+    // Unknown receipts are not failures: never replay a possibly applied answer.
+    if (!["idle", "failed"].includes(card.dataset.state)) return;
     if (choice === "accept" && !card.reportValidity()) return;
     const value = interaction.kind === "questions" ? { choice, answers: {} } : { choice, content: {} };
     for (const [key, { input, spec }] of fields) {
@@ -156,20 +188,24 @@ export function interactionForm(s, interaction) {
       (value.answers || value.content)[key] = v;
     }
     const id = s.channel.command("answer", { id: interaction.id, answer: value });
-    if (id) { card.dataset.command = id; feedback.textContent = "提交中…"; controls.forEach(control => control.disabled = true); }
+    if (id) { card.dataset.command = id; lastChoice = choice; retrying = retry; update(); }
   }
   for (const choice of interaction.choices || (interaction.kind === "questions" ? [{ id: "accept", label: "提交回答" }] : [])) {
     const control = button(choice.label, () => answer(choice.id)); controls.push(control); actions.append(control);
   }
-  if (interaction.kind === "unsupported") feedback.textContent = "此原生交互还未适配；可以停止本轮执行，不能在这里代为确认。";
+  if (interaction.kind === "unsupported") card.append(element("div", "ag-interaction-note", "此原生交互还未适配；可以停止本轮执行，不能在这里代为确认。"));
   card.addEventListener("submit", event => { event.preventDefault(); answer("accept"); });
-  card.append(actions, feedback);
-  return { node: card, update() {
+  card.append(actions); setState("idle");
+  function update() {
     const command = s.channel.commands.get(card.dataset.command);
     if (!command) return;
-    feedback.textContent = command.error || (command.state === "delivered" ? "已提交，等待确认…" : deliveryLabel(command.state));
-    if (command.state === "failed") controls.forEach(control => control.disabled = false);
-  } };
+    setState(command.state, command.error || "");
+    if (command.state === "failed" && notifiedFailure !== command.id) {
+      notifiedFailure = command.id;
+      dismissFailure = toast(command.error || "回答未发送，可以重试。", "error", 6000);
+    }
+  }
+  return { node: card, update };
 }
 
 // The archive supplies content/provenance, never execution callbacks or local

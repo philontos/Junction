@@ -2,6 +2,7 @@
 // Draft editing never waits for a remote echo. Receipts report delivery without
 // replacing an in-progress draft or stealing focus.
 import { $ } from "../core/dom.js";
+import { toast } from "../core/feedback.js";
 import { readingTarget } from "../core/reading-target.js";
 import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, uploadDraftImage, agentTarget } from "./terminal.js";
 import { createImageDrafts, clipboardImages } from "../core/image-drafts.js";
@@ -9,7 +10,7 @@ import { openReading, closeReading, disposeReading, refreshReading, reflectRecei
 import { initAgentViews, openAgentView, closeAgentView, disposeAgentView, agentState, agentDraftChanged, agentKey, submitAgent, stopAgent } from "./agent-view.js";
 
 const tasks = new Map();
-let active = null, field, status, recovery, keyButtons = [];
+let active = null, field, status, recovery, recoverLabel, recoverAction, keyButtons = [];
 let surface = null;
 export function registerTaskSurface(value) { surface = value; }
 export function refreshTaskSurface() { if (active !== null && surface?.owns(active)) paintStatus(); }
@@ -39,8 +40,10 @@ function paintAction() {
   const button = $("ti-send"), hasDraft = !!(field.value.trim() || images.items(active).length);
   const current = custom(active) ? surface.state() : active !== null && get(active).unified ? agentState(active) : null;
   const stop = current?.running && !hasDraft, key = stop ? "m.stop" : "m.send";
-  button.dataset.action = stop ? "stop" : "send"; button.dataset.i18n = key;
-  button.textContent = I18N.t(key);
+  button.dataset.action = stop ? "stop" : "send";
+  const label = button.querySelector(".ti-send-label");
+  label.dataset.i18n = key; label.textContent = I18N.t(key);
+  button.querySelector(".ti-send-icon").dataset.icon = stop ? "stop" : "arrow-up";
   button.setAttribute("aria-label", I18N.t(stop && current.stopping ? "m.stopping" : key));
   button.disabled = stop ? !current.connected || current.stopping : !hasDraft || !images.ready(active);
 }
@@ -59,9 +62,20 @@ function paintImages() {
     preview.addEventListener("click", () => images.retry(id, image));
     const remove = document.createElement("button"); remove.type = "button"; remove.className = "ti-image-remove"; remove.innerHTML = '<span class="j-icon" data-icon="close" aria-hidden="true"></span>';
     remove.title = I18N.t("image.remove"); remove.setAttribute("aria-label", remove.title);
-    remove.addEventListener("click", () => { images.remove(id, image); field.focus({ preventScroll: true }); });
+    remove.addEventListener("click", () => {
+      images.remove(id, image);
+      if (!matchMedia("(max-width: 760px), (any-pointer: coarse)").matches) field.focus({ preventScroll: true });
+    });
     item.append(preview, remove); container.appendChild(item);
   }
+}
+function paintRecovery(issue) {
+  // The notice is its own composer row, so it never resizes the send row.
+  recovery.hidden = !issue;
+  if (!issue) return;
+  recovery.dataset.state = issue.state === "unknown" ? "unknown" : "failed";
+  const label = I18N.t(issue.state === "unknown" ? "interaction.recoverUnknown" : "interaction.recoverFailed");
+  if (recoverLabel.textContent !== label) recoverLabel.textContent = label;
 }
 function paintStatus() {
   if (!status || active === null) return;
@@ -73,7 +87,7 @@ function paintStatus() {
     const label = current.error || (issue ? I18N.t("interaction." + issue.state) : !current.connected ? "连接中…" : current.pending ? "处理中…" : current.running ? "执行中" : "");
     if (status.textContent !== label) status.textContent = label;
     status.title = status.textContent; status.dataset.state = current.error || issue ? "failed" : "";
-    recovery.hidden = !issue; return;
+    paintRecovery(issue); return;
   }
   const issue = recoveryEntry(state)?.[1];
   const code = issue?.state || transport.error || (!transport.connected ? "connecting" : transport.pending ? "pending" : "");
@@ -81,7 +95,7 @@ function paintStatus() {
   if (status.textContent !== label) status.textContent = label;
   status.title = label;
   status.dataset.state = code;
-  recovery.hidden = !issue;
+  paintRecovery(issue);
   const pendingKeys = new Set(state.keys.values());
   for (const button of keyButtons) button.classList.toggle("is-pending", pendingKeys.has(button.dataset.k));
 }
@@ -186,6 +200,7 @@ function sendKey(key) {
 
 export function initTaskView() {
   field = $("ti-field"); status = $("term-status"); recovery = $("ti-recover");
+  recoverLabel = $("ti-recover-label"); recoverAction = $("ti-recover-action");
   initAgentViews({
     change(id) { if (id === active) paintStatus(); },
     scope(id, scope) {
@@ -251,6 +266,34 @@ export function initTaskView() {
       status.textContent = I18N.t("image.limit"); status.dataset.state = "failed";
     }
   });
+  const picker = $("ti-image-picker");
+  let imageTarget = null;
+  $("ti-add-image").addEventListener("click", () => {
+    if (active === null) return;
+    if (custom(active)) { status.textContent = "图片请在该 Agent 的原会话中发送。"; return; }
+    capture();
+    imageTarget = { id: active, state: get(active), scope: get(active).scope || "" };
+    picker.value = "";
+    // Keep the system picker in the user gesture; do not request camera access
+    // or focus the composer when the user returns from choosing/cancelling.
+    picker.click();
+  });
+  picker.addEventListener("cancel", () => { imageTarget = null; picker.value = ""; });
+  picker.addEventListener("change", () => {
+    const files = Array.from(picker.files || []), target = imageTarget;
+    imageTarget = null; picker.value = ""; // Selecting the same file again works.
+    if (!files.length || !target) return;
+    const issue = key => toast(I18N.t(key), "error");
+    // A side receipt can change conversations while the native picker is open.
+    // A different task may keep its own draft, but never attach to another side.
+    if (tasks.get(target.id) !== target.state || (target.state.scope || "") !== target.scope) {
+      issue("image.targetChanged"); return;
+    }
+    if (files.some(file => !/^image\/(png|jpe?g|webp|gif)$/i.test(file.type))) {
+      issue("image.format"); return;
+    }
+    if (!images.add(target.id, files)) issue("image.limit");
+  });
   field.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
     if (custom(active)) {
@@ -283,7 +326,7 @@ export function initTaskView() {
     if ($("ti-send").dataset.action === "stop") { if(custom(active)) surface.stop(); else stopAgent(active); }
     else submit();
   });
-  recovery.addEventListener("click", () => {
+  recoverAction.addEventListener("click", () => {
     if (active === null) return;
     const state = get(active), item = recoveryEntry(state);
     if (!item) return;

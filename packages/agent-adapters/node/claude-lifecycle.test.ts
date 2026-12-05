@@ -18,11 +18,29 @@ test('history pages immutable native IDs and only recovers incomplete derived ta
   for (let i = 0; i < 80; i++) await store.put(codexItem({ id: String(i), type: 'agentMessage', text: '中文' + i }, 'turn'));
   await store.put(codexItem({ id: '79', type: 'agentMessage', text: 'final' }, 'turn'));
   const latest = await store.history(); assert.equal(latest.items.length,48); assert.equal(latest.items.at(-1)?.text,'final');
-  assert.equal((await store.history(latest.cursor)).items.length,32); await store.close();
+  assert.equal((await store.history(latest.cursor)).items.length,32);
+  const first = await store.history(null,12), warm = await store.history(first.cursor,36);
+  assert.equal(first.items.length,12); assert.equal(warm.items.length,36);
+  assert.deepEqual([...warm.items,...first.items].map(i=>i.id),latest.items.map(i=>i.id));
+  assert.equal(warm.cursor,latest.cursor); await assert.rejects(store.history(null,0), /页大小/);
+  await store.close();
   await fs.appendFile(file, '{"partial":');
   const recovered = new ClaudeHistory(file); await recovered.open(); assert.equal(recovered.size,80); await recovered.close();
   await fs.appendFile(file, 'invalid\n');
   await assert.rejects(new ClaudeHistory(file).open(), /损坏/);
+});
+test('an older read-view projection is discarded instead of rendering stale rows', async t => {
+  const root = await fixture(t), file = path.join(root, 'projection');
+  await fs.writeFile(file, JSON.stringify({ projection: 'junction.claude-context/1',
+    item: codexItem({ id: 'stale', type: 'agentMessage', text: 'Base directory for this skill: …' }, 'turn') }) + '\n');
+  const store = new ClaudeHistory(file);
+  assert.equal(await store.open(), true, 'a stale projection is reported for rebuild');
+  assert.equal(store.size, 0, 'no migrated row may keep the old user-role rendering');
+  await store.put(codexItem({ id: 'fresh', type: 'agentMessage', text: 'ok' }, 'turn'));
+  assert.deepEqual((await store.history()).items.map(item => item.id), ['fresh']);
+  await store.close();
+  const reopened = new ClaudeHistory(file);
+  assert.equal(await reopened.open(), false); assert.equal(reopened.size, 1); await reopened.close();
 });
 test('launch binding is exact, serialized, private and aborted attempts never stop another session', async t => {
   const root = await fixture(t);
@@ -56,6 +74,15 @@ test('native permissions remain authoritative; questions/forms validate and call
   await assert.rejects(session.answer('approval',{choice:'acceptForSession'}));
   await session.answer('approval',{choice:'accept'});
   assert.deepEqual(await approval,{behavior:'allow',updatedInput:input});
+  // "始终允许" is offered next to a one-off allow and stays inside this session.
+  const edits = options.canUseTool('Edit', { file_path: 'fixture' }, { requestId:'always', signal:new AbortController().signal });
+  assert.deepEqual(session.interactions.get('always')?.choices?.map((choice: any) => choice.id), ['accept','always','decline']);
+  await session.answer('always',{choice:'always'});
+  assert.deepEqual(await edits,{behavior:'allow',updatedInput:{file_path:'fixture'},
+    updatedPermissions:[{type:'addRules',behavior:'allow',destination:'session',rules:[{toolName:'Edit'}]}]});
+  const stillAsk = options.canUseTool('Bash', { command: 'fixture' }, { requestId:'once', signal:new AbortController().signal });
+  await session.answer('once',{choice:'accept'});
+  assert.equal((await stillAsk).updatedPermissions, undefined, '允许一次 must not add a session rule');
   const denied = options.canUseTool('Write', {}, { requestId:'abort', signal:controller.signal }); controller.abort();
   assert.equal((await denied).behavior,'deny'); assert.equal(session.interactions.size,0);
   const question = options.canUseTool('AskUserQuestion', { questions:[{question:'Why?',options:[]}] }, { requestId:'question',signal:new AbortController().signal });
@@ -64,4 +91,30 @@ test('native permissions remain authoritative; questions/forms validate and call
   const form = options.onElicitation({ elicitationId:'form',requestedSchema:{type:'object',properties:{count:{type:'integer'}},required:['count']} },{signal:new AbortController().signal});
   await assert.rejects(session.answer('form',{choice:'accept',content:{count:'wrong'}}));
   await session.answer('form',{choice:'decline'}); assert.equal((await form).action,'decline');
+});
+test('a Claude input echoed after the acknowledgement deadline retains its exact client ID in history', async t => {
+  const root = await fixture(t);
+  let prompt: AsyncIterator<any>, wake: (() => void) | undefined, ended = false;
+  const output: any[] = [];
+  let received!: (item: any) => void;
+  const itemReceived = new Promise<any>(resolve => { received = resolve; });
+  const factory: any = (config: any) => {
+    prompt = config.prompt[Symbol.asyncIterator]();
+    return { initializationResult: async () => ({}), supportedModels: async () => [], supportedCommands: async () => [],
+      async *[Symbol.asyncIterator]() {
+        while (!ended) { if (output.length) yield output.shift(); else await new Promise<void>(resolve => { wake = resolve; }); }
+      }, close() { ended = true; wake?.(); } };
+  };
+  const session = new ClaudeSession({ threadId: 'fixture', cwd: root, binary: '/fixture/claude', projection: path.join(root, 'history') },
+    event => { if (event.type === 'item') received(event.item); }, factory);
+  await session.open(); t.after(() => session.close());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const submitting = session.submit('browser-input', 'queued input', []);
+  const uncertain = assert.rejects(submitting, /尚未确认/);
+  const input = (await prompt!.next()).value;
+  t.mock.timers.tick(25001); await uncertain;
+  output.push(input); wake?.();
+  const item = await itemReceived;
+  assert.equal(item.clientId, 'browser-input'); assert.equal(item.kind, 'user');
+  assert.equal((await session.history()).items.find(row => row.id === item.id)?.clientId, 'browser-input');
 });

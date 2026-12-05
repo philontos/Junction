@@ -17,7 +17,7 @@ test("initial history cannot overwrite a newer streaming item; echo matches clie
   f.reply({ items: [item("first"), item("last", "stale")], cursor: null }); await turn();
   assert.deepEqual(f.channel.state.rows.map(r => r.text), ["first", "new live text"]);
   const id = f.channel.command("submit", { text: "hello", images: [] });
-  f.channel.receive({ type: "item", item: { ...item("echo", "hello"), clientId: id } });
+  f.channel.receive({ type: "item", item: { ...item("echo", "hello"), kind: "user", clientId: id } });
   assert.equal(f.channel.state.rows.filter(r => r.text === "hello").length, 1);
 });
 test("reconnect asks for receipts instead of repeating a write and bridges missing history pages", async t => {
@@ -44,4 +44,72 @@ test("a different thread clears stale history and interactions", async t => {
   f.channel.receive({ type: "ready", state: { threadId: "other" }, models: [], commands: [], interactions: [] });
   assert.equal(f.channel.state.rows.length, 0); assert.equal(f.channel.interactions.size, 0);
   f.reply({ items: [], cursor: null }); await turn();
+});
+test("first paint can precede bounded background history and slow models without losing live updates", async t => {
+  const f = fixture(t);
+  f.channel.receive({ type: "ready", state: { threadId: "one" }, models: [], modelsLoading: true, commands: [] });
+  assert.equal(f.writes.at(-1).args.limit, 12);
+  f.reply({ items: [item("recent")], cursor: "older" }); await turn();
+  assert.equal(f.channel.state.loaded, true); assert.equal(f.channel.state.modelsLoading, true);
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ["recent"]);
+  const warming = f.channel.prefetch();
+  assert.deepEqual(f.writes.at(-1).args, { cursor: "older", limit: 36 });
+  assert.equal(f.channel.state.backgroundLoading, true);
+  f.channel.receive({ type: "item", item: item("live") });
+  f.reply({ items: [item("earlier")], cursor: "ancient" }); await warming;
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ["earlier", "recent", "live"]);
+  const count = f.writes.length; await f.channel.prefetch(); assert.equal(f.writes.length, count, 'background never drains the entire transcript');
+  f.channel.receive({ type: "selection", selection: null, models: [{ id: "a" }], modelsLoading: false });
+  assert.equal(f.channel.state.modelsLoading, false); assert.equal(f.channel.state.models[0].id, "a");
+});
+test("failed warm reads stay quiet and retry from the same cursor on demand", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item("recent")], cursor: "older" }); await turn();
+  const warming = f.channel.prefetch();
+  f.channel.receive({ type: "response", id: f.writes.at(-1).id, error: "temporary" }); await warming;
+  assert.equal(f.channel.state.error, ""); assert.equal(f.channel.state.cursor, "older");
+  const read = f.channel.history(true); assert.equal(f.writes.at(-1).args.cursor, "older");
+  f.reply({ items: [item("earlier")], cursor: null }); await read;
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ["earlier", "recent"]);
+});
+test("a legacy larger first page is retained intact and does not trigger extra warming", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: Array.from({ length: 48 }, (_, i) => item(String(i))), cursor: "older" }); await turn();
+  const count = f.writes.length; await f.channel.prefetch();
+  assert.equal(f.channel.state.rows.length, 48); assert.equal(f.writes.length, count);
+});
+test("failed native answers keep their receipt without offering the unrelated history retry", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  const id = f.channel.command("answer", { id: "permission", answer: { choice: "accept", content: {} } });
+  f.channel.receive({ type: "receipt", id, state: "failed", error: "回答未发送，请重试。" });
+  assert.equal(f.channel.commands.get(id).state, "failed");
+  assert.equal(f.channel.commands.get(id).error, "回答未发送，请重试。");
+  assert.equal(f.channel.state.error, "");
+  const other = f.channel.command("compact", {});
+  f.channel.receive({ type: "receipt", id: other, state: "failed", error: "压缩失败" });
+  assert.equal(f.channel.state.error, "压缩失败", "other command errors still reach the general notice");
+});
+test("late native inputs settle consecutive unknown sends by ID without replay or false confirmation", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  const ids = ['first', 'second', 'third'].map(text => f.channel.command('submit', { text, images: [] }));
+  for (const id of ids) f.channel.receive({ type: 'receipt', id, state: 'unknown', error: 'ack timed out: ' + id });
+  f.channel.receive({ type: 'item', item: { ...item('unrelated', 'third'), kind: 'user' } });
+  f.channel.receive({ type: 'item', item: { ...item('assistant'), clientId: ids[2] } });
+  assert.ok(ids.every(id => f.channel.commands.get(id).state === 'unknown'), 'neither equal text nor assistant output proves input delivery');
+  for (const [i, id] of ids.entries()) f.channel.receive({ type: 'item', item: { ...item('native-' + i), kind: 'user', clientId: id } });
+  assert.ok(ids.every(id => f.channel.commands.get(id).state === 'delivered'));
+  assert.equal(f.channel.state.error, '');
+  assert.equal(f.channel.state.rows.filter(row => row.local).length, 0);
+  for (const state of ['pending', 'unknown', 'failed']) f.channel.receive({ type: 'receipt', id: ids[2], state, error: 'stale response' });
+  assert.equal(f.channel.commands.get(ids[2]).state, 'delivered');
+  assert.equal(f.channel.state.error, '');
+  assert.equal(f.writes.filter(write => write.type === 'command').length, 3);
+});
+test("reconnect history can confirm a delayed input after the old host lost its receipt", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  const id = f.channel.command('submit', { text: 'delayed', images: [] });
+  f.channel.close(); f.channel.open(raw => f.writes.push(JSON.parse(raw))); f.ready();
+  f.channel.receive({ type: 'receipt', id, state: 'unknown', error: 'old receipt unavailable' });
+  f.reply({ items: [{ ...item('native'), kind: 'user', clientId: id }], cursor: null }); await turn();
+  assert.equal(f.channel.commands.get(id).state, 'delivered');
+  assert.equal(f.channel.state.error, '');
+  assert.equal(f.writes.filter(write => write.type === 'command').length, 1);
 });

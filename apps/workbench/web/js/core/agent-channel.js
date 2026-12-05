@@ -6,11 +6,18 @@ const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.
 export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid = uid } = {}) {
   let write = null, generation = 0, sequence = 0, timer = null;
   const requests = new Map(), commands = new Map(), items = new Map(), interactions = new Map();
-  const state = { connected: false, error: "", rows: [], models: [], commands: [], selection: null, runtime: null, cursor: null, loading: false, loaded: false };
+  const state = { connected: false, error: "", rows: [], models: [], modelsLoading: false, modelsError: "", commands: [], selection: null, runtime: null,
+    cursor: null, loading: false, loaded: false, recentPending: false, backgroundLoading: false };
   const notify = kind => change(state, kind);
   const send = frame => { if (!write) throw new Error("连接已断开，操作未发送。"); write(JSON.stringify(frame)); };
   const queryReceipts = ids => { for (let i = 0; i < ids.length; i += 64) send({ type: "status", ids: ids.slice(i, i + 64) }); };
-  function mark(command, value) { Object.assign(command, value); receipt(command); }
+  function mark(command, value) {
+    if (value.state === "delivered") {
+      if (command.error && state.error === command.error) state.error = "";
+      value = { ...value, error: "" };
+    }
+    Object.assign(command, value); receipt(command);
+  }
   function poll() {
     clearTimeout(timer);
     if (!state.connected || ![...commands.values()].some(c => c.state === "pending")) return;
@@ -41,14 +48,24 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       const row = { ...item, version: 0, sequence: ++sequence, open: false };
       items.set(row.id, row); if (live) state.rows.push(row);
     }
-    if (item.clientId) state.rows = state.rows.filter(row => row.id !== "local:" + item.clientId);
+    if (item.kind === "user" && item.clientId) {
+      state.rows = state.rows.filter(row => row.id !== "local:" + item.clientId);
+      // The provider's exact input ID is delivery evidence even if its RPC
+      // acknowledgement timed out. Never infer delivery from text or output.
+      const command = commands.get(item.clientId);
+      if (command?.operation === "submit" && command.state !== "delivered") {
+        mark(command, { state: "delivered" }); poll();
+      }
+    }
   }
-  async function history(older = false) {
+  async function history(older = false, { limit = state.loaded ? 48 : 12, background = false } = {}) {
     if (state.loading || !state.connected || (older && !state.cursor)) return;
     const epoch = generation, checkpoint = sequence;
-    state.loading = true; notify("loading");
+    const initial = !state.loaded;
+    if (older) state.recentPending = false;
+    state.loading = true; state.backgroundLoading = background; notify("loading");
     try {
-      let page = await request("history", { cursor: older ? state.cursor : null });
+      let page = await request("history", { cursor: older ? state.cursor : null, limit });
       const collected = [...page.items], known = new Set(items.keys()), previousCursor = state.cursor;
       // Catch up a disconnected interval all the way to a known item, rather
       // than silently leaving a hole when more than one page arrived offline.
@@ -77,9 +94,13 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
         state.rows = live.concat(incoming, local);
       }
       state.cursor = older || !state.loaded ? page.cursor : previousCursor; state.loaded = true; state.failedHistoryOlder = false;
+      // Only warm the remainder of one recent page after its first paint.
+      // Older hosts may ignore the hint and return 48; never trim their page or
+      // manufacture a cursor, and do not drain an entire transcript in idle time.
+      if (initial) state.recentPending = !!page.cursor && collected.length <= 12;
       notify(older ? "prepend" : "history");
-    } catch (error) { if (epoch === generation) { state.error = error.message; state.failedHistoryOlder = older; notify("error"); } }
-    finally { if (epoch === generation) { state.loading = false; notify("loading"); } }
+    } catch (error) { if (epoch === generation && !background) { state.error = error.message; state.failedHistoryOlder = older; notify("error"); } }
+    finally { if (epoch === generation) { state.loading = false; state.backgroundLoading = false; notify("loading"); } }
   }
   function receive(raw) {
     let frame;
@@ -87,7 +108,8 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     if (frame.type === "ready") {
       if (state.runtime && state.runtime.threadId !== frame.state.threadId) { items.clear(); state.rows = []; state.cursor = null; state.loaded = false; }
       state.connected = true; state.error = ""; state.runtime = frame.state;
-      state.models = frame.models; state.commands = frame.commands; state.capabilities = frame.capabilities || {}; state.selection = frame.selection;
+      state.models = frame.models; state.modelsLoading = !!frame.modelsLoading; state.modelsError = frame.modelsError || "";
+      state.commands = frame.commands; state.capabilities = frame.capabilities || {}; state.selection = frame.selection;
       interactions.clear(); for (const interaction of frame.interactions || []) interactions.set(interaction.id, interaction);
       const ids = [...commands.values()].filter(c => ["pending", "unknown"].includes(c.state)).map(c => c.id);
       if (ids.length) { try { queryReceipts(ids); } catch { close(); return; } }
@@ -98,9 +120,11 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       frame.error ? pending.reject(new Error(frame.error)) : pending.resolve(frame.result);
     } else if (frame.type === "receipt") {
       const command = commands.get(frame.id); if (!command) return;
-      if (frame.state === "pending" && command.state === "delivered") return;
+      if (frame.state !== "delivered" && command.state === "delivered") return;
       mark(command, frame);
-      if (frame.error) state.error = frame.error;
+      // Native answers own their feedback and retry action in the prompt card.
+      // The general notice retries history/connection, not a permission answer.
+      if (frame.error && command.operation !== "answer") state.error = frame.error;
       notify("receipt"); poll();
     } else if (frame.type === "item") { upsert(frame.item); notify("content"); }
     else if (frame.type === "delta") {
@@ -109,7 +133,9 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       item.context = updateContextFields(item.context, item.text, item.detail || "");
       item[frame.field + "Length"] = frame.length; item.sequence = ++sequence; item.version++; notify("content");
     } else if (frame.type === "state") { state.runtime = frame.state; notify("state"); }
-    else if (frame.type === "selection") { state.selection = frame.selection; state.models = frame.models; notify("selection"); }
+    else if (frame.type === "selection") {
+      state.selection = frame.selection; state.models = frame.models; state.modelsLoading = !!frame.modelsLoading; state.modelsError = frame.modelsError || ""; notify("selection");
+    }
     else if (frame.type === "interaction") { interactions.set(frame.interaction.id, frame.interaction); notify("interactions"); }
     else if (frame.type === "resolved") { interactions.delete(frame.id); notify("interactions"); }
     else if (["unavailable", "notice", "offline"].includes(frame.type)) {
@@ -133,13 +159,16 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     poll(); return value.id;
   }
   function close() {
-    generation++; write = null; state.connected = false; state.loading = false; clearTimeout(timer);
+    generation++; write = null; state.connected = false; state.loading = false; state.backgroundLoading = false; clearTimeout(timer);
     for (const pending of requests.values()) { clearTimeout(pending.timeout); pending.reject(new Error("连接已断开。")); }
     requests.clear();
     for (const c of commands.values()) if (c.state === "pending") mark(c, { state: "unknown", error: "连接中断，结果尚未确认。" });
     notify("offline");
   }
   return { state, commands, interactions, receive, command, request, history, close,
+    prefetch() {
+      if (state.recentPending && state.connected && !state.loading && !state.error) return history(true, { limit: 36, background: true });
+    },
     open(sendMessage) { generation++; write = sendMessage; state.connected = false; notify("connecting"); },
     dismiss() { state.error = ""; notify("error"); },
   };

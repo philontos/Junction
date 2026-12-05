@@ -50,14 +50,20 @@ export class ClaudeSession implements AgentSession {
   }
   private update(patch: Partial<AgentState>) { this.state = { ...this.state, ...patch }; this.emit({ type: 'state', state: this.state }); }
   async open() {
-    await this.historyStore.open();
-    if (this.options.resume) {
+    const reset = await this.historyStore.open();
+    if (this.options.resume || reset) {
       // SDK resolves the native parent chain. Never select a different/latest
-      // file by directory or rewrite native JSONL to make it fit the UI.
-      for (let offset = 0; ; offset += 256) {
-        const page = await getSessionMessages(this.options.threadId, { dir: this.options.cwd, offset, limit: 256, includeSystemMessages: true });
-        for (const message of page) for (const item of this.projection.message({ ...message, projectionOrigin: 'native_sdk_history' })) await this.historyStore.put(item);
-        if (page.length < 256) break;
+      // file by directory or rewrite native JSONL to make it fit the UI. A
+      // discarded projection is rebuilt from the same native session; if that
+      // session is gone (no resume requested) the read view simply starts empty.
+      try {
+        for (let offset = 0; ; offset += 256) {
+          const page = await getSessionMessages(this.options.threadId, { dir: this.options.cwd, offset, limit: 256, includeSystemMessages: true });
+          for (const message of page) for (const item of this.projection.message({ ...message, projectionOrigin: 'native_sdk_history' })) await this.historyStore.put(item);
+          if (page.length < 256) break;
+        }
+      } catch (error) {
+        if (this.options.resume) throw error;
       }
     }
     const self = this;
@@ -98,8 +104,8 @@ export class ClaudeSession implements AgentSession {
     }
   }
   async models() { return this.catalog; }
-  async history(cursor: string | null = null) {
-    const page = await this.historyStore.history(cursor);
+  async history(cursor: string | null = null, limit = 48) {
+    const page = await this.historyStore.history(cursor, limit);
     if (cursor == null) {
       const ids = new Set(page.items.map(item => item.id));
       page.items = page.items.map(item => this.live.get(item.id) || item);
@@ -243,9 +249,17 @@ export class ClaudeSession implements AgentSession {
         return { behavior: 'allow', updatedInput: { ...input, answers } };
       }, decline);
     }
+    // "始终允许" is scoped to this conversation only: the rule is added at the
+    // session destination, so it never reaches user/project settings. Sessions
+    // outlive browsers and tabs, which is why the label names the conversation
+    // rather than the page. Tools whose approval is per-call (AskUserQuestion)
+    // never see this branch.
+    const allow = { behavior: 'allow', updatedInput: input } as const;
+    const always = { ...allow, updatedPermissions: [{ type: 'addRules' as const, behavior: 'allow' as const, destination: 'session' as const, rules: [{ toolName: name }] }] };
     return this.ask(id, { id, kind: 'approval', title: options.title || `允许 ${name}？`, detail: json(input),
-      choices: [{ id: 'accept', label: '允许一次' }, { id: 'decline', label: '拒绝' }] }, options.signal,
-    answer => { if (!['accept','decline'].includes(answer?.choice)) throw Error('无效的审批回答。'); return answer.choice === 'accept' ? { behavior: 'allow', updatedInput: input } : decline; }, decline);
+      choices: [{ id: 'accept', label: '允许一次' }, { id: 'always', label: '始终允许' }, { id: 'decline', label: '拒绝' }] }, options.signal,
+    answer => { if (!['accept','always','decline'].includes(answer?.choice)) throw Error('无效的审批回答。');
+      return answer.choice === 'accept' ? allow : answer.choice === 'always' ? always : decline; }, decline);
   }
   private elicitation(request: any, signal: AbortSignal) {
     const id = request.elicitationId || randomUUID(), schema = request.requestedSchema;

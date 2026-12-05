@@ -11,6 +11,18 @@ CLAIMED=0
 FINISHED=0
 LOCKED=0
 
+# Respect this node's explicit cloud-only routing; other downloads keep their
+# normal route. The worker inherits this setting from the configured node.
+curl() {
+  local argument interface="${SWITCHYARD_CLOUD_NETWORK_INTERFACE:-}"
+  if [[ "$interface" =~ ^[A-Za-z0-9_.:-]+$ ]]; then
+    for argument in "$@"; do
+      if [[ "$argument" == "$SWITCHYARD_ORIGIN/"* ]]; then command curl --interface "$interface" "$@"; return; fi
+    done
+  fi
+  command curl "$@"
+}
+
 say() { printf '%s\n' "$*"; }
 fail() { ISSUE="$1"; printf '\n未完成：%s\n' "$2" >&2; return 1; }
 hash256() {
@@ -45,13 +57,15 @@ cleanup() {
 failed() {
   local status=$?
   trap - ERR
+  [[ ! -f "$INSTALL_DIR/rolled-back" ]] || ISSUE=rolled_back
+  printf '%s\n' "$ISSUE" > "$INSTALL_DIR/issue"
   checkpoint failed; report failed "$ISSUE"
   printf '\n安装停在：%s。已完成的下载和安装会保留。\n' "$STAGE_TITLE"
   say "重试：再次执行网页中的安装命令；安装码过期时，在网页点击「重新生成命令」。"
   say "详细日志：$INSTALL_DIR/install.log"
   exit "$status"
 }
-paused() { trap - ERR; checkpoint paused; report paused interrupted; printf '\n已暂停。再次执行安装命令即可继续。\n'; exit 130; }
+paused() { trap - ERR; printf 'interrupted\n' > "$INSTALL_DIR/issue"; checkpoint paused; report paused interrupted; printf '\n已暂停。再次执行安装命令即可继续。\n'; exit 130; }
 lock_install() {
   if ! mkdir "$INSTALL_DIR/lock" 2>/dev/null; then
     local pid=''
@@ -92,6 +106,7 @@ download() {
 node_ok() { command -v node >/dev/null 2>&1 && node -e 'process.exit([22,24].includes(+process.versions.node.split(".")[0])?0:1)' >/dev/null 2>&1 && npm --version >/dev/null 2>&1; }
 install_runtime() {
   if node_ok; then say "  ✓ Node.js $(node --version) / npm $(npm --version) 可用"; return; fi
+  [[ "${SWITCHYARD_UNATTENDED:-}" != 1 ]] || { fail tools 'Node.js 或 npm 需要本机修复，请在网页选择「终端升级」。'; return 1; }
   local platform arch checksum target archive
   case "$OS" in Darwin) platform=darwin;; Linux) platform=linux;; esac
   case "$(uname -m)" in arm64|aarch64) arch=arm64;; x86_64|amd64) arch=x64;; *) fail unsupported '暂不支持此 CPU 的自动安装。'; return 1;; esac
@@ -116,6 +131,7 @@ install_runtime() {
   say "  ✓ Node.js $(node --version) / npm $(npm --version) 验证通过"
 }
 sudo_ready() {
+  [[ "${SWITCHYARD_UNATTENDED:-}" != 1 ]] || { fail permission '需要本机管理员授权，请在网页选择「终端升级」。'; return 1; }
   [[ "$(id -u)" != 0 ]] || return 0
   command -v sudo >/dev/null 2>&1 || { fail permission '安装系统依赖需要管理员权限，请联系本机管理员。'; return 1; }
   if ! sudo -n true 2>/dev/null; then
@@ -129,6 +145,7 @@ as_admin() { if [[ "$(id -u)" == 0 ]]; then "$@"; else sudo -n "$@"; fi; }
 clt_ok() { xcode-select -p >/dev/null 2>&1 && xcrun --find clang >/dev/null 2>&1; }
 install_mac_tools() {
   if ! clt_ok; then
+    [[ "${SWITCHYARD_UNATTENDED:-}" != 1 ]] || { fail tools '需要 Apple 命令行工具，请在网页选择「终端升级」。'; return 1; }
     say '  需要 Apple 命令行工具。请在系统弹窗里完成安装，本页面会等待；也可 Ctrl-C 暂停后继续。'
     report waiting tools
     xcode-select --install 2>/dev/null || true
@@ -145,6 +162,7 @@ install_mac_tools() {
   zsh --version >/dev/null 2>&1 || packages+=(zsh)
   python3 --version >/dev/null 2>&1 || packages+=(python)
   if [[ "${#packages[@]}" -gt 0 ]]; then
+    [[ "${SWITCHYARD_UNATTENDED:-}" != 1 ]] || { fail tools '需要补装基础工具，请在网页选择「终端升级」。'; return 1; }
     if ! command -v brew >/dev/null 2>&1; then
       say '  使用 Homebrew 安装缺失的工具，先安装 Homebrew。'
       sudo_ready
@@ -161,6 +179,7 @@ install_mac_tools() {
 install_linux_tools() {
   local packages=() manager
   if git --version >/dev/null 2>&1 && tmux -V >/dev/null 2>&1 && zsh --version >/dev/null 2>&1 && python3 --version >/dev/null 2>&1 && make --version >/dev/null 2>&1 && c++ --version >/dev/null 2>&1; then return; fi
+  [[ "${SWITCHYARD_UNATTENDED:-}" != 1 ]] || { fail tools '需要补装基础工具，请在网页选择「终端升级」。'; return 1; }
   if command -v apt-get >/dev/null 2>&1; then manager=apt;
   elif command -v dnf >/dev/null 2>&1; then manager=dnf;
   else fail unsupported '自动安装目前支持 Debian/Ubuntu、Fedora/RHEL 系列。其他系统请先安装 Git、tmux、zsh、Python 3、make 和 C++ 编译器。'; return 1; fi
@@ -203,9 +222,12 @@ JS
 }
 install_release() {
   local expected archive abi work
-  curl --fail --silent --show-error --connect-timeout 15 --max-time 60 --retry 3 --proto '=https' --tlsv1.2 \
-    "$SWITCHYARD_ORIGIN/downloads/node.sha256" -o "$INSTALL_DIR/checksum"
-  expected=$(awk '{print $1}' "$INSTALL_DIR/checksum")
+  expected="${PINNED_BUNDLE_HASH:-}"
+  if [[ -z "$expected" ]]; then
+    curl --fail --silent --show-error --connect-timeout 15 --max-time 60 --retry 3 --proto '=https' --tlsv1.2 \
+      "$SWITCHYARD_ORIGIN/downloads/node.sha256" -o "$INSTALL_DIR/checksum"
+    expected=$(awk '{print $1}' "$INSTALL_DIR/checksum")
+  fi
   [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || { fail integrity '服务器返回了无效的校验文件，请稍后重试。'; return 1; }
   abi=$(node -p process.versions.modules)
   RELEASE="$NODE_HOME/releases/$expected-node$abi"
@@ -230,12 +252,13 @@ install_release() {
 }
 main() {
   PAIR_CODE="${1:-}"
+  if [[ "$PAIR_CODE" == --code-stdin ]]; then IFS= read -r PAIR_CODE || true; fi
   [[ "$PAIR_CODE" =~ ^[a-f0-9]{24}$ ]] || { say '请从网页「安装本机节点」复制完整命令。' >&2; return 1; }
   OS=$(uname -s)
   case "$OS" in Darwin|Linux) ;; *) say '当前安装器支持 macOS 和 Linux。' >&2; return 1;; esac
   # curl/tar and a SHA-256 implementation are the bootstrap boundary. macOS
   # includes them; a minimal Linux without curl must download this script first.
-  for program in curl tar; do command -v "$program" >/dev/null 2>&1 || { say "缺少基础下载工具 $program，请先用系统包管理器安装它。" >&2; return 1; }; done
+  for program in curl tar; do type -P "$program" >/dev/null 2>&1 || { say "缺少基础下载工具 $program，请先用系统包管理器安装它。" >&2; return 1; }; done
   command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1 || command -v openssl >/dev/null 2>&1 || { say '缺少 SHA-256 校验工具，请先安装 openssl。' >&2; return 1; }
   SERVER_ID=$(printf '%s' "$SWITCHYARD_ORIGIN" | hash256 | cut -c 1-16)
   NODE_HOME="${SWITCHYARD_NODE_HOME:-$HOME/.switchyard/cloud/$SERVER_ID}"
@@ -243,6 +266,8 @@ main() {
   mkdir -p "$INSTALL_DIR/cache" "$NODE_HOME/releases" "$NODE_HOME/data"
   chmod 700 "$NODE_HOME" "$INSTALL_DIR"
   lock_install || return 1
+  rm -f "$INSTALL_DIR/rolled-back"
+  rm -f "$INSTALL_DIR/issue"
   trap cleanup EXIT
   # Prove the existing node identity before downloading/installing anything.
   # The header stays in a private file, never in curl's command-line arguments.
@@ -271,6 +296,9 @@ main() {
     say '无法启动安装：请检查网络，或在网页重新生成命令。已安装内容会保留。' >&2; return 1
   fi
   CLAIMED=1
+  # The command keeps the exact published artifact selected in the web, even
+  # when another release is published while a download is retried.
+  PINNED_BUNDLE_HASH=$(sed -nE 's/.*"bundle_hash"[[:space:]]*:[[:space:]]*"([a-f0-9]{64})".*/\1/p' "$INSTALL_DIR/response.json")
   step check unsupported 1 '检查系统与安装环境'
   if [[ "$OS" == Linux ]]; then
     systemctl --user show-environment >/dev/null 2>&1 || { fail unsupported '本机没有可用的用户级 systemd 服务。请以日常登录用户打开终端再试；容器或无 systemd 系统暂不支持后台安装。'; return 1; }
@@ -283,6 +311,7 @@ main() {
   step download download 4 '下载并校验节点'
   install_release
   step start service 6 '绑定设备，启动并验证云端连接'
+  rm -f "$INSTALL_DIR/rolled-back"
   printf '%s' "$PAIR_CODE" | node --import "$RELEASE/node_modules/tsx/dist/loader.mjs" "$RELEASE/server/cloud/install.ts" "$SWITCHYARD_ORIGIN" "$NODE_HOME"
   STEP=complete; checkpoint succeeded; FINISHED=1
   printf '\n✓ 安装完成，设备已在线。回到 %s/ 点击「进入工作台」。\n' "$SWITCHYARD_ORIGIN"
