@@ -122,7 +122,7 @@
   .jx-shell #jx-search { font-size: 16px; }
   #jx-library { padding: 16px; } #jx-list { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .jx-context-card .jx-card { padding: 16px; } .jx-card-heading { gap: 8px; }
-  #term-share-context { max-width: 62px; overflow: hidden; } #junction-nav { font-size: 11px; padding: 6px 8px; }
+  #term-share-context { max-width: 62px; overflow: hidden; }
 }
 @media(prefers-reduced-motion: reduce) {
   #junction-modal { animation: none; }
