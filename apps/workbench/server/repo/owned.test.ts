@@ -224,3 +224,16 @@ test("repo deletion accounts for live tasks that reference the repository", asyn
   assert.deepEqual(roots, [[7, "/wt/7"]]);
   assert.ok(s.calls.some((call) => call.cwd === "/mirror/api.git" && call.args.slice(0, 3).join(" ") === "worktree remove --force"));
 });
+
+
+test("forced repository deletion still protects additional registered workspace writers", async () => {
+  const s=setup();
+  try {
+    s.db.prepare("INSERT INTO repos(id,host_id,name,git_url,mirror_path,status) VALUES (1,1,'repo','git@example/repo','/fixture/repo.git','ready')").run();
+    for(const [id,repo] of [[1,1],[2,0]])s.db.prepare("INSERT INTO tasks(id,host_id,repo_id,base_branch,work_branch,worktree_path,title,session,status) VALUES (?,1,?,'main','branch','/fixture/work','instance','session','running')").run(id,repo);
+    s.db.exec('CREATE TABLE collaboration_write_grants(task INTEGER,primary_task INTEGER);INSERT INTO collaboration_write_grants VALUES (2,1)');
+    const result=await deleteOwnedRepo(s.env,1,true);
+    assert.equal(result.ok,false);assert.match((result as any).message,/已登记实例/);assert.equal(s.calls.length,0);
+    assert.ok(s.db.prepare('SELECT id FROM repos WHERE id=1').get());
+  }finally{s.db.close();}
+});

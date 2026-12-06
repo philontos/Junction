@@ -400,9 +400,11 @@ export async function addTask() {
   if ((nodeTask || taskRepoId) && !taskBranchLoader.ready) return toast(t("task.branchesRequired"), "error");
   if (nodeTask) return addNodeTask();
   if (collaborationAvailable()) {
+    const references=referencePayload();
+    if(references==null)return toast(t("toast.taskFieldsRequired"),"error");
     directoryCheckPending = true;
     try {
-      await createSpace($("t-title").value.trim(), $("t-prompt").value, {repo_id:taskRepoId,base_branch:taskRepoId?Selects["t-base"].value:null});
+      await createSpace($("t-title").value.trim(), $("t-prompt").value, {references,repo_id:taskRepoId,base_branch:taskRepoId?Selects["t-base"].value:null});
       closeTaskModal();
     } catch(error) { toast(error.message,"error"); }
     finally { directoryCheckPending = false; }

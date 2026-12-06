@@ -11,7 +11,7 @@ const states:Record<string,TaskState>={ready:TaskState.TASK_STATE_SUBMITTED,disp
   failed:TaskState.TASK_STATE_FAILED,unknown:TaskState.TASK_STATE_INPUT_REQUIRED,rejected:TaskState.TASK_STATE_REJECTED,canceled:TaskState.TASK_STATE_CANCELED};
 
 export function installA2A(app: Express, store: CollaborationStore, origin: string,
-  authenticate:(token:string)=>Principal|null,dispatch:(id:string)=>Promise<void>) {
+  authenticate:(token:string)=>Principal|null,dispatch:(id:string)=>Promise<void>,workspace?:(principal:Principal,source?:string)=>Promise<unknown>) {
   store.db.exec('CREATE TABLE IF NOT EXISTS collaboration_a2a_tasks (id TEXT PRIMARY KEY,owner TEXT NOT NULL,body TEXT NOT NULL)');
   const scope=(context:ServerCallContext)=>context.user?.isAuthenticated ? context.user.userName : '';
   const project=(task:Task)=>{
@@ -89,6 +89,15 @@ export function installA2A(app: Express, store: CollaborationStore, origin: stri
     const actor=store.actor(principal.actor)!;
     if(name==='participants') res.json(store.participants(principal.owner,actor.room));
     else res.json(store.db.prepare("SELECT id,source,sender,action,text,origins,created FROM collaboration_requests WHERE target=? AND state='delivered' ORDER BY created DESC LIMIT 100").all(actor.id));
+  });
+  if(workspace)app.all('/a2a/workspaces',express.json({limit:'2kb'}),async(req,res)=>{
+    const token=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization || '')?.[1] || '',principal=authenticate(token);
+    if(!principal?.actor){res.sendStatus(401);return;}
+    if(!['GET','POST'].includes(req.method)){res.sendStatus(405);return;}
+    try{
+      if(req.method==='POST' && (typeof req.body?.source!=='string' || req.body.source.length>80))throw new Error('工作区来源无效。');
+      res.json(await workspace(principal,req.method==='POST'?req.body.source:undefined));
+    }catch(error:any){res.status(error.status || 400).json({error:error.message});}
   });
   app.use('/a2a',express.json({limit:'96kb'}),(req,res,next)=>{
     const token=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization || '')?.[1] || '';

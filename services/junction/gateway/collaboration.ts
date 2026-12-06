@@ -68,13 +68,20 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
       let token: string | undefined;
       if(!target.task) { token=crypto.randomBytes(32).toString('base64url');store.db.prepare('UPDATE collaboration_actors SET token_hash=? WHERE id=?').run(digest(token),target.id); }
       try {
-        const images=JSON.parse(request.images);
+        const images=JSON.parse(request.images), contextIds=JSON.parse(request.contexts);
+        const workspace=store.workspace(target.id), primary=store.actor(workspace.workspace);
+        const sharing=workspace.workspace!==target.id;
+        if(sharing && (workspace.state!=='approved' || !primary?.task))throw new CloudError(409,'工作区尚未授权或未就绪。');
+        if((contextIds.length || sharing) && !(await collaborationOptions(target.device,target.owner)).collaboration_contexts)throw new CloudError(426,'此设备需要升级，才能引用 Context 或加入工作区。');
+        const contexts=store.contextActors(target,contextIds).map(publicParticipant);
         if(images.length && !(await collaborationOptions(target.device,target.owner)).collaboration_images)throw new CloudError(426,'请先升级此设备，再从合作面板发送图片。');
         const result=await node(target.device,target.owner,'/api/collaboration-runtime/send',{
           id,actor:publicParticipant(target),room:{id:room.id,title:room.title,description:room.description},
+          contexts,workspace:sharing?{actor:primary!.id,task:primary!.task}:undefined,
           text:request.text,images,source:request.source,origins:JSON.parse(request.origins),references:JSON.parse(request.references),
           connection:token?{url:origin+'/a2a',token}:undefined,
         });
+        if(result.snapshots)store.snapshots(id,result.snapshots.map(({directory,...snapshot}:any)=>snapshot));
         if(result.task) store.db.prepare('UPDATE collaboration_actors SET task=? WHERE id=?').run(result.task,target.id);
         store.finish(id,result.state==='delivered'?'delivered':result.state==='failed'?'failed':'unknown',result.error);
       } catch(error:any) {store.finish(id,error instanceof CloudError && error.status<500?'failed':'unknown',error.message);}
@@ -84,12 +91,14 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
   const handler=express.Router(); handler.use(express.json({limit:'96kb'}));
   handler.use((req,res,next)=>{try{res.locals.owner=authenticate(req);next();}catch(error){fail(res,error);}});
   const route=(fn:(req:Request,owner:string)=>any)=>(req:Request,res:express.Response)=>{Promise.resolve().then(()=>fn(req,res.locals.owner)).then(value=>res.json(value)).catch(error=>fail(res,error));};
-  handler.get('/',route(async(_req,owner)=>({rooms:store.rooms(owner),devices:accounts.devices(owner).map(d=>({id:d.id,name:d.name,online:broker.nodes.has(d.id)})),owner})));
+  handler.get('/',route(async(_req,owner)=>({rooms:store.rooms(owner),bindings:store.db.prepare('SELECT room,device,task FROM collaboration_actors WHERE owner=? AND task IS NOT NULL').all(owner),devices:accounts.devices(owner).map(d=>({id:d.id,name:d.name,online:broker.nodes.has(d.id)})),owner})));
   handler.post('/rooms',route((req,owner)=>{
     const env=req.body.environment || {};
     if(!accounts.device(env.device,owner)) throw new CloudError(400,'请选择自己的执行设备。');
     if(env.repo_id!=null && (!Number.isSafeInteger(env.repo_id) || env.repo_id<1 || typeof env.base_branch!=='string' || env.base_branch.length>256)) throw new CloudError(400,'仓库或分支无效。');
-    return store.create(owner,req.body.title,req.body.description,{device:env.device,repo_id:env.repo_id || null,base_branch:env.base_branch || null});
+    const references=env.references || [];
+    if(!Array.isArray(references) || references.length>8 || references.some(r=>!Number.isSafeInteger(r?.repo_id) || r.repo_id<1 || typeof r.ref!=='string' || r.ref.length>256 || typeof r.alias!=='string' || r.alias.length>80))throw new CloudError(400,'仓库 Ref 无效。');
+    return store.create(owner,req.body.title,req.body.description,{device:env.device,repo_id:env.repo_id || null,base_branch:env.base_branch || null,references});
   }));
   handler.post('/join',route((req,owner)=>store.join(owner,String(req.body.token || ''))));
   handler.get('/rooms/:id',route((req,owner)=>{
@@ -101,6 +110,7 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
   handler.post('/rooms/:id/actors',route(async(req,owner)=>{
     const room=store.room(owner,req.params.id), device=accounts.device(String(req.body.device),owner);
     if(!device) throw new CloudError(404,'只能添加自己设备上的 Agent。');
+    if(req.body.instance && room.environment.device!==device.id)throw new CloudError(400,'当前任务只在所选设备创建实例。');
     if(req.body.task!=null && (!Number.isSafeInteger(req.body.task) || req.body.task<1))throw new CloudError(400,'原生会话编号无效。');
     if(!(await collaborationOptions(device.id,owner)).collaboration_runtime)throw new CloudError(426,'此设备尚不支持协作任务，请先在设备管理中升级。');
     const env=req.body.task ? {task_id:Number(req.body.task)} : room.environment.device===device.id ? room.environment : {};
@@ -110,10 +120,30 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
       if(!task) throw new CloudError(404,'会话不存在。');
       req.body.agent=task.kind==='local'?'shell':task.agent;
     }
-    const created=store.add(owner,room.id,device.id,req.body.agent,req.body.description,env);
+    const created=store.add(owner,room.id,device.id,req.body.agent,req.body.description,env,req.body.instance,req.body.name);
     return publicParticipant(created.actor);
   }));
-  handler.patch('/actors/:id',route((req,owner)=>{store.policy(owner,req.params.id,req.body.policy);return {ok:true};}));
+  handler.patch('/actors/:id',route((req,owner)=>{
+    if(req.body.policy!==undefined)store.policy(owner,req.params.id,req.body.policy);
+    if(req.body.name!==undefined)store.rename(owner,req.params.id,req.body.name);
+    return {ok:true};
+  }));
+  handler.post('/actors/:id/workspace',route(async(req,owner)=>{
+    const actor=store.actor(req.params.id);
+    if(!actor || actor.owner!==owner)throw new CloudError(404,'实例不存在。');
+    if(req.body.source!==actor.id && !(await collaborationOptions(actor.device,owner)).collaboration_contexts)throw new CloudError(426,'请先升级此设备，再加入工作区。');
+    return store.requestWorkspace(owner,req.params.id,req.body.source);
+  }));
+  handler.post('/actors/:id/workspace/decision',route(async(req,owner)=>{
+    if(typeof req.body.accept!=='boolean')throw new CloudError(400,'审批决定无效。');
+    if(req.body.workspace) {
+      const actor=store.actor(req.params.id),primary=store.actor(req.body.workspace),grant=store.workspaceGrants(req.params.id).find(g=>g.workspace===req.body.workspace);
+      if(!actor || !primary || actor.owner!==owner || primary.owner!==owner || actor.room!==primary.room || actor.device!==primary.device || !grant)throw new CloudError(403,'工作区申请不可用。');
+      if(grant.state!=='pending')return grant;
+      await node(actor.device,owner,'/api/collaboration-runtime/workspace-grant',{actor:actor.id,workspace:primary.id,allow:req.body.accept});
+    }
+    return store.decideWorkspace(owner,req.params.id,req.body.accept,req.body.workspace);
+  }));
   handler.post('/trust',route((req,owner)=>{
     const a=store.actor(req.body.from),b=store.actor(req.body.to);
     if(!a || !b || !['receive','execute'].includes(req.body.action)) throw new CloudError(400,'授权范围无效。');
@@ -122,7 +152,13 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
     store.permissions.consent(owner,a,b,req.body.action,req.body.allow===true);
     return {active:store.permissions.trusted(a,b,req.body.action)};
   }));
-  handler.post('/messages',route((req,owner)=>{
+  handler.post('/messages',route(async(req,owner)=>{
+    if(req.body.contexts?.length) {
+      const target=store.actor(req.body.target);
+      if(!target || target.owner!==owner)throw new CloudError(403,'只能引用到自己的实例。');
+      store.contextActors(target,req.body.contexts);
+      if(!(await collaborationOptions(target.device,owner)).collaboration_contexts)throw new CloudError(426,'请先升级此设备，再使用多 Context 引用。草稿已保留。');
+    }
     const message=store.submit({owner},req.body);void dispatch(message.id).catch(()=>{});return message;
   }));
   handler.post('/messages/:id/decision',route((req,owner)=>{
@@ -181,7 +217,20 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
     if(!principal?.actor) return null;
     const actor=store.actor(principal.actor)!;
     return accounts.device(actor.device,actor.owner)?principal:null;
-  },dispatch);
+  },dispatch,async(principal,source)=>{
+    const actor=store.actor(principal.actor!)!;
+    if(source) {
+      if(!(await collaborationOptions(actor.device,actor.owner)).collaboration_contexts)throw new CloudError(426,'请升级设备以登记工作区。');
+      return store.requestWorkspace(principal.owner,actor.id,source);
+    }
+    const all=[store.workspace(actor.id),...store.workspaceGrants(actor.id)];
+    return Promise.all(all.map(async grant=>{
+      const primary=store.actor(grant.workspace);
+      if(!primary || primary.owner!==actor.owner || primary.device!==actor.device || primary.room!==actor.room)throw new CloudError(403,'工作区身份不一致。');
+      const detail=grant.state==='approved' && primary.task?await node(actor.device,actor.owner,'/api/collaboration-runtime/workspace/'+primary.id):{};
+      return {...grant,name:primary.name || primary.description,...detail};
+    }));
+  });
   for(const entry of store.db.prepare("SELECT id FROM collaboration_requests WHERE state='ready'").all() as {id:string}[]) void dispatch(entry.id).catch(()=>{});
   return {store,dispatch};
 }

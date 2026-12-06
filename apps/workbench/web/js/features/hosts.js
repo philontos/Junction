@@ -1,3 +1,4 @@
+import {collaborationCards,collaborationBoundTask} from "./collaboration.js";
 import { handoffReportButton } from "./handoff-report.js";
 // Machines (hosts): col1 icon rail + col2 list. Loads the host list, renders the
 // rail (renderRail) and the active machine's repos+tasks (renderList, via
@@ -377,7 +378,7 @@ function followHostTask(hostId) {
     return;
   }
 
-  const tasks = allTasks();
+  const tasks = allTasks().filter(t=>!collaborationBoundTask(t.id));
   const connectable = tk => tk.status !== "cleaned" && tk.alive;
 
   const remembered = tasks.find(tk => tk.id === state.lastTaskByHost[hostId]);
@@ -438,7 +439,7 @@ function renderListHtml() {
   if (!h) { $("m-list").innerHTML = ""; lastListHtml = ""; lastListHost = null; return; }
   const isLocal = h.kind === "local";
   const online = isLocal || h.status === "online";
-  const tasks = allTasks();
+  const tasks = allTasks().filter(t=>!collaborationBoundTask(t.id));
   const fl = state.fleet[h.id];
   const remoteReady = !isLocal && fl?.ok && !fl.needsUpdate;
 
@@ -491,12 +492,12 @@ function renderListHtml() {
       const orderKey = repoOrderKey(null, r.id);
       const mine = orderTasks(orderKey, tasks.filter(tk => tk.kind !== "local" && tk.repo_id === r.id && tk.status !== "cleaned" && !isShadowedByPending(tk)));
       const pend = pendingRepoCards(r.id).map(pendingCard).join("");
-      const cards = pend + mine.map(tk => taskCard(tk, true, orderKey)).join("");
+      const cards = pend + collaborationCards(r.id) + mine.map(tk => taskCard(tk, true, orderKey)).join("");
       const body = collapsed ? pend : (cards || `<div class="grp-empty">${t("repo.noTasks")}</div>`);
       return `<div class="grp${collapsed ? "" : " open"}">${repoGroupHead(r, true, collapsed, mine)}${body}</div>`;
     }).join("") || `<div class="muted mempty">${t("host.noRepos")}<button class="sec mobile-empty-action" onclick="openRepoModal(${h.id})">${t("repo.modalTitle")}</button></div>`;
     const directoryTasks = tasks.filter(tk => tk.kind === "directory" && tk.status !== "cleaned" && !isShadowedByPending(tk));
-    const directoryCards = pendingDirectoryCards(h.id).map(pendingCard).join("") + directoryTasks.map(tk => taskCard(tk, true)).join("");
+    const directoryCards = collaborationCards() + pendingDirectoryCards(h.id).map(pendingCard).join("") + directoryTasks.map(tk => taskCard(tk, true)).join("");
     const directoryBlock = directoryCards ? `<div class="grp open"><div class="grp-head static"><span class="grp-name">${t("task.directoryTasks")}</span></div>${directoryCards}</div>` : "";
     const shells = tasks.filter(tk => tk.kind === "local" && tk.status !== "cleaned" && !isShadowedByPending(tk));
     const shellCards = pendingShellCards(h.id).map(pendingCard).join("") + shells.map(tk => taskCard(tk, true)).join("");
