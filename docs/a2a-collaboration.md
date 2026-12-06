@@ -1,14 +1,15 @@
 # Junction collaboration extension, version 1
 
-Junction separates a shared task space from its device-owned execution sessions.
-Creating a space stores its title, principles and environment selection in the
-cloud. It does not create a worktree or start a model. A participant identifies
-one owner and device/tool within a task space, with an optional description of its
-work. The native session is that tool’s context in this space, not an additional
-Agent in the picker. Selecting it again continues the same binding; other spaces
-retain independent contexts. Selecting a tool does not execute anything; the
-first explicit instruction starts its session. Previously attached sessions remain
-available, but task histories are no longer enumerated as selectable tools.
+Junction separates a task panel from its device-owned execution instances.
+A panel retains its repository, base branch, Repo Refs, title and principles.
+Creating it does not start a model. A participant ID identifies one independent
+native session; many named instances can use the same tool on the same device.
+New clients supply an immutable `instance` UUID when creating a participant.
+Selecting a historical participant continues that exact instance; selecting a tool
+creates a new one. Older clients without an instance ID retain tool deduplication.
+Names are optional on creation, default to the first text message excerpt, and
+can be changed by the owner without rebinding or restarting the native session.
+New instances and Context references are currently scoped to the panel's device.
 
 ## A2A boundary
 
@@ -84,7 +85,7 @@ approval lifetime, as permitted by the protocol's authorization model.
   space, participant pair and action (`receive` or `execute`). Either can revoke
   their consent. Sharing a space, repository or Context never creates this grant.
 - A single approval binds the immutable stored sender, recipient, text, action
-  and references. It cannot approve different text, be spent twice, or change
+  and references, image attachments and selected Context sources. It cannot approve different text, be spent twice, or change
   `receive` into `execute`.
 - Permission is checked again when claiming an execution. Incoming provenance
   accumulates across Agent forwarding; omitting references cannot turn another
@@ -138,9 +139,48 @@ older nodes require an explicit upgrade, rather than silently dropping images.
 
 `/status`, `/model`, `/stop`, approvals and questions are available in the main
 panel. Additional provider-specific commands remain in the original session.
-Repository participants on the selected device receive an independent worktree;
-participants on another device use a managed directory unless an existing task
-is explicitly attached. Worktree contents are not implicitly synchronized.
+Repository instances default to their own worktree; plain tasks default to a
+managed directory. Legacy bindings on other devices remain usable. Worktree
+contents are not implicitly synchronized.
+
+## Private Context references
+
+For `execute`, `metadata.junction.contexts` can name up to eight distinct source
+participants in the same panel, device and account as the recipient. This is
+separate from `references`, which only names identities. Source tasks must already
+exist; no explicit publication is required. Imported evidence uses a separate
+`collaboration:<node>:<panel>:<actor>` source key and `shared=false`, so private
+references neither appear in the shared feed nor rebind manually published assets.
+The node captures complete JSONL prefixes without modifying native logs, records
+missing information and environment provenance, downloads the fixed normalized
+revision, and writes a private per-delivery bundle with query readers. It injects
+an index and instructions to read selected sources, not a concatenated transcript.
+The delivery receipt preserves source IDs, revision IDs and hashes. Capture errors
+fail before starting execution. No selection means no other history is imported.
+
+`send ID --execute [text-file] --contexts ID,ID` exposes the same operation to a
+registered Agent. Cross-owner provenance follows referenced sources; Context
+access never bypasses recipient execution approvals. Private snapshots still obey
+Context-service ACLs. Nodes advertise `collaboration_contexts`; unsupported nodes
+fail explicitly rather than ignoring references.
+
+## Workspace registrations
+
+Each instance has a default registered workspace. Before starting an instance,
+its owner can request another instance's workspace and separately approve joining.
+The node resolves the registered source task itself; a caller cannot supply a path.
+The new session keeps its own identity, native context and private control files.
+Existing sessions can request additional write registrations without changing cwd
+or losing context. `workspaces` lists registrations and resolves approved paths;
+`request-workspace SOURCE_ACTOR_ID` requests registration. These use Junction's
+actor-authenticated `/a2a/workspaces` extension endpoint, not standard A2A methods.
+Only the human owner can approve in the panel; an Agent cannot approve itself.
+
+Registered live users block worktree/repository removal, with node lifecycle locks
+serializing deletion and joining. These are Junction coordination rules, not an
+OS-level sandbox. Native processes running as the same user may have wider file
+access; this extension does not assert mandatory filesystem enforcement. Native
+sandbox/tool approvals remain in force. Reading a Context grants no write access.
 
 Changes are additive tables and private metadata. Deploy the full node bundle to
 both gateway and device; older binaries can still use their original task tables

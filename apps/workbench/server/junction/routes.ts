@@ -6,7 +6,7 @@ import { DATA_DIR, NS } from "../core/paths.js";
 import { getRepo, getTask } from "../http/context.js";
 import { localRunner } from "../fleet/runner.js";
 import { taskControlDir, taskCwd } from "../task/workspace.js";
-import { locateNativeJsonl } from "../session/transcript.js";
+import { captureTaskSource, sourceBytes } from "./source.js";
 import { canShareAgent } from "../session/agent.js";
 import { JunctionClient, JunctionError, readConfig, revisionPath } from "./client.js";
 import { WORKSPACE_EXTENSION, publicRepoUrl } from "./handoff.js";
@@ -36,62 +36,7 @@ const wrap = (fn: (req: Request, res: Response) => Promise<any>) => async (req: 
   }
 };
 const str = (v: unknown, max: number) => typeof v === "string" && v.length <= max ? v : "";
-const git = (cwd: string, args: string[]) => localRunner.exec("git", args, { cwd, timeoutMs: 30_000, env: { GIT_TERMINAL_PROMPT: "0" } });
-async function taskSource(id: unknown) {
-  if (!Number.isSafeInteger(Number(id)) || Number(id) < 1) throw new JunctionError(400, "任务 ID 无效。");
-  const task = getTask.get(Number(id)) as Task | undefined;
-  if (!task || task.kind === "local") throw new JunctionError(404, "找不到本机 Agent 任务。");
-  if (!canShareAgent(task.agent)) throw new JunctionError(409, "该 Agent 尚未安装 Context 共享适配器。");
-  const repo = getRepo.get(task.repo_id) as Repo | undefined;
-  const cwd = taskCwd(task);
-  const file = await locateNativeJsonl(localRunner, task);
-  if (!file) throw new JunctionError(409, "尚未找到该任务的 JSONL；请先启动 Agent 并进行一次对话。");
-  let stat;
-  try { stat = await fs.stat(file); } catch { throw new JunctionError(409, "会话 JSONL 尚不存在。"); }
-  if (!stat.isFile() || stat.size > 32 * 1024 * 1024 || !stat.size) throw new JunctionError(413, "JSONL 必须是 1 字节至 32 MiB 的文件。");
-  const checks = await Promise.allSettled([
-    git(cwd, ["rev-parse", "HEAD"]),
-    git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
-    git(cwd, ["status", "--porcelain"]),
-  ]);
-  const values = checks.map(r => r.status === "fulfilled" ? r.value.trim() : null);
-  const [commit, branch, dirty] = values;
-  const remoteUrl = repo?.git_url || (commit ? await git(cwd, ["remote", "get-url", "origin"]).then(value => value.trim()).catch(() => null) : null);
-  const notes: { code: string; detail: string }[] = [];
-  for (const [i, field] of ["commit", "branch", "dirty"].entries()) {
-    if (values[i] === null) notes.push({ code: `${field}_unavailable`, detail: `无法读取当前 ${field}，已标记缺失。` });
-  }
-  if (dirty) notes.push({ code: "uncommitted_code_not_included", detail: "已记录未提交状态；代码改动不随 Context 上传。" });
-  let derivedFrom;
-  try { const recorded = await fs.readFile(path.join(taskControlDir(DATA_DIR, task), ".tdsp/context/manifest.json"), "utf8")
-      .catch(() => fs.readFile(path.join(DATA_DIR, "tasks", String(task.id), "context.json"), "utf8"));
-    const m = JSON.parse(recorded);
-    derivedFrom = { context_id: m.context_id, revision_id: m.revision_id }; } catch { /* ordinary task */ }
-  const capture = {
-    source: { node_id: NS, task_id: task.id }, cwd, workspace_kind: task.kind,
-    ...(task.kind === "directory" ? { cwd_mode: task.cwd_mode || "existing" } : {}),
-    repo_url: remoteUrl ? publicRepoUrl(remoteUrl) : null, repo_name: repo?.name ?? (remoteUrl ? path.basename(cwd) : null),
-    branch, commit, dirty: dirty === null ? null : !!dirty,
-    ...(derivedFrom ? { derived_from: derivedFrom } : {}),
-  };
-  const references = captureReferences(db, task.id);
-  const workspace = remoteUrl && commit && branch && dirty !== null ? capture : null;
-  return { task, file, bytes: stat.size, workspace, capture, notes, references };
-}
-
-async function sourceBytes(file: string, size: number) {
-  const handle = await fs.open(file, "r");
-  try {
-    const buffer = Buffer.alloc(size);
-    let offset = 0;
-    while (offset < size) {
-      const read = await handle.read(buffer, offset, size - offset, offset);
-      if (!read.bytesRead) throw new JunctionError(409, "会话文件在读取时发生变化，请重试。");
-      offset += read.bytesRead;
-    }
-    return buffer;
-  } finally { await handle.close(); }
-}
+const taskSource=(id:unknown)=>captureTaskSource({db,runner:localRunner,dataDir:DATA_DIR,ns:NS},id);
 export function registerJunctionRoutes(app: Express) {
   app.get("/api/junction/connection", wrap(async (_req, res) => res.json(connectionInfo(configFile(), NS))));
   app.post("/api/junction/connection", wrap(async (req, res) => {

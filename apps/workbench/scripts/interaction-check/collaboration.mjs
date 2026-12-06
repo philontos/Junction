@@ -13,7 +13,7 @@ import { registerCollaboration } from '../../../../services/junction/gateway/col
 const require=createRequire(new URL('../../../../services/junction/gateway/package.json',import.meta.url)),Database=require('better-sqlite3');
 const test=await fixture({cloud:true,unified:true}),db=new Database(':memory:');
 const device={id:test.deviceId,user_id:'fixture-user',name:'我的 Mac',online:true},histories=new Map(),nativeCalls=[];
-const operations=[],imageReads=[],uploads=[];
+const operations=[],imageReads=[],uploads=[],writeGrants=[];
 const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'junction-collaboration-view-'));
 const attachments=new CollaborationAttachments(temporary),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64');
 const file=path.join(temporary,'image.png');await fs.writeFile(file,png);
@@ -21,7 +21,7 @@ let failUpload=false,taskReads=0;
 const tools=[{id:'codex',name:'Codex'},{id:'claude',name:'Claude Code'},{id:'pi',name:'Pi'},{id:'kimi',name:'Kimi'}];
 let upgraded=false;
 const nodeApp=express();nodeApp.use(express.json());
-nodeApp.get('/api/tasks/options',(_req,res)=>res.json({...(upgraded?{collaboration_runtime:true,collaboration_images:true}:{}),agents:tools}));
+nodeApp.get('/api/tasks/options',(_req,res)=>res.json({...(upgraded?{collaboration_runtime:true,collaboration_images:true,collaboration_contexts:true}:{}),agents:tools}));
 nodeApp.get('/api/tasks',(_req,res)=>{taskReads++;res.json(Array.from({length:80},(_,id)=>({id,status:'running',agent:'codex',title:'Existing task '+id})));});
 nodeApp.post('/api/collaboration-runtime/actors/:id/attachments',express.raw({type:'image/*',limit:'25mb'}),async(req,res)=>{if(failUpload){failUpload=false;res.status(503).json({error:'Fixture upload retry'});return;}const image=await attachments.upload(req.params.id,req.headers['content-type'],req.body);uploads.push({actor:req.params.id,...image});res.json(image);});
 nodeApp.get('/api/collaboration-runtime/actors/:id/attachments/:name',async(req,res)=>{const [image]=await attachments.read(req.params.id,[req.params.name]);res.type(image.mime).send(image.data);});
@@ -29,7 +29,7 @@ nodeApp.post('/api/collaboration-runtime/send',async(req,res)=>{
   await attachments.read(req.body.actor.id,req.body.images);
   nativeCalls.push(req.body);const task=req.body.actor.task || 100+histories.size,rows=histories.get(task) || [];
   rows.push({id:req.body.id+'-user',kind:'user',text:req.body.text,images:(req.body.images || []).map(()=>({}))},{id:req.body.id+'-reply',kind:'assistant',text:'已按当前任务原则处理：'+req.body.text});histories.set(task,rows);
-  res.json({task,state:'delivered'});
+  res.json({task,state:'delivered',snapshots:(req.body.contexts || []).map(p=>({actor:p.id,name:p.name,task:p.task,context_id:'context-'+p.id,revision_id:'revision-'+p.id}))});
 });
 nodeApp.get('/api/collaboration-runtime/history/:id',(req,res)=>{
   if(req.query.cursor===''){res.status(409).json({error:'invalid cursor: '});return;}
@@ -37,10 +37,12 @@ nodeApp.get('/api/collaboration-runtime/history/:id',(req,res)=>{
 });
 nodeApp.post('/api/collaboration-runtime/operation',(req,res)=>{operations.push(req.body);res.json({id:req.body.args.commandId,state:'delivered'});});
 nodeApp.get('/api/tasks/:id/agent-image',(req,res)=>{imageReads.push(Number(req.params.id));res.type('png').send(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64'));});
+nodeApp.post('/api/collaboration-runtime/workspace-grant',(req,res)=>{writeGrants.push(req.body);res.json({ok:true});});
 const node=http.createServer(nodeApp);await new Promise(r=>node.listen(0,'127.0.0.1',r));
 const device2={...device,id:'device-two',name:'另一台 Mac'};
 const devices=[device,device2];
 const broker={nodes:new Map(devices.map(d=>[d.id,{}])),async open(){return net.connect(node.address().port,'127.0.0.1');}};
+test.app.get('/api/repos/:id/branches',(_req,res)=>res.json(['main']));
 test.app.use('/api/collaboration',(_req,res)=>res.sendStatus(404));
 const service=registerCollaboration(test.app,{db,devices:()=>devices,device:(id,owner)=>devices.find(d=>d.id===id && d.user_id===owner)},broker,test.url,()=>device.user_id);
 const browser=await launchBrowser(),{cdp,wait}=browser;
@@ -51,14 +53,18 @@ const shot=name=>cdp.send('Page.captureScreenshot',{format:'png'}).then(r=>fs.wr
 try {
   await cdp.send('Page.navigate',{url:test.url+'/?view=workbench'});
   await wait("typeof openTaskModal==='function'");
-  await cdp.evaluate("closeOnboardingModal();openTaskModal();true");
+  await wait("document.querySelector('#m-list')?.textContent.includes('switchyard-web')");
+  await cdp.evaluate("closeOnboardingModal();openTaskModal(1);true");
+  await wait("document.querySelector('#t-base .cs-label')?.textContent==='main'");
   await wait("document.querySelector('#task-modal').classList.contains('space-create')");
   assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('#t-agent-sec')).display"),'none');
   await cdp.evaluate("document.querySelector('#t-title').value='协作验证';document.querySelector('#t-prompt').value='保留来源，先规划再执行';addTask();true");
   await wait("document.querySelector('.co-space:not([hidden]) .co-notice')?.textContent.includes('任务空间已就绪')");
   assert.equal(nativeCalls.length,0,'empty task does not start an agent');
+  assert.ok(await cdp.evaluate("document.querySelector('.co-task').closest('.grp').textContent.includes('switchyard-web')"),'panel stays under its originating repository');
+  assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('#t-ref-sec')).display==='none'"),false,'repo Ref remains in the creation workflow');
   await field('@');await cdp.evaluate("document.querySelector('.co-picker .co-choice').click();true");
-  await wait("document.querySelector('.co-dialog')?.textContent.includes('此设备尚不支持协作任务')");
+  await wait("document.querySelector('.co-dialog')?.textContent.includes('请先在设备管理中升级此设备')");
   assert.equal(await cdp.evaluate("document.querySelectorAll('.co-dialog .co-choice').length"),0,'old devices cannot be selected for unsupported execution');
   assert.equal(nativeCalls.length,0);
   upgraded=true;
@@ -66,11 +72,8 @@ try {
   await wait("[...document.querySelectorAll('.co-dialog .co-choice')].some(b=>b.textContent==='Codex')");
   assert.deepEqual(await cdp.evaluate("[...document.querySelectorAll('.co-dialog .co-choice')].map(b=>b.textContent)"),tools.map(t=>t.name));
   assert.equal(taskReads,0,'tool choices never enumerate the 80 existing task contexts');
-  await cdp.evaluate("document.querySelector('.co-dialog select').value='device-two';document.querySelector('.co-dialog select').dispatchEvent(new Event('change'));true");
-  await wait("document.querySelectorAll('.co-dialog .co-choice').length===4");
-  assert.deepEqual(await cdp.evaluate("[...document.querySelectorAll('.co-dialog .co-choice')].map(b=>b.textContent)"),tools.map(t=>t.name),'second device also has exactly four tools');
-  await cdp.evaluate("document.querySelector('.co-dialog select').value="+JSON.stringify(device.id)+";document.querySelector('.co-dialog select').dispatchEvent(new Event('change'));true");
-  await wait("document.querySelectorAll('.co-dialog .co-choice').length===4");
+  assert.equal(await cdp.evaluate("document.querySelector('.co-dialog select')"),null,'new instances stay on the current task device');
+  await cdp.evaluate("document.querySelector('.co-dialog input[aria-label=实例名称]').value='方案';true");
   await cdp.evaluate("[...document.querySelectorAll('.co-dialog .co-choice')].find(b=>b.textContent==='Codex').click();true");
   await wait("document.querySelector('.co-recipient').textContent.includes('Codex')");
   assert.equal(nativeCalls.length,0,'mention selection does not start execution');
@@ -82,13 +85,13 @@ try {
   assert.equal(nativeCalls.length,0,'uploading a first-message image does not start the agent');
   await field('先做方案');await cdp.evaluate("document.querySelector('#ti-send').click();true");
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：先做方案')");
-  assert.equal(nativeCalls.length,1);const first=nativeCalls[0].actor.id;assert.deepEqual(nativeCalls[0].images,[uploads[0].attachment]);
+  assert.equal(nativeCalls.length,1);assert.equal(nativeCalls[0].actor.environment.repo_id,1);const first=nativeCalls[0].actor.id;assert.deepEqual(nativeCalls[0].images,[uploads[0].attachment]);
   await field('继续补充');await cdp.evaluate("document.querySelector('#ti-send').click();true");
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：继续补充')");
   assert.equal(nativeCalls[1].actor.id,first,'unmentioned continuation stays with current actor');
   histories.get(nativeCalls[0].actor.task || 100).push({id:'image-example',turnId:'turn',kind:'tool',text:'',images:[{}]});
   await wait("document.querySelector('[data-item=image-example] img')?.complete");assert.ok(imageReads.length>0 && imageReads.every(id=>id===100),'images resolve through the actor-owned session');
-  await field('@');await cdp.evaluate("[...document.querySelectorAll('.co-picker button')].find(b=>b.textContent.includes('添加设备')).click();true");
+  await field('@');await cdp.evaluate("[...document.querySelectorAll('.co-picker button')].find(b=>b.textContent.includes('新建 Agent')).click();true");
   await wait("[...document.querySelectorAll('.co-dialog .co-choice')].some(b=>b.textContent==='Claude Code')");
   await cdp.evaluate("[...document.querySelectorAll('.co-dialog .co-choice')].find(b=>b.textContent==='Claude Code').click();true");
   await wait("document.querySelector('.co-recipient').textContent.includes('Claude Code')");
@@ -132,6 +135,52 @@ try {
   await cdp.evaluate("document.querySelector('.co-task').click();true");
   await wait("document.querySelector('.co-recipient')?.textContent.includes('Codex') && document.querySelector('.co-space img')?.complete");
   assert.equal(service.store.participants(device.user_id,service.store.actor(first).room).length,2);
+  // Rename keeps the native binding and is immediately used in @ and Context choices.
+  const oldTask=service.store.actor(first).task;
+  await cdp.evaluate("document.querySelector('.co-manage').click();true");
+  await cdp.evaluate("[...document.querySelectorAll('.co-policy')].find(r=>r.textContent.includes('方案')).querySelector('button').click();true");
+  await cdp.evaluate("document.querySelector('.co-dialog input').value='架构方案';[...document.querySelectorAll('.co-dialog button')].find(b=>b.textContent==='保存').click();true");
+  await wait("document.querySelector('.co-recipient').textContent.includes('架构方案')");
+  assert.equal(service.store.actor(first).task,oldTask);
+  // Bare tool selection creates another Codex instance, even with one present.
+  await field('@');await cdp.evaluate("[...document.querySelectorAll('.co-picker button')].find(b=>b.textContent.includes('新建 Agent')).click();true");
+  await wait("document.querySelectorAll('.co-dialog .co-choice').length===4");
+  await cdp.evaluate("document.querySelector('.co-dialog input[aria-label=实例名称]').value='实现';[...document.querySelectorAll('.co-dialog .co-choice')].find(b=>b.textContent==='Codex').click();true");
+  await wait("document.querySelector('.co-recipient').textContent.includes('实现')");
+  const third=service.store.participants(device.user_id,service.store.actor(first).room).find(p=>p.name==='实现');
+  assert.notEqual(third.id,first);assert.equal(third.task,null);
+  await cdp.evaluate("document.querySelector('.co-contexts').click();true");
+  await wait("document.querySelectorAll('.co-context-choice').length===2");
+  await cdp.evaluate("for(const c of document.querySelectorAll('.co-context-choice input'))c.click();[...document.querySelectorAll('.co-dialog button')].find(b=>b.textContent==='应用').click();true");
+  assert.match(await cdp.evaluate("document.querySelector('.co-contexts').textContent"),/2/);
+  // Register a shared working directory and explicitly confirm before execution.
+  await cdp.evaluate("document.querySelector('.co-manage').click();true");
+  await cdp.evaluate("[...document.querySelectorAll('.co-policy')].find(r=>r.textContent.includes('实现')).querySelectorAll('button')[1].click();true");
+  await cdp.evaluate("[...document.querySelectorAll('.co-dialog .co-choice')].find(b=>b.textContent.includes('架构方案')).click();true");
+  await wait("document.querySelector('.co-dialog')?.textContent.includes('允许共同写入')");
+  assert.equal(service.store.workspace(third.id).state,'pending');
+  await cdp.evaluate("[...document.querySelectorAll('.co-dialog button')].find(b=>b.textContent==='允许共同写入').click();true");
+  await wait("document.querySelector('.co-dialog')?.textContent.includes('已登记')");
+  await cdp.evaluate("document.querySelector('.co-dialog-head button').click();true");
+  await field('结合两个 Context 实现');await cdp.evaluate("document.querySelector('#ti-send').click();true");
+  await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：结合两个 Context 实现')");
+  assert.equal(nativeCalls.at(-1).actor.id,third.id);assert.equal(nativeCalls.at(-1).workspace.task,oldTask);
+  assert.deepEqual(nativeCalls.at(-1).contexts.map(c=>c.id).sort(),[first,second].sort());
+  assert.equal(await cdp.evaluate("document.querySelector('.co-contexts').textContent"),'引用','references apply only to the sent message');
+  await cdp.evaluate("document.querySelector('.co-records').click();true");
+  await wait("[...document.querySelectorAll('.co-message-footer button')].some(b=>b.textContent==='引用 2 个 Context')");
+  await cdp.evaluate("document.querySelector('.co-records').click();true");
+  await cdp.evaluate("document.querySelector('.co-manage').click();true");
+  await cdp.evaluate("[...document.querySelectorAll('.co-policy')].find(r=>r.textContent.includes('实现')).querySelectorAll('button')[1].click();true");
+  await cdp.evaluate("[...document.querySelectorAll('.co-dialog .co-choice')].find(b=>b.textContent.includes('Claude Code')).click();true");
+  await wait("document.querySelector('.co-dialog')?.textContent.includes('允许写入')");
+  assert.equal(writeGrants.length,0,'an additional write request does not grant access before approval');
+  const nativeTask=service.store.actor(third.id).task;
+  await cdp.evaluate("[...document.querySelectorAll('.co-dialog button')].find(b=>b.textContent==='允许写入').click();true");
+  await wait("document.querySelector('.co-dialog')?.textContent.includes('额外写入') && !document.querySelector('.co-dialog')?.textContent.includes('允许写入')");
+  assert.deepEqual(writeGrants,[{actor:third.id,workspace:second,allow:true}]);
+  assert.equal(service.store.actor(third.id).task,nativeTask,'write approval does not restart or replace the session');
+  await cdp.evaluate("document.querySelector('.co-dialog-head button').click();true");
   for(const width of [320,390,1440]) {
     await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});await pause(200);
     assert.ok(await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth'),'no horizontal overflow');
@@ -139,6 +188,6 @@ try {
     assert.ok(await cdp.evaluate("document.querySelector('.co-space:not([hidden])').getBoundingClientRect().top-document.querySelector('.termbar').getBoundingClientRect().bottom<5"),'conversation uses the whole content region');
     await shot('collaboration-'+width);
   }
-  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,toolCatalog:true,imageUpload:true,imageOnly:true,recipientImageIsolation:true,defaultConversation:true,responsive:[320,390,1440]}));
+  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,toolCatalog:true,imageUpload:true,imageOnly:true,recipientImageIsolation:true,defaultConversation:true,repoGrouping:true,namedInstances:true,multiContext:true,workspaceApprovals:true,responsive:[320,390,1440]}));
 }catch(error){console.error(JSON.stringify({browser:browser.errors,nativeCalls:nativeCalls.length,rooms:service.store.rooms(device.user_id),page:await cdp.evaluate("({toasts:document.querySelector('#toasts')?.textContent,device:document.querySelector('#cloud-device-switcher')?.dataset.deviceId,body:document.body.className,space:document.querySelector('.co-mount')?.innerHTML})") }));await shot('collaboration-failure');throw error;}
 finally{await browser.close();await test.close();await new Promise(r=>node.close(r));db.close();await fs.rm(temporary,{recursive:true,force:true});}

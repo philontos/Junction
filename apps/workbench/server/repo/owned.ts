@@ -1,3 +1,4 @@
+import {withWorkspaceLock} from '../task/workspace-lock.js';
 import type Database from "better-sqlite3";
 import type { Task } from "../core/db.js";
 import type { Runner } from "../fleet/runner.js";
@@ -139,6 +140,11 @@ export async function branchesForOwnedRepo(env: OwnedRepoEnv, id: number, signal
 }
 
 export async function deleteOwnedRepo(env: OwnedRepoEnv, id: number, force = false): Promise<OwnedRepoResult> {
+  const ids=(env.db.prepare('SELECT id FROM tasks WHERE repo_id=? ORDER BY id').all(id) as {id:number}[]).map(t=>t.id);
+  const lock=(index:number):Promise<OwnedRepoResult>=>index===ids.length?deleteRegisteredRepo(env,id,force):withWorkspaceLock(ids[index],()=>lock(index+1));
+  return lock(0);
+}
+async function deleteRegisteredRepo(env: OwnedRepoEnv, id: number, force = false): Promise<OwnedRepoResult> {
   const runnerFailure = requireOwnerRunner(env);
   if (runnerFailure) return runnerFailure;
   const repo = getOwnedRepo(env.db, id);
@@ -147,6 +153,10 @@ export async function deleteOwnedRepo(env: OwnedRepoEnv, id: number, force = fal
   const referencedTasks = env.db.prepare(
     "SELECT DISTINCT t.* FROM tasks t JOIN task_references tr ON tr.task_id=t.id WHERE tr.repo_id=?",
   ).all(repo.id) as Task[];
+  for(const table of ['collaboration_workspace_members','collaboration_write_grants'])if(env.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) {
+    const writers=env.db.prepare(`SELECT t.id FROM ${table} m JOIN tasks t ON t.id=m.task JOIN tasks p ON p.id=m.primary_task WHERE p.repo_id=? AND t.status!='cleaned'`).all(id);
+    if(writers.length)return {ok:false,error:'operationFailed',message:'此仓库的工作区仍有已登记实例，请先停止并清理这些实例。'};
+  }
   const liveIds = new Set([
     ...tasks.filter((task) => task.status !== "cleaned").map((task) => task.id),
     ...referencedTasks.filter((task) => task.status !== "cleaned").map((task) => task.id),

@@ -88,6 +88,27 @@ def test_shared_list_pagination_excludes_private_and_scopes_cursors(service, cla
     assert client.get("/v1/contexts", params={"cursor": first["next_cursor"]}, headers=auth["bob"]).status_code == 400
 
 
+def test_collaboration_private_sources_do_not_publish_or_rebind_manual_shares(service, claude_bytes, codex_bytes):
+    client, _, auth = service
+    published, _ = upload(client, auth["alice"], codex_bytes, "codex", shared=True,
+                          source_key="switchyard:node:task:1")
+    contexts = []
+    for actor, provider, raw in [("a", "codex", codex_bytes), ("b", "claude", claude_bytes)]:
+        params = dict(shared=False, source_key=f"collaboration:node:room:{actor}",
+                      extensions=json.dumps({"junction.collaboration/1": {"room": "room", "actor": actor}}))
+        revision, route = upload(client, auth["alice"], raw, provider, **params)
+        repeated, _ = upload(client, auth["alice"], raw, provider, **params)
+        assert repeated["id"] == revision["id"]
+        assert revision["context_id"] != published["context_id"]
+        assert client.get(route + "/messages", headers=auth["alice"]).json()["items"]
+        assert client.get(route + "/raw", headers=auth["alice"]).content == raw
+        assert client.get(route, headers=auth["bob"]).status_code == 404
+        contexts.append(revision["context_id"])
+    assert len(set(contexts)) == 2
+    listing = client.get("/v1/contexts?shared_only=true", headers=auth["alice"]).json()["items"]
+    assert [row["id"] for row in listing] == [published["context_id"]]
+
+
 def test_v1_migration_preserves_private_archives_and_grants(tmp_path, claude_bytes):
     store = Store(tmp_path / "data")
     for user in ["alice", "bob", "eve"]:

@@ -260,7 +260,7 @@ header { padding: 12px 18px; background: var(--surface); border-bottom: 1px soli
 .co-policy { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--border); }
 .co-policy strong { width:100%; }
 .co-principles { white-space:pre-wrap; overflow-wrap:anywhere; }
-.space-create #t-agent-sec,.space-create #t-provider-sec,.space-create #t-codex-sec,.space-create #t-ref-sec { display:none !important; }
+.space-create #t-agent-sec,.space-create #t-provider-sec,.space-create #t-codex-sec { display:none !important; }
 #m-list::-webkit-scrollbar { display: none; }
 .list.drag-scroll-locked { overflow-y: hidden; overscroll-behavior: none; -webkit-overflow-scrolling: auto; touch-action: none; }
 .termcol { display: flex; flex-direction: column; min-width: 0; position: relative; }
@@ -1104,3 +1104,14 @@ dialog.confirmation-dialog::backdrop { background: rgb(26 22 19 / 36%); }
 .confirmation-dialog h2 { margin: 0 0 12px; font-size: 17px; }
 .confirmation-dialog .dlg-msg { color: var(--muted); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; margin: 0 0 20px; }
 .confirmation-dialog .dlg-actions button { min-height: 44px; min-width: 76px; }
+
+.co-context-choice { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--border); }
+.co-context-choice input { flex:none; width:18px; height:18px; margin:0; }
+.co-context-choice span { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.co-context-choice strong,.co-choice strong,.co-policy strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:100%; }
+.co-header > button { white-space:nowrap; }
+@media (max-width:760px) {
+  .co-header { gap:5px; padding:6px 12px; }
+  .co-header > button { font-size:12px; padding:5px 8px; }
+  .co-policy > select { width:100%; }
+}

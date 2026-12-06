@@ -6,6 +6,7 @@ import type Database from "better-sqlite3";
 import type { Task } from "../core/db.js";
 import { getOwnedRepo, getOwnedTask } from "../core/ownership.js";
 import { listTaskReferences, removeTaskReferenceRows } from "./references.js";
+import {withWorkspaceLock} from "./workspace-lock.js";
 import { taskCwd } from "./workspace.js";
 
 type DB = Database.Database;
@@ -83,12 +84,19 @@ export async function resumeTask(env: ResumeTaskEnv, id: number): Promise<Lifecy
 }
 
 /** End any remaining session and remove the retained repo worktree. */
-export async function cleanupTask(env: CleanupTaskEnv, id: number): Promise<LifecycleResult> {
+export function cleanupTask(env: CleanupTaskEnv, id: number): Promise<LifecycleResult> {
+  return withWorkspaceLock(id,()=>cleanupRegisteredTask(env,id));
+}
+async function cleanupRegisteredTask(env: CleanupTaskEnv, id: number): Promise<LifecycleResult> {
   const task = getOwnedTask(env.db, id);
   if (!task) return { ok: false, error: "notFound" };
   const repo = getOwnedRepo(env.db, task.repo_id);
 
   try {
+    for(const table of ['collaboration_workspace_members','collaboration_write_grants'])if(env.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) {
+      const members=env.db.prepare(`SELECT t.id FROM ${table} m JOIN tasks t ON t.id=m.task WHERE m.primary_task=? AND t.status!='cleaned'`).all(id);
+      if(members.length)throw new Error('此工作区仍有已登记实例，请先停止并清理这些实例，再清理主工作区。');
+    }
     await env.killSession(task.session);
     for (const reference of listTaskReferences(env.db, id)) {
       const referenceRepo = getOwnedRepo(env.db, reference.repo_id);

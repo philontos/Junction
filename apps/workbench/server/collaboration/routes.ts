@@ -6,6 +6,7 @@ import { db, type Task, type Repo } from '../core/db.js';
 import { DATA_DIR,NS } from '../core/paths.js';
 import { localRunner } from '../fleet/runner.js';
 import { getOwnedTask,getOwnedRepo } from '../core/ownership.js';
+import {withWorkspaceLock} from '../task/workspace-lock.js';
 import { taskCwd } from '../task/workspace.js';
 import { interactiveBinding } from '@junction/agent-adapters/interactive';
 import { createDirectoryTask,buildDirectoryEnv } from '../task/directory.js';
@@ -16,6 +17,8 @@ import { ownedAgentSession } from '../session/agent-runtime.js';
 import { pasteSubmit,startShellSession } from '../session/tmux.js';
 import { isAgentKind } from '../session/agent.js';
 import { CollaborationRuntime } from './runtime.js';
+import {captureContextBundle} from './contexts.js';
+import {JunctionClient,readConfig} from '../junction/client.js';
 import { CollaborationAttachments } from './attachments.js';
 import { uploadImageIntoOwnedTask } from '../task/paste-service.js';
 import { agentAdapter } from '../session/agent.js';
@@ -39,37 +42,53 @@ function instructions(input:any) {
     `Your registered collaboration identity is ${input.actor.id}. Other agents are referenced by exact IDs, never guessed from display names. `+
     `Use node ${JSON.stringify(client)} list to discover participants; inbox to read accepted material; send RECIPIENT_ID --receive [text-file] to hand off a summary, provenance and artifact links without starting execution, or --execute to request work. `+
     `Authorization is enforced by Junction; an auth-required response means wait for the owner. Delivery is not task completion. Credentials are private and must never be shared. `+
+    `Your instance name is ${input.actor.name || '(unnamed)'}. Your registered writable workspace is the current working directory. Other workspaces require owner-approved registration through Junction before joining; context references grant no write permission. Use node ${JSON.stringify(client)} workspaces to inspect registered write locations; request-workspace SOURCE_ACTOR_ID requests an additional write registration. Wait for owner approval before writing there; it does not change your session or cwd. This registry is not an OS filesystem sandbox. `+
     `Other sessions may have different worktrees. Do not assume local paths are accessible to the recipient.\n`+
-    `Source: ${input.source || 'task owner'}; references (not additional recipients): ${JSON.stringify(input.references || [])}`;
+    `Source: ${input.source || 'task owner'}; references (not additional recipients): ${JSON.stringify(input.references || [])}\n${input.contextPrompt || ''}`;
 }
 const prompt=(input:any)=>instructions(input)+'\n\n'+input.text;
 const structured=async(task:Task)=>task.kind!=='local' && !!await interactiveBinding(task.agent,DATA_DIR,task.session,taskCwd(task));
 export function registerCollaborationRoutes(app:Express) {
   const attachments=new CollaborationAttachments(DATA_DIR);
   const runtime=new CollaborationRuntime(db,{
+    contexts:input=>captureContextBundle({db,runner:localRunner,dataDir:DATA_DIR,ns:NS,client:new JunctionClient(readConfig(process.env.SWITCHYARD_JUNCTION_CONFIG || path.join(DATA_DIR,'junction.json')))},input),
     prepare:async(id,input)=>prepare(owned(id),input),
     async create(input,record) {
       const agent=input.actor.agent,env=input.actor.environment || {};
       if(agent==='shell') {
-        const result=await createLocalTask({db,home:os.homedir(),ns:NS,dataDir:DATA_DIR,cwdExists:target=>localRunner.exists(target),startShell:(session,cwd)=>startShellSession(localRunner,session,cwd)}, {title:input.room.title});
+        const result=await createLocalTask({db,home:os.homedir(),ns:NS,dataDir:DATA_DIR,cwdExists:target=>localRunner.exists(target),startShell:(session,cwd)=>startShellSession(localRunner,session,cwd)}, {title:input.actor.name || input.room.title});
         if(!result.ok)throw new Error(result.message || result.error);record(result.id);await prepare(owned(result.id),input);await pasteSubmit(localRunner,result.session,input.text);return result.id;
       }
       if(!isAgentKind(agent)) throw new Error('Agent 无效。');
-      if(env.repo_id) {
+      let shared:Task|undefined;
+      if(input.workspace) {
+        const binding=db.prepare('SELECT task FROM collaboration_bindings WHERE actor=?').get(input.workspace.actor) as {task:number}|undefined;
+        if(!binding || binding.task!==input.workspace.task)throw new Error('工作区登记与原实例不一致。');
+        shared=owned(binding.task);
+        if(shared.kind==='local' || !taskCwd(shared))throw new Error('来源工作区不可加入。');
+      }
+      if(env.repo_id && !shared) {
         const repo=getOwnedRepo(db,env.repo_id) as Repo | undefined;
         if(!repo?.mirror_path || repo.status!=='ready') throw new Error('仓库尚未就绪。');
         const config=buildRepoTaskEnv({db,ns:NS,runner:localRunner,writeManifest:id=>{record(id);writeTaskManifestFromDb(DATA_DIR,db,id);}});
         const start=config.startSession;
         config.startSession=async(session,cwd,opening,options)=>{const task=db.prepare('SELECT * FROM tasks WHERE session=?').get(session) as Task;await prepare(task,input);return start(session,cwd,opening,{...options,workspaceInstructions:(options?.workspaceInstructions || '')+'\n\n'+instructions(input)});};
-        const result=await createRepoTask(config,repo as any,{baseBranch:env.base_branch || repo.default_branch,title:input.room.title,prompt:input.deferSubmit?null:input.text,agent});
+        const result=await createRepoTask(config,repo as any,{baseBranch:env.base_branch || repo.default_branch,title:input.actor.name || input.room.title,prompt:input.deferSubmit?null:input.text,agent,references:env.references});
         if(result.ok && input.deferSubmit)await agentAdapter(agent).waitUntilReady?.(localRunner,result.session);
         if(!result.ok) throw new Error(result.message);return result.id;
       }
-      const config=buildDirectoryEnv(db,NS,localRunner);
-      config.prepare=async task=>{record(task.id);await prepare(task,input);};
-      const result=await createDirectoryTask(config,{title:input.room.title,prompt:input.deferSubmit?null:input.text,workspaceInstructions:instructions(input),agent,cwdMode:'managed'});
-      if(input.deferSubmit)await agentAdapter(agent).waitUntilReady?.(localRunner,result.session);
-      return result.id;
+      const launch=async()=>{
+        if(shared)shared=owned(shared.id);
+        const config=buildDirectoryEnv(db,NS,localRunner);
+        config.prepare=async task=>{
+          if(shared)db.prepare('INSERT INTO collaboration_workspace_members VALUES (?,?)').run(task.id,shared.id);
+          record(task.id);await prepare(task,input);
+        };
+        const result=await createDirectoryTask(config,{title:input.actor.name || input.room.title,prompt:input.deferSubmit?null:input.text,workspaceInstructions:instructions(input),agent,cwdMode:shared?'existing':'managed',cwd:shared?taskCwd(shared):undefined,references:env.references});
+        if(input.deferSubmit)await agentAdapter(agent).waitUntilReady?.(localRunner,result.session);
+        return result.id;
+      };
+      return shared?withWorkspaceLock(shared.id,launch):launch();
     },
     async submit(id,input) {
       const task=owned(id);
@@ -88,7 +107,7 @@ export function registerCollaborationRoutes(app:Express) {
           clearTimeout(timer);unsubscribe();receipt.state==='delivered'?resolve():reject(new Error(receipt.error || '送达状态不明。'));
         };
         const unsubscribe=session.listen(done);
-        const text=input.connection?prompt(input):input.source || input.references?.length?`Junction sender: ${input.source || 'task owner'}; referenced agents: ${JSON.stringify(input.references || [])}\n\n${input.text}`:input.text;
+        const text=input.connection || input.contextPrompt?prompt(input):input.source || input.references?.length?`Junction sender: ${input.source || 'task owner'}; referenced agents: ${JSON.stringify(input.references || [])}\n\n${input.text}`:input.text;
         done(session.execute(input.id,'submit',{text,images},()=>true));
       });
     },
@@ -107,6 +126,30 @@ export function registerCollaborationRoutes(app:Express) {
       await attachments.read(req.body.actor?.id,req.body.images);
       res.json(await runtime.send(req.body));
     }catch(error:any){res.status(400).json({error:error.message});}
+  });
+  app.post('/api/collaboration-runtime/workspace-grant',async(req,res)=>{
+    try {
+      const taskFor=(actor:string)=>{
+        const binding=db.prepare('SELECT task FROM collaboration_bindings WHERE actor=?').get(actor) as {task:number}|undefined;
+        if(!binding)throw new Error('实例尚未启动。');return owned(binding.task);
+      };
+      const task=taskFor(req.body.actor),primary=taskFor(req.body.workspace);
+      await withWorkspaceLock(primary.id,async()=>{
+        owned(primary.id);owned(task.id);
+        if(req.body.allow===true)db.prepare('INSERT OR IGNORE INTO collaboration_write_grants VALUES (?,?)').run(task.id,primary.id);
+        else if(req.body.allow===false)db.prepare('DELETE FROM collaboration_write_grants WHERE task=? AND primary_task=?').run(task.id,primary.id);
+        else throw new Error('工作区登记无效。');
+      });
+      res.json({ok:true});
+    }catch(error:any){res.status(409).json({error:error.message});}
+  });
+  app.get('/api/collaboration-runtime/workspace/:id',(req,res)=>{
+    try {
+      const binding=db.prepare('SELECT task FROM collaboration_bindings WHERE actor=?').get(req.params.id) as {task:number}|undefined;
+      if(!binding)throw new Error('工作区尚未就绪。');
+      const task=owned(binding.task);
+      res.json({task:task.id,cwd:taskCwd(task),branch:task.work_branch || null});
+    }catch(error:any){res.status(409).json({error:error.message});}
   });
   app.get('/api/collaboration-runtime/history/:id',async(req,res)=>{
     try {
