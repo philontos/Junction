@@ -26,7 +26,7 @@
     "build": "node deploy/build.mjs",
     "release": "node deploy/release.mjs",
     "release:cloud": "node deploy/release-to-cloud.mjs",
-    "test:node-upgrade": "node --import tsx --test apps/workbench/server/cloud/release.test.ts apps/workbench/server/cloud/release-manager.test.ts apps/workbench/server/cloud/node-service.test.ts apps/workbench/server/cloud/web-upgrade.test.ts apps/workbench/server/cloud/upgrade.test.ts deploy/publish-release.test.mjs deploy/cloud-release.test.mjs apps/workbench/web/cloud/release-view.test.mjs apps/workbench/web/cloud/install-progress.test.mjs apps/workbench/server/cloud/installer.test.ts",
+    "test:node-upgrade": "node --import tsx --test apps/workbench/server/cloud/release.test.ts apps/workbench/server/cloud/release-manager.test.ts apps/workbench/server/cloud/node-service.test.ts apps/workbench/server/cloud/web-upgrade.test.ts apps/workbench/server/cloud/upgrade.test.ts deploy/publish-release.test.mjs deploy/cloud-release.test.mjs deploy/postinstall.test.mjs apps/workbench/web/cloud/release-view.test.mjs apps/workbench/web/cloud/install-progress.test.mjs apps/workbench/server/cloud/installer.test.ts",
     "test:upgrade-view": "node --import tsx apps/workbench/scripts/interaction-check/node-upgrade.mjs",
     "postinstall": "node deploy/postinstall.mjs",
     "test:interaction": "node --import tsx apps/workbench/scripts/interaction-check/integration.mjs",
