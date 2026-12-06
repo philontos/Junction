@@ -186,7 +186,7 @@ test('real relay Duplex carries catalog and approved delivery without socket-onl
   const file=path.join(dir,'fixture.token');fs.writeFileSync(file,'fixture');
   const login=gateway.store.activate(gateway.store.activation('alice',file),'fixture-password-123');
   const device=gateway.store.enroll(gateway.store.pair('alice'),'realrelay','Mac');
-  const calls:any[]=[],backend=express();backend.use(express.json());
+  const calls:any[]=[],historyCursors:(string | undefined)[]=[],backend=express();backend.use(express.json());
   let generation='old',compatibilityReads=0,taskReads=0;
   const attachments=new CollaborationAttachments(dir),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64');
   backend.post('/api/collaboration-runtime/actors/:id/attachments',express.raw({type:'image/*'}),async(req,res)=>{res.json(await attachments.upload(req.params.id,req.headers['content-type']!,req.body));});
@@ -194,6 +194,11 @@ test('real relay Duplex carries catalog and approved delivery without socket-onl
   backend.get('/api/tasks/options',(_req,res)=>res.json({agents:[{id:'codex'}],...(generation==='current'?{collaboration_runtime:true,collaboration_images:true}:{})}));backend.get('/api/tasks',(_req,res)=>{taskReads++;res.json([]);});
   backend.get('/api/collaboration',(_req,res)=>{compatibilityReads++;if(generation==='old')res.status(404).type('html').send('<p>Not found</p>');else res.json({rooms:[],devices:[]});});
   backend.post('/api/collaboration-runtime/send',(req,res)=>{if(generation==='old'){res.sendStatus(404);return;}calls.push(req.body);res.json({task:42,state:'delivered'});});
+  backend.get('/api/collaboration-runtime/history/:id',(req,res)=>{
+    if(req.query.cursor===''){res.status(409).json({error:'invalid cursor: '});return;}
+    historyCursors.push(req.query.cursor as string | undefined);
+    res.json({items:[{id:req.query.cursor?'older':'recent',kind:'assistant',text:'Fixture history'}],cursor:null});
+  });
   const server=http.createServer(backend);server.listen(0,'127.0.0.1');await once(server,'listening');
   const tunnel=startNodeTunnel(base,device.device_token,(server.address() as any).port);
   t.after(()=>{tunnel.close();gateway.close();server.closeAllConnections();server.close();fs.rmSync(dir,{recursive:true,force:true});});
@@ -213,6 +218,16 @@ test('real relay Duplex carries catalog and approved delivery without socket-onl
   assert.equal((await request('/messages',{id:'relay-send',room:room.id,target:actor.actor.id,text:'Fixture only'})).status,200);
   for(let i=0;i<200 && store.request('relay-send')?.state!=='delivered';i++)await new Promise(r=>setTimeout(r,10));
   assert.equal(store.request('relay-send')?.state,'delivered');assert.equal(calls.length,1);assert.equal(store.actor(actor.actor.id)?.task,42);
+  for(const query of ['', '?cursor=']) {
+    const history=await request('/actors/'+actor.actor.id+'/history'+query);
+    assert.equal(history.status,200,'first-page requests must not forward an empty native cursor');
+    assert.equal((await history.json() as any).items[0].id,'recent');
+  }
+  const opaque='native:cursor/+== %';
+  const older=await request('/actors/'+actor.actor.id+'/history?cursor='+encodeURIComponent(opaque));
+  assert.equal(older.status,200);assert.equal((await older.json() as any).items[0].id,'older');
+  assert.deepEqual(historyCursors,[undefined,undefined,opaque],'pagination tokens are opaque and roundtrip unchanged');
+  assert.equal(calls.length,1,'reading and retrying history never repeats delivery');
   assert.equal(taskReads,0,'the tool picker does not enumerate task contexts');
   const uploaded=await fetch(base+'/hub/collaboration/actors/'+actor.actor.id+'/attachments',{method:'POST',headers:{Cookie:'sw_session='+login.token,Origin:'http://localhost','content-type':'image/png'},body:png});
   assert.equal(uploaded.status,200);const image=(await uploaded.json() as any).attachment;

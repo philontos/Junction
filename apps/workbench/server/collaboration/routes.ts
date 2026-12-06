@@ -116,7 +116,8 @@ export function registerCollaborationRoutes(app:Express) {
         res.json({terminal:true,text,items:[],cursor:null});return;
       }
       const session=await ownedAgentSession(task);
-      res.json({...await session.history(typeof req.query.cursor==='string'?req.query.cursor:undefined),snapshot:session.snapshot()});
+      const cursor=typeof req.query.cursor==='string' && req.query.cursor!==''?req.query.cursor:undefined;
+      res.json({...await session.history(cursor),snapshot:session.snapshot()});
     }catch(error:any){res.status(409).json({error:error.message});}
   });
   app.post('/api/collaboration-runtime/operation',async(req,res)=>{
