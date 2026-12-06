@@ -31,7 +31,10 @@ nodeApp.post('/api/collaboration-runtime/send',async(req,res)=>{
   rows.push({id:req.body.id+'-user',kind:'user',text:req.body.text,images:(req.body.images || []).map(()=>({}))},{id:req.body.id+'-reply',kind:'assistant',text:'已按当前任务原则处理：'+req.body.text});histories.set(task,rows);
   res.json({task,state:'delivered'});
 });
-nodeApp.get('/api/collaboration-runtime/history/:id',(req,res)=>res.json({items:histories.get(Number(req.params.id)) || [],cursor:null,snapshot:{state:{status:'idle'},interactions:[],models:[]}}));
+nodeApp.get('/api/collaboration-runtime/history/:id',(req,res)=>{
+  if(req.query.cursor===''){res.status(409).json({error:'invalid cursor: '});return;}
+  res.json({items:histories.get(Number(req.params.id)) || [],cursor:null,snapshot:{state:{status:'idle'},interactions:[],models:[]}});
+});
 nodeApp.post('/api/collaboration-runtime/operation',(req,res)=>{operations.push(req.body);res.json({id:req.body.args.commandId,state:'delivered'});});
 nodeApp.get('/api/tasks/:id/agent-image',(req,res)=>{imageReads.push(Number(req.params.id));res.type('png').send(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64'));});
 const node=http.createServer(nodeApp);await new Promise(r=>node.listen(0,'127.0.0.1',r));

@@ -133,7 +133,10 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
     const actor=store.actor(req.params.id);
     if(!actor || actor.owner!==owner) throw new CloudError(404,'只能读取自己的原生会话。');
     if(!actor.task) return {items:[],cursor:null};
-    return node(actor.device,owner,`/api/collaboration-runtime/history/${actor.task}?cursor=${encodeURIComponent(String(req.query.cursor || ''))}`);
+    // A first page has no cursor. An empty string is an invalid native token,
+    // not another spelling of the first page (including on older nodes).
+    const cursor=typeof req.query.cursor==='string'?req.query.cursor:'';
+    return node(actor.device,owner,`/api/collaboration-runtime/history/${actor.task}${cursor?'?cursor='+encodeURIComponent(cursor):''}`);
   }));
   const attachmentProxy=async(req:Request,res:express.Response)=>{
     try {
