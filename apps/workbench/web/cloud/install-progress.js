@@ -15,14 +15,14 @@ const issues = {
   unknown:'请查看本机终端的错误提示。再次执行命令会保留已完成的步骤。',
 };
 const automaticIssues = {
-  network:'连接暂时中断。检查设备网络后点击「重试一键升级」，已下载的内容会保留。',
-  download:'下载未完成。点击「重试一键升级」可继续下载，并重新校验安装包。',
-  integrity:'安装包校验未通过。点击「重试一键升级」重新下载；未通过校验的文件不会执行。',
-  dependencies:'组件验证未通过。可重试一键升级，或选择「终端升级」查看并处理具体问题。',
+  network:'连接暂时中断。检查设备网络后选择「终端升级」，已下载的内容会保留。',
+  download:'下载未完成。选择「终端升级」可继续下载，并重新校验安装包。',
+  integrity:'安装包校验未通过。选择「终端升级」重新下载；未通过校验的文件不会执行。',
+  dependencies:'组件验证未通过。选择「终端升级」查看并处理具体问题。',
   binding:'暂时无法确认设备绑定。检查设备网络后重试；原账号与任务保持不变。',
-  service:'节点尚未完成上线验证。可重试一键升级，或选择「终端升级」查看具体提示。',
+  service:'节点尚未完成上线验证。选择「终端升级」查看具体提示。',
   rolled_back:'新版本未通过上线验证，已恢复原节点。任务和数据保留，可重试或选择「终端升级」。',
-  interrupted:'升级已中断。点击「重试一键升级」即可继续，已完成的下载会保留。',
+  interrupted:'升级已中断。选择「终端升级」即可继续，已完成的下载会保留。',
 };
 export function installationView(record, now = Date.now()) {
   const index=Math.max(0,steps.indexOf(record.step));
@@ -34,7 +34,7 @@ export function installationView(record, now = Date.now()) {
   if(record.issue==='account_changed')return {title:record.online?'账号已切换 · 设备在线':'账号已切换 · 等待设备上线',detail:'已复用原有节点，任务、工作目录和工具均保留。之前共享的 Context 仍属于原账号。',tone:record.online?'online':'waiting',progress:6,retry:false,complete};
   if(complete)return {title:`${action}完成 · 设备在线`,detail:upgrade ? '新版本已验证上线，新建任务使用新版本。正在运行的 Agent 会话继续使用原版本；停止后恢复即可接入新版本。' : '本机服务和云端连接均已验证，可以开始工作。',tone:'online',progress:6,retry:false,complete:true};
   if(record.issue==='account_kept')return {title:'已保留原账号绑定',detail:'可登录原账号继续使用这台设备。当前账号下的其他设备也可直接进入。',tone:'waiting',progress:index,retry:false,complete:false};
-  if(record.expires<=now)return {title:automatic?'升级请求已过期':`${action}命令已过期`,detail:automatic?'点击「重试一键升级」即可继续，已完成的下载和安装会保留。':'重新生成命令即可继续，本机已完成的下载和安装会保留。',tone:'failed',progress:index,retry:true,complete:false};
+  if(record.expires<=now)return {title:automatic?'升级请求已过期':`${action}命令已过期`,detail:automatic?'重新生成命令即可继续，已完成的下载和安装会保留。':'重新生成命令即可继续，本机已完成的下载和安装会保留。',tone:'failed',progress:index,retry:true,complete:false};
   if(record.issue==='account'){
     const conflict=record.account_conflict;
     return {title:conflict?`${conflict.device_name} 已绑定 ${conflict.from_username}`:'设备绑定需要重新确认',detail:conflict?`可保留原绑定，或切换到 ${conflict.to_username}。切换后原账号无法再访问此设备；本机任务和文件保留，已共享 Context 的归属不变。`:'绑定信息已变化，请重新生成并执行安装命令。',tone:'waiting',progress:index,retry:!conflict,complete:false};
@@ -49,7 +49,7 @@ export function installationView(record, now = Date.now()) {
   if(automatic){
     const manual=failed && ['tools','permission','unsupported'].includes(record.issue);
     const detail=manual ? '需要在本机完成工具安装或授权。点击「终端升级」，执行命令后网页会自动检测结果。'
-      : failed ? automaticIssues[record.issue] || '升级未完成。可重试一键升级，或选择「终端升级」查看具体提示。'
+      : failed ? automaticIssues[record.issue] || '升级未完成。选择「终端升级」查看具体提示。'
       : record.step==='start' ? '正在切换版本并验证云端连接，页面可能短暂重连。现有任务会保留。'
       : stale ? '下载或安装依赖可能需要几分钟，可点击「检查进度」。升级仍在设备后台执行。'
       : '正在设备后台执行，可继续使用现有任务。关闭或刷新此页面后也能继续查看进度。';

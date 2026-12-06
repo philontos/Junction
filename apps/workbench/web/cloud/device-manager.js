@@ -50,7 +50,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
   let installationId = '', lastDevices = '', refreshing = false, navigating = false;
   let retryDiscovery = false, decidingBinding = '';
   let setupDevice = null;
-  let setupAutomatic=false, dispatchUncertain=false, dispatchRejected='', knownDevices=[];
+  let setupAutomatic=false, knownDevices=[];
   let startingInstallation = false;
   let versionsDevice = null, versionsRequest = 0, deletingVersion = false, selectedVersion = null;
   let versionItems=[], cleanupJob=null, cleanupTimer=0, cleanupSupported=false;
@@ -70,8 +70,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
   }
   function error(message = '') { $('device-manager-error').textContent = message; $('device-manager-error').hidden = !message; }
   function renderInstallation(record) {
-    record={...record,automatic:setupAutomatic,dispatch_uncertain:dispatchUncertain};
-    if(dispatchRejected && record.status==='pending')record={...record,status:'failed',issue:'service'};
+    record={...record,automatic:setupAutomatic};
     const view=installationView(record);
     const upgrade = !!record.target?.device_id;
     setupDevice = upgrade ? { ...knownDevices.find(d=>d.id===record.target.device_id), id:record.target.device_id, name:record.device_name || '指定设备' } : null;
@@ -79,7 +78,6 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     $('setup-status').textContent=view.title;
     $('setup-status').previousElementSibling.className='dot '+view.tone;
     $('setup-detail').textContent=view.detail;
-    if(dispatchRejected && record.status==='failed'){$('setup-status').textContent='升级尚未启动';$('setup-detail').textContent=dispatchRejected;}
     $('setup-progress').hidden=record.status==='pending' || record.issue.startsWith('account');
     $('setup-progress').value=view.progress;
     $('command').parentElement.hidden=setupAutomatic || !$('command').textContent;
@@ -101,7 +99,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     $('keep-binding').textContent=decidingBinding==='keep-account'?'正在保留…':'保留原账号';
     $('switch-binding').textContent=decidingBinding==='rebind'?'正在切换…':conflict?`切换到 ${conflict.to_username}`:'切换到当前账号';
     $('keep-binding').disabled=$('switch-binding').disabled=!!decidingBinding;
-    $('retry-install').textContent=setupAutomatic?'重试一键升级':'重新生成命令';
+    $('retry-install').textContent='重新生成命令';
     $('retry-install').hidden=conflict || record.issue==='account_kept' || !(view.retry || (!setupAutomatic && !$('command').textContent && !view.complete));
     $('check-install').hidden=!setupAutomatic || view.complete;
     $('manual-upgrade').hidden=!setupAutomatic || view.complete;
@@ -144,7 +142,6 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
         }catch{}
       }
       if(installationId!==id)return;
-      if(installation.status!=='pending'){if(dispatchUncertain)error();dispatchRejected='';dispatchUncertain=false;}
       renderInstallation(installation);
       openInstalledWorkspace(installation,items);
     }
@@ -178,7 +175,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
       card.querySelector('.device-version').textContent = version.text;
       const update = card.querySelector('.device-update');
       update.textContent = d.id===busy?'升级中…':version.action; update.disabled = !version.available || d.id===busy;
-      update.onclick = () => startInstallation(d,!!d.online && !!d.automatic_upgrade);
+      update.onclick = () => startInstallation(d);
       if (d.release_management && d.online) {
         const manage = document.createElement('button'); manage.type='button'; manage.className='text manage-versions'; manage.textContent='本地版本';
         manage.onclick = () => {
@@ -206,41 +203,34 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     reconcileChildren($('devices'), cards);
     } finally { refreshing=false; }
   }
-  async function upgradeApi(id,code) {
-    const response=await fetch('/nodes/'+encodeURIComponent(id)+'/api/system/upgrade',{signal:AbortSignal.timeout(20000),
-      ...(code===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})})});
-    const result=await response.json();if(!response.ok){const failure=Error(result.error || '设备暂时无法启动升级，请稍后重试或选择终端升级。');failure.rejected=true;throw failure;}return result;
+  // Continue observing upgrades started by older pages without starting new
+  // background installs. New actions always hand a pinned command to the owner.
+  async function upgradeApi(id) {
+    const response=await fetch('/nodes/'+encodeURIComponent(id)+'/api/system/upgrade',{signal:AbortSignal.timeout(20000)});
+    const result=await response.json();if(!response.ok)throw Error(result.error || '暂时无法读取设备升级状态。');return result;
   }
-  async function startInstallation(device = null,automatic=false) {
+  async function startInstallation(device = null) {
     if (startingInstallation) return;
     startingInstallation = true;
-    error(); dispatchUncertain=false;dispatchRejected='';$('install').disabled = true;
+    error(); $('install').disabled = true;
     try {
       const { code, origin, installation_id } = await api('pairings', device ? { device_id:device.id } : {});
-      rememberInstallation(installation_id,automatic);
+      rememberInstallation(installation_id,false);
       // Only the non-secret status ID is kept across reloads. The one-use code
       // is claimed by the installer within ten minutes, never stored in the web.
       $('command').textContent = `curl -fsS '${origin}/install.sh' | bash -s -- '${code}'`;
       $('command').parentElement.hidden = false; $('setup-help').hidden = false; $('setup').hidden = false;
       renderInstallation(await api('installations/'+installationId));
       $('setup').scrollIntoView({ block:'nearest', behavior:'instant' });
-      if(automatic){
-        try {
-          const accepted=await upgradeApi(device.id,code);
-          if(accepted.installation_id!==installationId)$('command').textContent='';
-          rememberInstallation(accepted.installation_id,true);
-        }catch(e){dispatchUncertain=!e.rejected;dispatchRejected=e.rejected?e.message:'';error(e.rejected?e.message:'尚未确认升级结果。正在检查进度，请勿重复提交；也可使用终端升级。');}
-        await refresh();
-      }
     } catch (e) { error(e.message); } finally { $('install').disabled = false; startingInstallation = false; }
   }
   $('install').onclick = () => startInstallation();
-  $('retry-install').onclick = () => startInstallation(setupDevice,setupAutomatic && !!setupDevice?.online && !!setupDevice?.automatic_upgrade);
+  $('retry-install').onclick = () => startInstallation(setupDevice);
   $('check-install').onclick=async()=>{ $('check-install').disabled=true;try{await refresh();}catch(e){error(e.message);}finally{$('check-install').disabled=false;} };
   $('manual-upgrade').onclick=async()=>{
     if(startingInstallation)return;
-    if(!$('command').textContent){await startInstallation(setupDevice,false);return;}
-    rememberInstallation(installationId,false);dispatchUncertain=false;dispatchRejected='';error();
+    if(!$('command').textContent){await startInstallation(setupDevice);return;}
+    rememberInstallation(installationId,false);error();
     try{renderInstallation(await api('installations/'+installationId));$('command').parentElement.hidden=false;$('command').scrollIntoView({block:'nearest',behavior:'instant'});}catch(e){error(e.message);}
   };
   $('check-release').onclick = async () => {
