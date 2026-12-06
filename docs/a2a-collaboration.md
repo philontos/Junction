@@ -106,6 +106,13 @@ their terminal input/output fallback. Shell receives the exact approved command,
 not an Agent prompt. New Shell sessions use the device's default directory;
 attach an existing Shell session to retain its recorded working directory.
 
+Cloud workspaces access `/hub/collaboration` directly, so creating and reading a
+space does not depend on the currently selected device's backend version.
+Nodes advertise `collaboration_runtime` in task options. The first collaboration
+release is also recognized through its read-only proxy; older nodes show an
+upgrade action and cannot acquire a new participant until their runtime supports
+collaboration. Compare release revisions, not just the shared package version.
+
 The first UI provides a shared collaboration record plus per-owner native
 session views. It never exposes another owner's private native transcript merely
 because they joined the space. `/status`, `/model`, `/stop`, approvals and
