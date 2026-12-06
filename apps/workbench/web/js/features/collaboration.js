@@ -5,7 +5,7 @@ import { createTranscriptView } from './transcript-view.js';
 import { statusContent } from './agent-status.js';
 import { openTaskSurface } from './terminal.js';
 import { state } from '../core/state.js';
-import { registerTaskSurface, refreshTaskSurface } from './task-view.js';
+import { registerTaskSurface, refreshTaskSurface, setTaskSurfaceScope } from './task-view.js';
 
 // Shared spaces belong to the cloud. A workspace can be showing a node whose
 // backend predates collaboration; never route cloud operations through it.
@@ -51,10 +51,10 @@ export async function createSpace(title,description,environment) {
 }
 function openSpace(id) { const room=directory.rooms.find(r=>r.id===id);state.selectedTaskId='space:'+id;openTaskSurface('space:'+id,room?.title || '任务空间'); }
 function create(id) {
-  const root=element('section','co-space'),header=element('div','co-header'),tabs=element('div','co-tabs'),notice=element('div','co-notice'),forms=element('div','ag-forms'),viewport=element('div','read-session ag-scroll');
-  const s={id,root,header,tabs,notice,forms,viewport,data:null,target:null,viewing:null,locked:false,references:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:'',pending:false};
+  const root=element('section','co-space'),header=element('div','co-header'),notice=element('div','co-notice'),forms=element('div','ag-forms'),viewport=element('div','read-session ag-scroll');
+  const s={id,root,header,notice,forms,viewport,data:null,target:null,viewing:undefined,locked:false,references:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:'',pending:false};
   const scroll=element('div','ag-scroll-wrap'),jump=button('↓',()=>s.view.latest(),'ag-jump');jump.title='回到最新';jump.hidden=true;
-  scroll.append(viewport,jump);root.append(header,tabs,notice,scroll,forms);root.hidden=true;mount.append(root);
+  scroll.append(viewport,jump);root.append(header,notice,scroll,forms);root.hidden=true;mount.append(root);
   s.view=createTranscriptView(viewport,row=>{
     if(row.shared) return sharedRow(s,row);
     const actor=actorFor(s,s.viewing),node=renderAgentRow({id:actor?.task,target:{agent:identity(actor)},
@@ -69,14 +69,16 @@ function create(id) {
 }
 function viewActor(s,id) {
   if(s.viewing===id)return;
-  s.viewing=id;s.runtime=null;s.snapshot=null;s.error='';s.forms.replaceChildren();s.formNodes.clear();
+  s.viewing=id;s.runtime=null;s.snapshot=null;s.error='';s.sendError='';s.forms.replaceChildren();s.formNodes.clear();
   s.view.update([],true);s.view.latest();
 }
 function sharedRow(s,row) {
   const r=row.request,target=actorFor(s,r.target),source=r.source?actorFor(s,r.source):null;
   const node=element('article','rd-row ag-row co-message');node.dataset.agent=source?.agent || 'user';
   node.append(element('div','rd-role',`${source?identity(source):r.sender===directory.owner?'你':'协作成员'} → ${target?identity(target):r.target}`));
-  const content=renderAgentRow({target:{agent:''},showRole:false,channel:{commands:new Map()}},{id:r.id,kind:'assistant',text:r.text});node.append(content);
+  const attached=JSON.parse(r.images || '[]'), images=target?.owner===directory.owner?attached:[];
+  const content=renderAgentRow({target:{agent:''},showRole:false,channel:{commands:new Map()},imageUrl:query=>nodePath(`${url}/actors/${r.target}/attachments/${images[Number(query.get('index'))]}`)},{id:r.id,kind:'assistant',text:r.text,images:images.map(()=>({}))});node.append(content);
+  if(attached.length && !images.length)node.append(element('span','rd-delivery',`${attached.length} 张图片 · 仅所有者可见`));
   const footer=element('div','co-message-footer');footer.append(element('span','rd-delivery',`${r.action==='receive'?'接收资料':'请求执行'} · ${stateLabel(r.state)}`));
   if(r.error) footer.append(element('span','rd-delivery',r.error));
   if(r.state==='auth-required' && target?.owner===directory.owner) {
@@ -88,25 +90,23 @@ function sharedRow(s,row) {
   node.append(footer);return node;
 }
 function paintHeader(s) {
-  const receiver=actorFor(s),headerKey=JSON.stringify([receiver,s.viewing,s.locked]);
+  const receiver=actorFor(s), approvals=s.data?.requests.filter(r=>r.state==='auth-required' && actorFor(s,r.target)?.owner===directory.owner).length || 0;
+  const headerKey=JSON.stringify([receiver,s.viewing,s.locked,approvals]);
   if(s.headerKey!==headerKey) {
-  s.headerKey=headerKey;
-  const info=button(receiver?'@ '+identity(receiver):'@ 选择 Agent',()=>chooseRecipient(s),'co-recipient');
-  info.dataset.agent=receiver?.agent || '';info.title=receiver?`${receiver.description || ''} · ${receiver.id}`:'选择设备与 Agent';
-  s.header.replaceChildren(info,...(s.locked?[button('更换',()=>{s.locked=false;chooseRecipient(s);})]:[]),button('管理',()=>manage(s),'co-manage'));
+    s.headerKey=headerKey;
+    const info=button(receiver?'@ '+identity(receiver):'@ 选择 Agent',()=>{s.locked=false;chooseRecipient(s);},'co-recipient');
+    info.dataset.agent=receiver?.agent || '';info.title=receiver?.description || '选择设备与 Agent';
+    const records=button((s.viewing?'协作记录':'返回对话')+(approvals?` · ${approvals} 待审批`:''),()=>{
+      viewActor(s,s.viewing?null:receiver?.owner===directory.owner?receiver.id:null);paint(s);void loadHistory(s);
+    },'co-records');
+    s.header.replaceChildren(info,records,button('管理',()=>manage(s),'co-manage'));
   }
-  const approvals=s.data?.requests.filter(r=>r.state==='auth-required' && actorFor(s,r.target)?.owner===directory.owner).length || 0;
-  const tabsKey=JSON.stringify([s.data?.participants,s.viewing,approvals]);
-  if(s.tabsKey!==tabsKey) {
-  s.tabsKey=tabsKey;
-  s.tabs.replaceChildren(button('协作记录'+(approvals?` · ${approvals} 待审批`:''),()=>{viewActor(s,null);paint(s);},s.viewing?'co-tab':'co-tab active'));
-  for(const p of s.data?.participants || []) {
-    const tab=button(identity(p),()=>{viewActor(s,p.owner===directory.owner?p.id:null);paint(s);void loadHistory(s);},'co-tab'+(s.viewing===p.id?' active':''));
-    tab.dataset.agent=p.agent;tab.title=`${p.description || '尚未填写分工'} · ${p.task?'#'+p.task:'未启动'}`;s.tabs.append(tab);
-  }
-  }
-  s.notice.textContent=s.error || (!s.data?.participants.length?'任务空间已就绪。输入 @ 选择设备上的 Agent 后开始；不带 @ 会继续当前会话。':s.viewing?`${actorFor(s,s.viewing)?.description || '当前会话'} · ${actorFor(s,s.viewing)?.task?'原生会话':s.data.requests.some(r=>r.target===s.viewing && ['ready','dispatching'].includes(r.state))?'正在准备工作环境…':'等待第一条消息启动'}`:'共享指令、交接资料和授权回执。原生会话仅对所有者可见。');
+  const actor=actorFor(s,s.viewing);
+  const last=s.data?.requests.filter(r=>r.target===s.viewing).at(-1),delivery=last && last.state!=='delivered'?`${stateLabel(last.state)}${last.error?' · '+last.error:''}`:'';
+  s.notice.textContent=s.sendError || s.error || delivery || (!s.data?.participants.length?'任务空间已就绪。输入 @ 选择设备上的 Agent 后开始；不带 @ 会继续当前会话。':s.viewing?actor?.task?actor.description || '':'发送第一条消息后开始工作。':'指令、交接与授权记录；返回对话可继续与当前 Agent 工作。');
+  s.notice.hidden=!s.notice.textContent;
 }
+
 function paint(s) {
   if(active!==s)return;
   paintHeader(s);
@@ -124,6 +124,8 @@ async function refresh(s,older=false) {
     if(older || s.sharedCursor===undefined)s.sharedCursor=page.cursor;
     s.data={...page,requests:[...s.records.values()].sort((a,b)=>a.sequence-b.sequence)};
     if(!s.target)s.target=s.data.current;
+    if(s.viewing===undefined)viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);
+    setTaskSurfaceScope('space:'+s.id,s.target || '');
     paint(s);
   }catch(e){s.error=e.message;paint(s);}finally{s.refreshing=false;}
 }
@@ -174,16 +176,18 @@ async function loadHistory(s,older=false) {
 function choose(s,p) {
   const field=$('ti-field'),match=/(?:^|\s)@[^\s@]*$/.exec(field.value.slice(0,field.selectionStart));
   const start=match?field.selectionStart-match[0].length+(match[0].startsWith(' ')?1:0):field.selectionStart;
-  if(!s.locked){s.target=p.id;s.locked=true;viewActor(s,p.owner===directory.owner?p.id:null);field.setRangeText('',start,field.selectionStart,'end');}
+  if(!s.locked){s.target=p.id;s.locked=true;setTaskSurfaceScope('space:'+s.id,p.id);viewActor(s,p.owner===directory.owner?p.id:null);field.setRangeText('',start,field.selectionStart,'end');}
   else {s.references.push(p.id);field.setRangeText(`@${identity(p)} `,start,field.selectionStart,'end');}
   picker.hidden=true;field.dispatchEvent(new Event('input'));field.focus({preventScroll:true});paint(s);void loadHistory(s);
 }
 function chooseRecipient(s,query='') {
   picker.replaceChildren();picker.hidden=false;
   picker.append(element('div','co-picker-title',s.locked?'添加引用（接收方保持锁定）':'选择接收方'));
-  for(const p of s.data?.participants || [])if((identity(p)+' '+p.description).toLowerCase().includes(query.toLowerCase())) {
+  const tools=new Map();
+  for(const p of s.data?.participants || []){const key=p.device+':'+p.agent;if(!tools.has(key) || p.id===s.target)tools.set(key,p);}
+  for(const p of tools.values())if((identity(p)+' '+p.description).toLowerCase().includes(query.toLowerCase())) {
     const option=button('',()=>choose(s,p),'co-choice');option.dataset.agent=p.agent;
-    option.append(element('strong','',identity(p)),element('span','muted',`${p.description || '未指定分工'} · ${p.task?'#'+p.task:'新会话'} · ${p.id.slice(0,8)}`));picker.append(option);
+    option.append(element('strong','',identity(p)),element('span','muted',p.description || '在当前任务中工作'));picker.append(option);
   }
   picker.append(button('＋ 添加设备上的 Agent',()=>addActor(s),'co-choice'));
 }
@@ -195,9 +199,11 @@ function chooseCommand(query) {
   if(!picker.childElementCount)picker.hidden=true;
 }
 async function addActor(s) {
-  picker.hidden=true;const d=dialog('添加 Agent'),device=element('select'),catalog=element('div'),description=element('input'),note=element('p','hint');
+  picker.hidden=true;const d=dialog('选择 Agent 工具'),device=element('select'),catalog=element('div'),description=element('input'),note=element('p','hint');
   description.placeholder='在当前任务里做什么（可选）';
   for(const value of directory.devices){const option=element('option','',value.name+(value.online?'':' · 离线'));option.value=value.id;device.append(option);}
+  const preferred=actorFor(s)?.device || s.data?.room.environment.device;
+  if(directory.devices.some(d=>d.id===preferred))device.value=preferred;
   d.box.append(device,description,note,catalog);
   async function load(){catalog.replaceChildren(element('p','hint','正在读取设备…'));try {
     const data=await call('/devices/'+device.value+'/catalog');catalog.replaceChildren();
@@ -206,11 +212,11 @@ async function addActor(s) {
       const link=element('a','btn','设备管理');link.href=cloudOrigin+'/devices';link.target='_blank';link.rel='noopener';
       catalog.append(link,button('重新检查',load));return;
     }
-    const candidates=[...(data.options.agents || []).map(a=>({agent:a.id,name:a.name})),{agent:'shell',name:'Shell'},...data.tasks.filter(t=>t.status==='running' || t.runtime?.state==='running').map(t=>({agent:t.kind==='local'?'shell':t.agent,task:t.id,name:`${labels[t.agent] || 'Shell'} · #${t.id} ${t.title}`}))];
-    for(const item of candidates)catalog.append(button(item.task?'接入 '+item.name:'新建 '+item.name,async()=>{
-      try{const p=await call('/rooms/'+s.id+'/actors',{device:device.value,agent:item.agent,task:item.task,description:description.value});d.close();await refresh(s);choose(s,p);}catch(e){note.textContent=e.message;}
+    const candidates=[...new Map((data.options.agents || []).map(a=>[a.id,a])).values()];
+    for(const item of candidates)catalog.append(button(item.name,async()=>{
+      try{const p=await call('/rooms/'+s.id+'/actors',{device:device.value,agent:item.id,description:description.value});d.close();await refresh(s);choose(s,p);}catch(e){note.textContent=e.message;}
     },'co-choice'));
-    note.textContent='添加后不会启动。首次发送才执行；已有会话继续使用自己的工作目录。';
+    note.textContent='每台设备的每种工具只列一次。发送后在当前任务中工作；再次选择会继续已有上下文。';
   }catch(e){catalog.replaceChildren(button('重试',load));note.textContent=e.message;}}
   device.onchange=load;void load();
 }
@@ -237,31 +243,41 @@ function manage(s) {
   }
   if(s.data.room.owner===directory.owner)d.box.append(button('生成一次性加入代码',async()=>{const result=await call('/rooms/'+s.id+'/invite',{});const code=element('input');code.value=result.token;code.readOnly=true;d.box.append(element('p','hint','24 小时有效，仅允许加入共享记录，不授予执行权限。'),code);code.select();}));
 }
-async function submit(s,text) {
+async function submit(s,text,attachments=[]) {
   if(s.pending)return false;
   picker.hidden=true;
-  if(text.startsWith('/')) {
+  if(text.startsWith('/') && !attachments.length) {
     if(text.trim()==='/help'){const d=dialog('指令');d.box.append(element('p','','@ 选择接收方；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
     if(text.trim()==='/stop'){await command(s,'interrupt');return true;}
     if(text.trim()==='/status'){const d=dialog('会话状态');d.box.append(statusContent(await readOperation(s,'status')));return true;}
     if(text.trim()==='/model') {
       const page=await call('/actors/'+s.target+'/history'),d=dialog('模型');
       const models=page.snapshot?.models || [];
-      if(!models.length)d.box.append(element('p','hint','此会话尚未提供模型列表，可在原会话中设置。'));
+      if(!models.length)d.box.append(element('p','hint',page.snapshot?.modelsError || '模型列表尚未就绪，请稍后重试。'));
       for(const m of models)d.box.append(button(m.name || m.id,async()=>{await command(s,'model',{model:m.id});d.close();}));return true;
     }
     throw new Error('此指令尚未在协作空间接入，输入 /help 查看可用指令。');
   }
   if(!s.target){chooseRecipient(s);throw new Error('先 @ 选择一个 Agent。');}
-  s.pending=true;s.error='';
+  if(attachments.some(image=>!image || image.actor!==s.target))throw new Error('图片接收方已变更，请等待重新上传完成。');
+  const images=attachments.map(image=>image.name);
+  s.pending=true;s.error='';s.sendError='';viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);paint(s);
   try {
-    const request={id:crypto.randomUUID(),room:s.id,target:s.target,text,action:'execute',references:[...new Set(s.references)]};
+    const request={id:crypto.randomUUID(),room:s.id,target:s.target,text,images,action:'execute',references:[...new Set(s.references)]};
     // Retain the same ID if the HTTP response is lost. Server idempotency rejects
     // changed content under that ID and never repeats accepted native input.
-    const fingerprint=JSON.stringify([request.room,request.target,text,request.references]);
+    const fingerprint=JSON.stringify([request.room,request.target,text,images,request.references]);
     if(s.retry?.fingerprint===fingerprint)request.id=s.retry.id;else s.retry={id:request.id,fingerprint};
-    await call('/messages',request);s.retry=null;s.locked=false;s.references=[];s.view.latest();await refresh(s);return true;
-  }finally{s.pending=false;refreshTaskSurface();}
+    await call('/messages',request);s.retry=null;s.locked=false;s.references=[];s.view.latest();await refresh(s);void loadHistory(s);return true;
+  }catch(e){s.sendError=e.message;paint(s);throw e;}finally{s.pending=false;refreshTaskSurface();}
+}
+async function uploadImage(id,file,signal) {
+  const s=sessions.get(id.slice(6)),actor=actorFor(s);
+  if(!actor)throw new Error('先 @ 选择接收图片的 Agent。');
+  const response=await fetch(nodePath(`${url}/actors/${actor.id}/attachments`),{method:'POST',signal,headers:{'content-type':file.type},body:file});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok || !data.attachment)throw new Error(data.error || '图片上传失败，请重试。');
+  return {attachment:{actor:actor.id,name:data.attachment}};
 }
 export function initCollaboration() {
   if(!collaborationAvailable())return;
@@ -273,7 +289,7 @@ export function initCollaboration() {
     show(id){const key=id.slice(6);if(!sessions.has(key))sessions.set(key,create(key));const s=active=sessions.get(key);s.root.hidden=false;document.body.classList.add('collaboration-open');s.view.show();void refresh(s).then(()=>loadHistory(s));},
     hide(){if(active){active.root.hidden=true;active=null;}picker.hidden=true;document.body.classList.remove('collaboration-open');},
     state:()=>({connected:!!active?.data,running:active?.target===active?.viewing && active?.runtime?.status==='active',stopping:active?.pending,error:active?.error}),
-    submit:text=>submit(active,text),stop:()=>command(active,'interrupt'),
+    upload:uploadImage,submit:(text,images)=>submit(active,text,images),stop:()=>command(active,'interrupt'),
     draft(text){const before=text.slice(0,$('ti-field').selectionStart),match=/(?:^|\s)@([^\s@]*)$/.exec(before);if(match)chooseRecipient(active,match[1]);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
     key(event){
       if(picker.hidden)return false;

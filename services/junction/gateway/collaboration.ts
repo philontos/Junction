@@ -8,6 +8,7 @@ import { CollaborationStore, publicParticipant, type RequestRecord } from './col
 import { fail, proxyHttp } from '../../../packages/node-transport/proxy.js';
 import type { Principal } from '../../../packages/collaboration/permissions.js';
 import { installA2A } from './collaboration-a2a.js';
+import { attachmentName } from '../../../packages/collaboration/attachments.js';
 
 export function registerCollaboration(app: Express, accounts: CloudStore, broker: TunnelBroker, origin: string,
   authenticate: (req: Request) => string) {
@@ -67,9 +68,11 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
       let token: string | undefined;
       if(!target.task) { token=crypto.randomBytes(32).toString('base64url');store.db.prepare('UPDATE collaboration_actors SET token_hash=? WHERE id=?').run(digest(token),target.id); }
       try {
+        const images=JSON.parse(request.images);
+        if(images.length && !(await collaborationOptions(target.device,target.owner)).collaboration_images)throw new CloudError(426,'请先升级此设备，再从合作面板发送图片。');
         const result=await node(target.device,target.owner,'/api/collaboration-runtime/send',{
           id,actor:publicParticipant(target),room:{id:room.id,title:room.title,description:room.description},
-          text:request.text,source:request.source,origins:JSON.parse(request.origins),references:JSON.parse(request.references),
+          text:request.text,images,source:request.source,origins:JSON.parse(request.origins),references:JSON.parse(request.references),
           connection:token?{url:origin+'/a2a',token}:undefined,
         });
         if(result.task) store.db.prepare('UPDATE collaboration_actors SET task=? WHERE id=?').run(result.task,target.id);
@@ -94,7 +97,7 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
     return {...snapshot,participants:snapshot.participants.map(p=>({...p,deviceName:accounts.device(p.device,p.owner)?.name || '已解绑设备'}))};
   }));
   handler.post('/rooms/:id/invite',route((req,owner)=>({token:store.invite(owner,req.params.id)})));
-  handler.get('/devices/:id/catalog',route(async(req,owner)=>({options:await collaborationOptions(req.params.id,owner),tasks:await node(req.params.id,owner,'/api/tasks')})));
+  handler.get('/devices/:id/catalog',route(async(req,owner)=>({options:await collaborationOptions(req.params.id,owner),tasks:[]})));
   handler.post('/rooms/:id/actors',route(async(req,owner)=>{
     const room=store.room(owner,req.params.id), device=accounts.device(String(req.body.device),owner);
     if(!device) throw new CloudError(404,'只能添加自己设备上的 Agent。');
@@ -132,6 +135,23 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
     if(!actor.task) return {items:[],cursor:null};
     return node(actor.device,owner,`/api/collaboration-runtime/history/${actor.task}?cursor=${encodeURIComponent(String(req.query.cursor || ''))}`);
   }));
+  const attachmentProxy=async(req:Request,res:express.Response)=>{
+    try {
+      const actor=store.actor(req.params.id),owner=res.locals.owner;
+      if(!actor || actor.owner!==owner || !accounts.device(actor.device,owner))throw new CloudError(404,'只能使用自己 Agent 的图片。');
+      if(actor.agent==='shell')throw new CloudError(400,'请选择支持图片的 Agent。');
+      if(req.params.name && !attachmentName.test(req.params.name))throw new CloudError(400,'图片附件无效。');
+      if(req.method==='POST' && !/^image\/(png|jpe?g|webp|gif)(;|$)/i.test(String(req.headers['content-type'] || '')))throw new CloudError(400,'请选择 PNG、JPG、WebP 或 GIF 图片。');
+      if(Number(req.headers['content-length'])>25*1024*1024)throw new CloudError(413,'图片超过 25 MB。');
+      if(req.method==='POST' && !(await collaborationOptions(actor.device,owner)).collaboration_images)throw new CloudError(426,'请先升级此设备，再从合作面板发送图片。');
+      const stream=await broker.open(actor.device);
+      if(!accounts.device(actor.device,owner)){stream.destroy();throw new CloudError(403,'设备绑定已变更。');}
+      res.setHeader('x-content-type-options','nosniff');
+      proxyHttp(req,res,`/api/collaboration-runtime/actors/${actor.id}/attachments${req.params.name?'/'+req.params.name:''}`,stream);
+    }catch(error){fail(res,error);}
+  };
+  handler.post('/actors/:id/attachments',attachmentProxy);
+  handler.get('/actors/:id/attachments/:name',attachmentProxy);
   handler.get('/actors/:id/image',async(req,res)=>{
     try {
       const actor=store.actor(req.params.id),owner=res.locals.owner;

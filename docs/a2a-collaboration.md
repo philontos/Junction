@@ -3,9 +3,12 @@
 Junction separates a shared task space from its device-owned execution sessions.
 Creating a space stores its title, principles and environment selection in the
 cloud. It does not create a worktree or start a model. A participant identifies
-one owner, device and Agent session, with an optional description of its work.
-Selecting a participant does not execute anything; the first explicit instruction
-starts its session. Existing device sessions can also be attached.
+one owner and device/tool within a task space, with an optional description of its
+work. The native session is that tool’s context in this space, not an additional
+Agent in the picker. Selecting it again continues the same binding; other spaces
+retain independent contexts. Selecting a tool does not execute anything; the
+first explicit instruction starts its session. Previously attached sessions remain
+available, but task histories are no longer enumerated as selectable tools.
 
 ## A2A boundary
 
@@ -113,12 +116,28 @@ release is also recognized through its read-only proxy; older nodes show an
 upgrade action and cannot acquire a new participant until their runtime supports
 collaboration. Compare release revisions, not just the shared package version.
 
-The first UI provides a shared collaboration record plus per-owner native
-session views. It never exposes another owner's private native transcript merely
-because they joined the space. `/status`, `/model`, `/stop`, approvals and
-questions and existing images are available in the space; uploading new images,
-side conversations and additional native commands remain accessible through
-**Manage → Open original session**.
+The main panel follows the current recipient and uses the shared structured
+renderer for its conversation. The first `@` chooses a receiver; later mentions
+in the same message are references. Sending without a new mention continues that
+receiver. Collaboration receipts and the original native session are secondary
+views, not a required step in normal messaging. Another owner's private native
+transcript is never exposed merely because they joined the space.
+
+Images can be selected or pasted in the shared composer, including an image-only
+first message. Authenticated uploads are streamed to the receiving device and
+staged under the actor's private directory, without starting a task. Submission
+binds the immutable image references with the text and recipient. A new session
+starts empty before submitting the whole image message through the existing
+adapter; Codex and Claude receive native image inputs. Terminal adapters use their
+existing image-paste format. Changing the recipient reuploads draft files for that
+recipient; stale uploads and picker results cannot attach to the wrong actor.
+An image draft is never a grant to control a foreign agent. Image messages currently
+use the owner's own agents; other members see only an attachment count in shared
+records. File bytes remain owner-local. Nodes advertise `collaboration_images`;
+older nodes require an explicit upgrade, rather than silently dropping images.
+
+`/status`, `/model`, `/stop`, approvals and questions are available in the main
+panel. Additional provider-specific commands remain in the original session.
 Repository participants on the selected device receive an independent worktree;
 participants on another device use a managed directory unless an existing task
 is explicitly attached. Worktree contents are not implicitly synchronized.

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import type { Express } from 'express';
+import express, { type Express } from 'express';
 import { db, type Task, type Repo } from '../core/db.js';
 import { DATA_DIR,NS } from '../core/paths.js';
 import { localRunner } from '../fleet/runner.js';
@@ -16,6 +16,9 @@ import { ownedAgentSession } from '../session/agent-runtime.js';
 import { pasteSubmit,startShellSession } from '../session/tmux.js';
 import { isAgentKind } from '../session/agent.js';
 import { CollaborationRuntime } from './runtime.js';
+import { CollaborationAttachments } from './attachments.js';
+import { uploadImageIntoOwnedTask } from '../task/paste-service.js';
+import { agentAdapter } from '../session/agent.js';
 
 const owned=(id:number)=>{const task=getOwnedTask(db,id);if(!task || task.status==='cleaned')throw new Error('会话不存在或已归档。');return task;};
 async function prepare(task:Task,input:any) {
@@ -42,6 +45,7 @@ function instructions(input:any) {
 const prompt=(input:any)=>instructions(input)+'\n\n'+input.text;
 const structured=async(task:Task)=>task.kind!=='local' && !!await interactiveBinding(task.agent,DATA_DIR,task.session,taskCwd(task));
 export function registerCollaborationRoutes(app:Express) {
+  const attachments=new CollaborationAttachments(DATA_DIR);
   const runtime=new CollaborationRuntime(db,{
     prepare:async(id,input)=>prepare(owned(id),input),
     async create(input,record) {
@@ -57,16 +61,25 @@ export function registerCollaborationRoutes(app:Express) {
         const config=buildRepoTaskEnv({db,ns:NS,runner:localRunner,writeManifest:id=>{record(id);writeTaskManifestFromDb(DATA_DIR,db,id);}});
         const start=config.startSession;
         config.startSession=async(session,cwd,opening,options)=>{const task=db.prepare('SELECT * FROM tasks WHERE session=?').get(session) as Task;await prepare(task,input);return start(session,cwd,opening,{...options,workspaceInstructions:(options?.workspaceInstructions || '')+'\n\n'+instructions(input)});};
-        const result=await createRepoTask(config,repo as any,{baseBranch:env.base_branch || repo.default_branch,title:input.room.title,prompt:input.text,agent});
+        const result=await createRepoTask(config,repo as any,{baseBranch:env.base_branch || repo.default_branch,title:input.room.title,prompt:input.deferSubmit?null:input.text,agent});
+        if(result.ok && input.deferSubmit)await agentAdapter(agent).waitUntilReady?.(localRunner,result.session);
         if(!result.ok) throw new Error(result.message);return result.id;
       }
       const config=buildDirectoryEnv(db,NS,localRunner);
       config.prepare=async task=>{record(task.id);await prepare(task,input);};
-      const result=await createDirectoryTask(config,{title:input.room.title,prompt:input.text,workspaceInstructions:instructions(input),agent,cwdMode:'managed'});return result.id;
+      const result=await createDirectoryTask(config,{title:input.room.title,prompt:input.deferSubmit?null:input.text,workspaceInstructions:instructions(input),agent,cwdMode:'managed'});
+      if(input.deferSubmit)await agentAdapter(agent).waitUntilReady?.(localRunner,result.session);
+      return result.id;
     },
     async submit(id,input) {
       const task=owned(id);
-      if(!await structured(task)) {await pasteSubmit(localRunner,task.session,task.kind==='local'?input.text:prompt(input));return;}
+      const images:string[]=[], imageText:string[]=[];
+      for(const file of await attachments.read(input.actor.id,input.images)) {
+        const stored=await uploadImageIntoOwnedTask(db,localRunner,NS,id,file.mime,file.data);
+        if(!stored.ok || !stored.attachment)throw new Error('图片未能保存到任务，请重新上传。');
+        images.push(stored.attachment);imageText.push(stored.text!);
+      }
+      if(!await structured(task)) {await pasteSubmit(localRunner,task.session,[...imageText,task.kind==='local'?input.text:prompt(input)].join('\n'));return;}
       const session=await ownedAgentSession(task);
       await new Promise<void>((resolve,reject)=>{
         const timer=setTimeout(()=>{unsubscribe();reject(new Error('送达状态尚未确认，请核对会话。'));},90_000);
@@ -76,11 +89,25 @@ export function registerCollaborationRoutes(app:Express) {
         };
         const unsubscribe=session.listen(done);
         const text=input.connection?prompt(input):input.source || input.references?.length?`Junction sender: ${input.source || 'task owner'}; referenced agents: ${JSON.stringify(input.references || [])}\n\n${input.text}`:input.text;
-        done(session.execute(input.id,'submit',{text,images:[]},()=>true));
+        done(session.execute(input.id,'submit',{text,images},()=>true));
       });
     },
   });
-  app.post('/api/collaboration-runtime/send',async(req,res)=>{try{res.json(await runtime.send(req.body));}catch(error:any){res.status(400).json({error:error.message});}});
+  app.post('/api/collaboration-runtime/actors/:id/attachments',express.raw({type:'image/*',limit:'25mb'}),async(req,res)=>{
+    try{res.json(await attachments.upload(req.params.id,String(req.headers['content-type'] || ''),req.body));}
+    catch(error:any){res.status(400).json({error:error.message});}
+  });
+  app.get('/api/collaboration-runtime/actors/:id/attachments/:name',async(req,res)=>{
+    try{const [file]=await attachments.read(req.params.id,[req.params.name]);res.type(file.mime).set({'cache-control':'no-store','x-content-type-options':'nosniff'}).send(file.data);}
+    catch{res.status(404).json({error:'图片附件不可用。'});}
+  });
+  app.post('/api/collaboration-runtime/send',async(req,res)=>{
+    try {
+      if(req.body.images?.length && req.body.actor?.agent==='shell')throw new Error('Shell 不支持图片消息。');
+      await attachments.read(req.body.actor?.id,req.body.images);
+      res.json(await runtime.send(req.body));
+    }catch(error:any){res.status(400).json({error:error.message});}
+  });
   app.get('/api/collaboration-runtime/history/:id',async(req,res)=>{
     try {
       const task=owned(Number(req.params.id));
@@ -113,15 +140,15 @@ export function registerCollaborationRoutes(app:Express) {
       });res.json(result);
     }catch(error:any){res.status(409).json({error:error.message});}
   });
-  app.use('/api/collaboration',async(req,res)=>{
+  app.use('/api/collaboration',express.raw({type:'image/*',limit:'25mb'}),async(req,res)=>{
     try {
       const file=process.env.SWITCHYARD_NODE_CONFIG;
       if(!file){res.status(503).json({error:'请在已登录的云端工作台使用协作任务。'});return;}
       const config=JSON.parse(await fs.readFile(file,'utf8'));
       const url=new URL('/hub/collaboration'+req.url,config.server);
       if(url.pathname!=='/hub/collaboration' && !url.pathname.startsWith('/hub/collaboration/')){res.status(400).json({error:'协作路径无效。'});return;}
-      const response=await fetch(url,{method:req.method,headers:{Authorization:'Bearer '+config.device_token,'content-type':'application/json'},
-        body:['GET','HEAD'].includes(req.method)?undefined:JSON.stringify(req.body),signal:AbortSignal.timeout(135_000)});
+      const response=await fetch(url,{method:req.method,headers:{Authorization:'Bearer '+config.device_token,'content-type':String(req.headers['content-type'] || 'application/json')},
+        body:['GET','HEAD'].includes(req.method)?undefined:Buffer.isBuffer(req.body)?new Uint8Array(req.body).buffer:JSON.stringify(req.body),signal:AbortSignal.timeout(135_000)});
       res.status(response.status).set({'content-type':response.headers.get('content-type') || 'application/json','cache-control':'no-store','x-content-type-options':'nosniff'}).send(Buffer.from(await response.arrayBuffer()));
     }catch{res.status(503).json({error:'协作服务暂时不可用，草稿已保留。'});}
   });

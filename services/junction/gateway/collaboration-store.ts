@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { PermissionDomain, type Actor, type Action, type Principal } from '../../../packages/collaboration/permissions.js';
 import { CloudError } from './store.js';
+import { imageReferences } from '../../../packages/collaboration/attachments.js';
 
 export type Participant = Actor & { device: string; agent: string; description: string; task: number | null; token_hash: string; environment: string };
-export type RequestRecord = { id: string; room: string; sender: string; source: string | null; target: string; action: Action; text: string; references: string; origins: string; state: string; error: string | null; created: number; approved_by: string | null };
+export type RequestRecord = { id: string; room: string; sender: string; source: string | null; target: string; action: Action; text: string; images: string; references: string; origins: string; state: string; error: string | null; created: number; approved_by: string | null };
 const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 export const publicParticipant = ({ token_hash, environment, ...p }: Participant) => ({ ...p, environment: JSON.parse(environment) });
 export const boundedText = (value: unknown, max: number, optional = false) => {
@@ -21,6 +22,7 @@ export class CollaborationStore {
       CREATE TABLE IF NOT EXISTS collaboration_actors (id TEXT PRIMARY KEY,owner TEXT NOT NULL,room TEXT NOT NULL,device TEXT NOT NULL,agent TEXT NOT NULL,description TEXT NOT NULL,policy TEXT NOT NULL DEFAULT 'continuous',task INTEGER,token_hash TEXT NOT NULL,environment TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS collaboration_requests (id TEXT PRIMARY KEY,room TEXT NOT NULL,sender TEXT NOT NULL,source TEXT,target TEXT NOT NULL,action TEXT NOT NULL,text TEXT NOT NULL,references_json TEXT NOT NULL,origins TEXT NOT NULL,state TEXT NOT NULL,error TEXT,created INTEGER NOT NULL,approved_by TEXT);
       CREATE TABLE IF NOT EXISTS collaboration_current (room TEXT NOT NULL,owner TEXT NOT NULL,actor TEXT NOT NULL,PRIMARY KEY(room,owner));
+      CREATE TABLE IF NOT EXISTS collaboration_request_images (request TEXT PRIMARY KEY,images TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS collaboration_requests_room ON collaboration_requests(room,created);
       CREATE INDEX IF NOT EXISTS collaboration_actors_token ON collaboration_actors(token_hash);`);
     // Crash recovery never replays a possibly delivered execution.
@@ -67,6 +69,12 @@ export class CollaborationStore {
     this.member(owner,room);
     if (!['claude','codex','pi','kimi','shell'].includes(agent)) throw new CloudError(400,'Agent 无效。');
     const task=(environment as {task_id?:number}).task_id;
+    // A tool appears once per device in a space. Its native task is internal
+    // execution state, not another selectable agent identity.
+    if(!task) {
+      const existing=this.db.prepare('SELECT * FROM collaboration_actors WHERE room=? AND owner=? AND device=? AND agent=? ORDER BY rowid LIMIT 1').get(room,owner,device,agent) as Participant | undefined;
+      if(existing)return {actor:existing,token:''};
+    }
     if(task && (this.db.prepare('SELECT task,environment FROM collaboration_actors WHERE device=? AND owner=?').all(device,owner) as Participant[])
       .some(p=>p.task===task || JSON.parse(p.environment).task_id===task))throw new CloudError(409,'该原生会话已接入任务空间，请使用已有身份，或新建独立会话。');
     const id=crypto.randomUUID(), token=crypto.randomBytes(32).toString('base64url');
@@ -89,12 +97,15 @@ export class CollaborationStore {
     const hasMore=page.length>100;if(hasMore)page.pop();
     const current=this.db.prepare('SELECT actor FROM collaboration_current WHERE room=? AND owner=?').get(room,owner) as any;
     return {room:this.room(owner,room),participants:this.participants(owner,room),current:current?.actor || null,
-      cursor:hasMore?String(page.at(-1)!.sequence):null,requests:page.reverse()};
+      cursor:hasMore?String(page.at(-1)!.sequence):null,requests:page.reverse().map(r=>({...r,images:this.images(r.id)}))};
   }
-  request(id: string) { return this.db.prepare('SELECT *,references_json AS "references" FROM collaboration_requests WHERE id=?').get(id) as RequestRecord | undefined; }
+  private images(id:string) { return (this.db.prepare('SELECT images FROM collaboration_request_images WHERE request=?').get(id) as {images:string} | undefined)?.images || '[]'; }
+  request(id: string) { const row=this.db.prepare('SELECT *,references_json AS "references" FROM collaboration_requests WHERE id=?').get(id) as RequestRecord | undefined;return row?{...row,images:this.images(id)}:undefined; }
   submit(principal: Principal,input: any) {
     return this.db.transaction(() => {
-      const room=boundedText(input.room,80), id=boundedText(input.id,80), text=boundedText(input.text,64000);
+      let images:string[];
+      try{images=imageReferences(input.images);}catch{throw new CloudError(400,'图片附件无效。');}
+      const room=boundedText(input.room,80), id=boundedText(input.id,80), text=boundedText(input.text,64000,!!images.length);
       if(!/^[\w-]{1,80}$/.test(id)) throw new CloudError(400,'消息编号无效。');
       this.member(principal.owner,room);
       const from=principal.actor ? this.actor(principal.actor) : null;
@@ -102,6 +113,7 @@ export class CollaborationStore {
       const current=this.db.prepare('SELECT actor FROM collaboration_current WHERE room=? AND owner=?').get(room,principal.owner) as any;
       const target=this.actor(input.target || (!principal.actor && current?.actor) || '');
       if(!target || target.room!==room) throw new CloudError(400,'请先 @ 选择接收方。');
+      if(images.length && (principal.actor || target.owner!==principal.owner || target.agent==='shell'))throw new CloudError(403,'图片只能发送给自己设备上的 Agent。');
       const action:Action=input.action || 'execute';
       if(!['execute','receive'].includes(action)) throw new CloudError(400,'操作无效。');
       const references=input.references || [];
@@ -114,11 +126,12 @@ export class CollaborationStore {
       }
       const existing=this.request(id);
       if(existing) {
-        if(existing.sender!==principal.owner || existing.source!==(principal.actor || null) || existing.room!==room || existing.target!==target.id || existing.text!==text || existing.action!==action || existing.references!==JSON.stringify(references)) throw new CloudError(409,'消息编号已被其他内容使用。');
+        if(existing.sender!==principal.owner || existing.source!==(principal.actor || null) || existing.room!==room || existing.target!==target.id || existing.text!==text || existing.action!==action || existing.references!==JSON.stringify(references) || existing.images!==JSON.stringify(images)) throw new CloudError(409,'消息编号已被其他内容使用。');
         return existing;
       }
       const allowed=this.permissions.allowed(principal,from || null,target,action,[...origins]);
       this.db.prepare('INSERT INTO collaboration_requests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,room,principal.owner,principal.actor || null,target.id,action,text,JSON.stringify(references),JSON.stringify([...origins]),allowed?'ready':'auth-required',null,Date.now(),null);
+      if(images.length)this.db.prepare('INSERT INTO collaboration_request_images VALUES (?,?)').run(id,JSON.stringify(images));
       if(!principal.actor) this.db.prepare('INSERT INTO collaboration_current VALUES (?,?,?) ON CONFLICT(room,owner) DO UPDATE SET actor=excluded.actor').run(room,principal.owner,target.id);
       return this.request(id)!;
     })();
