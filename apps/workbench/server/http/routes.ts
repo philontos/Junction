@@ -569,7 +569,7 @@ app.delete("/api/repos/:id", async (req, res) => {
 });
 
 // ---------- tasks ----------
-app.get("/api/tasks/options", (_req, res) => res.json({ collaboration_runtime: true, directory_tasks: true, managed_workspaces: true, context_repository_setup: true, context_preparation_report: true, context_references: true, directory_references: true, workspace: workspaceLayout(DATA_DIR, localRunner.workspaceRoot), agents: agentCatalog(), home: os.homedir() }));
+app.get("/api/tasks/options", (_req, res) => res.json({ collaboration_runtime: true, collaboration_images: true, directory_tasks: true, managed_workspaces: true, context_repository_setup: true, context_preparation_report: true, context_references: true, directory_references: true, workspace: workspaceLayout(DATA_DIR, localRunner.workspaceRoot), agents: agentCatalog(), home: os.homedir() }));
 app.get("/api/tasks", async (_req, res) => {
   const tasks = listOwnedTasks(db);
   const live = await taskLiveness(localRunner, tasks);

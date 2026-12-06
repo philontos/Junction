@@ -229,11 +229,11 @@ header { padding: 12px 18px; background: var(--surface); border-bottom: 1px soli
 .collaboration-open #term,.collaboration-open #term-mode,.collaboration-open .ti-keys { display:none !important; }
 .collaboration-open #term-read,.collaboration-open #read-jump,.collaboration-open #read-banner { display:none !important; }
 .collaboration-open #ti-float,.collaboration-open #term-attach,.collaboration-open #term-share-context { display:none !important; }
-.collaboration-open #ti-add-image { display:none !important; }
+.collaboration-open #ti-add-image { display:inline-flex; }
 .collaboration-open .ti-row { padding-left:0; }
 .co-space { min-height:0; min-width:0; flex:1; display:flex; flex-direction:column; }
 .co-space[hidden] { display:none; }
-.co-header { flex-shrink:0; padding:8px 12px 3px; }
+.co-header { flex-shrink:0; padding:8px 12px; }
 .co-recipient { min-width:0; flex:1; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-left:3px solid var(--co-ink,var(--accent)); }
 .co-tabs { display:flex; overflow:auto; gap:5px; padding:4px 12px 8px; flex-shrink:0; scrollbar-width:none; }
 .co-tab { flex-shrink:0; font-size:12px; padding:4px 8px; border-color:transparent; }

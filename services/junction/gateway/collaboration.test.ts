@@ -12,6 +12,7 @@ import { startNodeTunnel } from '../../../apps/workbench/server/cloud/node.js';
 import { CollaborationStore } from './collaboration-store.js';
 import { installA2A,COLLABORATION_EXTENSION } from './collaboration-a2a.js';
 import { CollaborationRuntime } from '../../../apps/workbench/server/collaboration/runtime.js';
+import { CollaborationAttachments } from '../../../apps/workbench/server/collaboration/attachments.js';
 
 function fixture() {
   const db=new Database(':memory:'),store=new CollaborationStore(db);
@@ -24,6 +25,8 @@ function fixture() {
 test('empty spaces do not bind or run agents; identity and defaults are explicit',()=>{
   const {db,store,room,a,b,c}=fixture();
   assert.equal(store.actor(a.actor.id)?.task,null);
+  assert.equal(store.add('alice',room.id,'mac','codex','Again',{}).actor.id,a.actor.id,'one device/tool continues the same task context');
+  assert.equal(store.participants('alice',room.id).length,3,'reselecting a tool never creates another agent');
   assert.throws(()=>store.submit({owner:'alice'},{id:'empty',room:room.id,text:'Hello'}));
   const first=store.submit({owner:'alice'},{id:'first',room:room.id,target:a.actor.id,references:[b.actor.id],text:'Ask @other as a reference'});
   assert.equal(first.target,a.actor.id);assert.equal(first.state,'ready');
@@ -31,6 +34,31 @@ test('empty spaces do not bind or run agents; identity and defaults are explicit
   assert.throws(()=>store.submit({owner:'eve'},{id:'intruder',room:room.id,target:a.actor.id,text:'Run'}));
   assert.throws(()=>store.submit({owner:'bob',actor:a.actor.id},{id:'spoof',room:room.id,target:c.actor.id,text:'Run'}));
   db.close();
+});
+test('image-only requests are immutable, scoped and cannot be forwarded as another owner',()=>{
+  const {db,store,room,a,b,c}=fixture();
+  const image='paste-00000000-0000-4000-8000-000000000000.png';
+  const input={id:'picture',room:room.id,target:a.actor.id,text:'',images:[image]};
+  assert.equal(store.submit({owner:'alice'},input).images,JSON.stringify([image]));
+  assert.equal(store.snapshot('alice',room.id).requests[0].images,JSON.stringify([image]));
+  assert.throws(()=>store.submit({owner:'alice'},{...input,text:'changed'}));
+  assert.throws(()=>store.submit({owner:'alice'},{...input,images:[]}));
+  assert.throws(()=>store.submit({owner:'alice'},{...input,id:'path',images:['/tmp/private.png']}));
+  assert.throws(()=>store.submit({owner:'alice'},{...input,id:'foreign',target:c.actor.id}));
+  assert.throws(()=>store.submit({owner:'alice',actor:b.actor.id},{...input,id:'agent'}));
+  db.close();
+});
+test('first image starts a blank session then submits the complete message exactly once',async()=>{
+  const db=new Database(':memory:'),calls:any[]=[],images=['paste-00000000-0000-4000-8000-000000000000.png'];
+  const runtime=new CollaborationRuntime(db,{
+    async create(input,record){calls.push(['create',input.deferSubmit]);record(42);return 42;},
+    async prepare(){},async submit(task,input){assert.equal(input.connection,undefined,'setup instructions are not exposed as user message text');calls.push(['submit',task,input.text,input.images]);},
+  });
+  const input={id:'image-start',actor:{id:'codex'},text:'',images,connection:{url:'fixture',token:'fixture'}};
+  assert.equal((await runtime.send(input)).state,'delivered');
+  assert.equal((await runtime.send(input)).state,'delivered');
+  assert.deepEqual(calls,[['create',true],['submit',42,'',images]]);
+  await assert.rejects(runtime.send({...input,images:[]}));db.close();
 });
 test('history pages keep stable order and native sessions cannot acquire conflicting identities',()=>{
   const {db,store,room,a}=fixture();
@@ -137,13 +165,14 @@ test('real gateway enforces account, origin and device boundaries before opening
   let opens=0;gateway.broker.open=async()=>{opens++;throw new Error('Must not open a device');};
   const request=(route:string,token:string,body?:object,origin='http://localhost')=>fetch(base+'/hub/collaboration'+route,{method:body?'POST':'GET',headers:{Cookie:'sw_session='+token,Origin:origin,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
   assert.equal((await request('/rooms/'+room.id,bob)).status,200,'membership permits shared records');
-  for(const suffix of ['/history','/image?item=x&turn=t&index=0'])assert.equal((await request('/actors/'+actor.actor.id+suffix,bob)).status,404);
+  for(const suffix of ['/history','/image?item=x&turn=t&index=0','/attachments/paste-00000000-0000-4000-8000-000000000000.png'])assert.equal((await request('/actors/'+actor.actor.id+suffix,bob)).status,404);
   assert.equal((await request('/actors/'+actor.actor.id+'/operation',bob,{operation:'interrupt'})).status,404);
   assert.equal((await request('/rooms/'+room.id+'/actors',bob,{device:device.device_id,agent:'codex'})).status,404);
   assert.equal((await request('/rooms',alice,{environment:{device:device.device_id}},'https://foreign.example')).status,403);
   const incoming=await request('/messages',bob,{id:'foreign-request',room:room.id,target:actor.actor.id,text:'Work',source:actor.actor.id});
   assert.equal(incoming.status,200);const message=await incoming.json() as any;assert.equal(message.state,'auth-required');assert.equal(message.source,null);
   assert.equal((await request('/messages/foreign-request/decision',bob,{accept:true})).status,404);
+  assert.equal((await request('/actors/'+actor.actor.id+'/attachments',bob,{fake:true})).status,404);
   assert.equal(opens,0,'sharing, browsing and unapproved requests never open an execution tunnel');
   assert.equal((await fetch(base+'/hub/collaboration',{headers:{Authorization:'Bearer '+actor.token}})).status,401,'actor credentials cannot impersonate an owner');
   gateway.store.revoke(device.device_id,'alice');
@@ -158,8 +187,11 @@ test('real relay Duplex carries catalog and approved delivery without socket-onl
   const login=gateway.store.activate(gateway.store.activation('alice',file),'fixture-password-123');
   const device=gateway.store.enroll(gateway.store.pair('alice'),'realrelay','Mac');
   const calls:any[]=[],backend=express();backend.use(express.json());
-  let generation='old',compatibilityReads=0;
-  backend.get('/api/tasks/options',(_req,res)=>res.json({agents:[{id:'codex'}],...(generation==='current'?{collaboration_runtime:true}:{})}));backend.get('/api/tasks',(_req,res)=>res.json([]));
+  let generation='old',compatibilityReads=0,taskReads=0;
+  const attachments=new CollaborationAttachments(dir),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64');
+  backend.post('/api/collaboration-runtime/actors/:id/attachments',express.raw({type:'image/*'}),async(req,res)=>{res.json(await attachments.upload(req.params.id,req.headers['content-type']!,req.body));});
+  backend.get('/api/collaboration-runtime/actors/:id/attachments/:name',async(req,res)=>{const [file]=await attachments.read(req.params.id,[req.params.name]);res.type(file.mime).send(file.data);});
+  backend.get('/api/tasks/options',(_req,res)=>res.json({agents:[{id:'codex'}],...(generation==='current'?{collaboration_runtime:true,collaboration_images:true}:{})}));backend.get('/api/tasks',(_req,res)=>{taskReads++;res.json([]);});
   backend.get('/api/collaboration',(_req,res)=>{compatibilityReads++;if(generation==='old')res.status(404).type('html').send('<p>Not found</p>');else res.json({rooms:[],devices:[]});});
   backend.post('/api/collaboration-runtime/send',(req,res)=>{if(generation==='old'){res.sendStatus(404);return;}calls.push(req.body);res.json({task:42,state:'delivered'});});
   const server=http.createServer(backend);server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -175,14 +207,21 @@ test('real relay Duplex carries catalog and approved delivery without socket-onl
   generation='initial';
   assert.equal((await (await request('/devices/'+device.device_id+'/catalog')).json() as any).options.collaboration_runtime,true,'initial collaboration releases remain compatible');
   generation='current';const before=compatibilityReads;
-  const catalog=await request('/devices/'+device.device_id+'/catalog');assert.equal(catalog.status,200);assert.deepEqual(await catalog.json(),{options:{agents:[{id:'codex'}],collaboration_runtime:true},tasks:[]});
+  const catalog=await request('/devices/'+device.device_id+'/catalog');assert.equal(catalog.status,200);assert.deepEqual(await catalog.json(),{options:{agents:[{id:'codex'}],collaboration_runtime:true,collaboration_images:true},tasks:[]});
   const actorResponse=await request('/rooms/'+room.id+'/actors',{device:device.device_id,agent:'codex'});assert.equal(actorResponse.status,200);
   const actor={actor:await actorResponse.json() as any};assert.equal(compatibilityReads,before,'advertised capabilities avoid cloud proxy roundtrips');
   assert.equal((await request('/messages',{id:'relay-send',room:room.id,target:actor.actor.id,text:'Fixture only'})).status,200);
   for(let i=0;i<200 && store.request('relay-send')?.state!=='delivered';i++)await new Promise(r=>setTimeout(r,10));
   assert.equal(store.request('relay-send')?.state,'delivered');assert.equal(calls.length,1);assert.equal(store.actor(actor.actor.id)?.task,42);
+  assert.equal(taskReads,0,'the tool picker does not enumerate task contexts');
+  const uploaded=await fetch(base+'/hub/collaboration/actors/'+actor.actor.id+'/attachments',{method:'POST',headers:{Cookie:'sw_session='+login.token,Origin:'http://localhost','content-type':'image/png'},body:png});
+  assert.equal(uploaded.status,200);const image=(await uploaded.json() as any).attachment;
+  const preview=await request('/actors/'+actor.actor.id+'/attachments/'+image);assert.deepEqual(Buffer.from(await preview.arrayBuffer()),png);
+  assert.equal((await request('/messages',{id:'relay-image',room:room.id,target:actor.actor.id,text:'',images:[image]})).status,200);
+  for(let i=0;i<200 && store.request('relay-image')?.state!=='delivered';i++)await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(calls.at(-1).images,[image]);assert.equal(calls.at(-1).text,'');
   generation='old';
   assert.equal((await request('/messages',{id:'after-downgrade',room:room.id,target:actor.actor.id,text:'Do not execute on old runtime'})).status,200);
   for(let i=0;i<200 && store.request('after-downgrade')?.state!=='failed';i++)await new Promise(r=>setTimeout(r,10));
-  assert.equal(store.request('after-downgrade')?.state,'failed');assert.match(store.request('after-downgrade')?.error || '',/升级/);assert.equal(calls.length,1);
+  assert.equal(store.request('after-downgrade')?.state,'failed');assert.match(store.request('after-downgrade')?.error || '',/升级/);assert.equal(calls.length,2);
 });

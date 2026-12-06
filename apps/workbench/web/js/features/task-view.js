@@ -14,10 +14,20 @@ let active = null, field, status, recovery, recoverLabel, recoverAction, keyButt
 let surface = null;
 export function registerTaskSurface(value) { surface = value; }
 export function refreshTaskSurface() { if (active !== null && surface?.owns(active)) paintStatus(); }
+// A recipient change keeps the composed message but uploads its images to the
+// new owner. In-flight uploads and an open system picker retain their old scope.
+export function setTaskSurfaceScope(id, scope) {
+  const state = get(id);
+  if ((state.scope || "") === scope) return;
+  state.scope = scope;
+  const files = images.items(id).map(image => image.file);
+  images.clear(id);
+  if (files.length) images.add(id, files);
+}
 const custom = id => surface?.owns(id);
 const mobile = () => window.matchMedia("(max-width: 760px)").matches;
 const keys = { 1: "1", 2: "2", 3: "3", tab: "\t", up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", int: "\x03" };
-const images = createImageDrafts({ upload: uploadDraftImage, change(id) {
+const images = createImageDrafts({ upload: (id, file, signal) => custom(id) ? surface.upload(id, file, signal) : uploadDraftImage(id, file, signal), change(id) {
   if (id === active && field) { paintImages(); grow(); paintStatus(); }
 } });
 const get = id => {
@@ -147,12 +157,14 @@ function submit(kind = "submit") {
   capture();
   const id = active, state = get(id);
   if (custom(id)) {
-    if (!state.draft.trim()) return;
-    const draft = state.draft;
-    void surface.submit(draft).then(accepted => {
+    if (!state.draft.trim() && !images.items(id).length) return;
+    if (!images.ready(id)) { paintStatus(); return; }
+    const draft = state.draft, saved = images.snapshot(id), scope = state.scope;
+    void surface.submit(draft, saved.map(image => image.attachment)).then(accepted => {
       if (!accepted) return;
+      for (const image of [...images.items(id)]) if (saved.some(sent => sent.file === image.file && sent.attachment === image.attachment)) images.remove(id, image);
       if (active === id) capture();
-      if (state.draft === draft) {
+      if (state.draft === draft && state.scope === scope) {
         state.draft = ""; state.start = state.end = 0;
         if (active === id) { field.value = ""; grow(); }
       }
@@ -261,7 +273,6 @@ export function initTaskView() {
   field.addEventListener("paste", event => {
     if (active === null) return;
     const files = clipboardImages(event);
-    if (files.length && custom(active)) { event.preventDefault(); status.textContent = "图片请在该 Agent 的原会话中发送。"; return; }
     if (files.length && !images.add(active, files)) {
       status.textContent = I18N.t("image.limit"); status.dataset.state = "failed";
     }
@@ -270,7 +281,6 @@ export function initTaskView() {
   let imageTarget = null;
   $("ti-add-image").addEventListener("click", () => {
     if (active === null) return;
-    if (custom(active)) { status.textContent = "图片请在该 Agent 的原会话中发送。"; return; }
     capture();
     imageTarget = { id: active, state: get(active), scope: get(active).scope || "" };
     picker.value = "";

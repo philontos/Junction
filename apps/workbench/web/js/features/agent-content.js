@@ -72,9 +72,11 @@ export function renderAgentRow(s, row) {
   const node = element("article", "rd-row ag-row"); node.dataset.item = row.id;
   if (row.kind === "user" || row.kind === "assistant") {
     if (s.showRole !== false) node.append(element("div", "rd-role " + row.kind, row.kind === "user" ? "你" : row.title || s.target.agent));
-    const content = contentField(s, row, "text", false);
-    if (row.kind === "user") content.className = "rd-bubble";
-    node.append(content);
+    if ((row.text || "").trim() || row.textLength > (row.text || "").length) {
+      const content = contentField(s, row, "text", false);
+      if (row.kind === "user") content.className = "rd-bubble";
+      node.append(content);
+    }
     for (const question of row.questions || []) {
       const prompt = element("div", "ag-question"); prompt.append(element("strong", "", question.title));
       const options = element("div", "ag-options");
