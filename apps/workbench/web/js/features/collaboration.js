@@ -7,7 +7,10 @@ import { openTaskSurface } from './terminal.js';
 import { state } from '../core/state.js';
 import { registerTaskSurface, refreshTaskSurface } from './task-view.js';
 
-const url='/api/collaboration';
+// Shared spaces belong to the cloud. A workspace can be showing a node whose
+// backend predates collaboration; never route cloud operations through it.
+const cloudOrigin=document.querySelector('meta[name="switchyard-cloud-origin"]')?.content;
+const url=cloudOrigin!==undefined && new URL(cloudOrigin,location.href).origin===location.origin?'/hub/collaboration':'/api/collaboration';
 const call=(route,body,method='POST')=>api(url+route,body===undefined?{}:{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
 const sessions=new Map();
 let directory={rooms:[],devices:[]}, active=null, mount,list,picker,timer;
@@ -198,6 +201,11 @@ async function addActor(s) {
   d.box.append(device,description,note,catalog);
   async function load(){catalog.replaceChildren(element('p','hint','正在读取设备…'));try {
     const data=await call('/devices/'+device.value+'/catalog');catalog.replaceChildren();
+    if(data.options.collaboration_runtime===false) {
+      note.textContent='此设备尚不支持协作任务，请先在设备管理中升级。';
+      const link=element('a','btn','设备管理');link.href=cloudOrigin+'/devices';link.target='_blank';link.rel='noopener';
+      catalog.append(link,button('重新检查',load));return;
+    }
     const candidates=[...(data.options.agents || []).map(a=>({agent:a.id,name:a.name})),{agent:'shell',name:'Shell'},...data.tasks.filter(t=>t.status==='running' || t.runtime?.state==='running').map(t=>({agent:t.kind==='local'?'shell':t.agent,task:t.id,name:`${labels[t.agent] || 'Shell'} · #${t.id} ${t.title}`}))];
     for(const item of candidates)catalog.append(button(item.task?'接入 '+item.name:'新建 '+item.name,async()=>{
       try{const p=await call('/rooms/'+s.id+'/actors',{device:device.value,agent:item.agent,task:item.task,description:description.value});d.close();await refresh(s);choose(s,p);}catch(e){note.textContent=e.message;}

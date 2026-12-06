@@ -23,7 +23,16 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
         let text=''; response.setEncoding('utf8');
         response.on('data',chunk=>{text+=chunk;if(text.length>4*1024*1024) request.destroy(new Error('响应过大。'));});
         response.on('error',reject);
-        response.on('end',()=>{try{const value=JSON.parse(text);if(response.statusCode!>=400) reject(new CloudError(response.statusCode!,value.error || '节点操作失败。'));else resolve(value);}catch{reject(new Error('节点响应无效，请升级节点。'));}finally{stream.destroy();}});
+        response.on('end',()=>{
+          try {
+            let value:any;try{value=JSON.parse(text);}catch{}
+            if(response.statusCode!>=400) {
+              if(response.statusCode===404 && route.startsWith('/api/collaboration-runtime/'))reject(new CloudError(426,'此设备尚不支持协作任务，请先在设备管理中升级。'));
+              else reject(new CloudError(response.statusCode!,value?.error || '节点接口不可用，请检查设备版本。'));
+            }else if(value===undefined)reject(new Error('节点响应无效，请升级节点。'));
+            else resolve(value);
+          }finally{stream.destroy();}
+        });
       });
       // The relay is a WebSocket Duplex, not a net.Socket. ClientRequest's
       // setTimeout calls socket.setTimeout and crashes on that stream type.
@@ -31,6 +40,17 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
       timeout.unref();request.on('close',()=>clearTimeout(timeout));
       request.on('error',error=>{stream.destroy();reject(error);}); request.end(data);
     });
+  }
+  async function collaborationOptions(device:string,owner:string) {
+    const options=await node(device,owner,'/api/tasks/options');
+    if(typeof options.collaboration_runtime==='boolean')return options;
+    // The first collaboration release has the runtime but no capability flag.
+    // Its read-only cloud proxy distinguishes it from older HTML-404 backends.
+    try {await node(device,owner,'/api/collaboration');return {...options,collaboration_runtime:true};}
+    catch(error) {
+      if(error instanceof CloudError && error.status===404)return {...options,collaboration_runtime:false};
+      throw error;
+    }
   }
   const executing=new Map<string,Promise<void>>();
   async function dispatch(id: string) {
@@ -74,11 +94,12 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
     return {...snapshot,participants:snapshot.participants.map(p=>({...p,deviceName:accounts.device(p.device,p.owner)?.name || '已解绑设备'}))};
   }));
   handler.post('/rooms/:id/invite',route((req,owner)=>({token:store.invite(owner,req.params.id)})));
-  handler.get('/devices/:id/catalog',route(async(req,owner)=>({options:await node(req.params.id,owner,'/api/tasks/options'),tasks:await node(req.params.id,owner,'/api/tasks')})));
+  handler.get('/devices/:id/catalog',route(async(req,owner)=>({options:await collaborationOptions(req.params.id,owner),tasks:await node(req.params.id,owner,'/api/tasks')})));
   handler.post('/rooms/:id/actors',route(async(req,owner)=>{
     const room=store.room(owner,req.params.id), device=accounts.device(String(req.body.device),owner);
     if(!device) throw new CloudError(404,'只能添加自己设备上的 Agent。');
     if(req.body.task!=null && (!Number.isSafeInteger(req.body.task) || req.body.task<1))throw new CloudError(400,'原生会话编号无效。');
+    if(!(await collaborationOptions(device.id,owner)).collaboration_runtime)throw new CloudError(426,'此设备尚不支持协作任务，请先在设备管理中升级。');
     const env=req.body.task ? {task_id:Number(req.body.task)} : room.environment.device===device.id ? room.environment : {};
     if(env.task_id) {
       const tasks=await node(device.id,owner,'/api/tasks');

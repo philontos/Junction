@@ -11,8 +11,9 @@ const require=createRequire(new URL('../../../../services/junction/gateway/packa
 const test=await fixture({cloud:true,unified:true}),db=new Database(':memory:');
 const device={id:test.deviceId,user_id:'fixture-user',name:'我的 Mac',online:true},histories=new Map(),nativeCalls=[];
 const operations=[],imageReads=[];
+let upgraded=false;
 const nodeApp=express();nodeApp.use(express.json());
-nodeApp.get('/api/tasks/options',(_req,res)=>res.json({agents:[{id:'codex',name:'Codex'},{id:'claude',name:'Claude Code'}]}));
+nodeApp.get('/api/tasks/options',(_req,res)=>res.json({...(upgraded?{collaboration_runtime:true}:{}),agents:[{id:'codex',name:'Codex'},{id:'claude',name:'Claude Code'}]}));
 nodeApp.get('/api/tasks',(_req,res)=>res.json([]));
 nodeApp.post('/api/collaboration-runtime/send',(req,res)=>{
   nativeCalls.push(req.body);const task=req.body.actor.task || 100+histories.size,rows=histories.get(task) || [];
@@ -24,7 +25,7 @@ nodeApp.post('/api/collaboration-runtime/operation',(req,res)=>{operations.push(
 nodeApp.get('/api/tasks/:id/agent-image',(req,res)=>{imageReads.push(Number(req.params.id));res.type('png').send(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64'));});
 const node=http.createServer(nodeApp);await new Promise(r=>node.listen(0,'127.0.0.1',r));
 const broker={nodes:new Map([[device.id,{}]]),async open(){return net.connect(node.address().port,'127.0.0.1');}};
-test.app.use((req,_res,next)=>{req.url=req.url.replace(/^\/api\/collaboration(?=\/|$)/,'/hub/collaboration');next();});
+test.app.use('/api/collaboration',(_req,res)=>res.sendStatus(404));
 const service=registerCollaboration(test.app,{db,devices:()=>[device],device:(id,owner)=>id===device.id && owner===device.user_id?device:null},broker,test.url,()=>device.user_id);
 const browser=await launchBrowser(),{cdp,wait}=browser;
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -41,6 +42,11 @@ try {
   await wait("document.querySelector('.co-space:not([hidden]) .co-notice')?.textContent.includes('任务空间已就绪')");
   assert.equal(nativeCalls.length,0,'empty task does not start an agent');
   await field('@');await cdp.evaluate("document.querySelector('.co-picker .co-choice').click();true");
+  await wait("document.querySelector('.co-dialog')?.textContent.includes('此设备尚不支持协作任务')");
+  assert.equal(await cdp.evaluate("document.querySelectorAll('.co-dialog .co-choice').length"),0,'old devices cannot be selected for unsupported execution');
+  assert.equal(nativeCalls.length,0);
+  upgraded=true;
+  await cdp.evaluate("[...document.querySelectorAll('.co-dialog button')].find(b=>b.textContent==='重新检查').click();true");
   await wait("[...document.querySelectorAll('.co-dialog .co-choice')].some(b=>b.textContent==='新建 Codex')");
   await cdp.evaluate("[...document.querySelectorAll('.co-dialog .co-choice')].find(b=>b.textContent==='新建 Codex').click();true");
   await wait("document.querySelector('.co-recipient').textContent.includes('Codex')");
@@ -87,6 +93,6 @@ try {
     assert.ok(await cdp.evaluate("document.querySelector('.co-space:not([hidden])').getBoundingClientRect().top-document.querySelector('.termbar').getBoundingClientRect().bottom<5"),'conversation uses the whole content region');
     await shot('collaboration-'+width);
   }
-  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({empty_task:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,responsive:[390,1440]}));
+  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,responsive:[390,1440]}));
 }catch(error){console.error(JSON.stringify({browser:browser.errors,nativeCalls:nativeCalls.length,rooms:service.store.rooms(device.user_id),page:await cdp.evaluate("({toasts:document.querySelector('#toasts')?.textContent,device:document.querySelector('#cloud-device-switcher')?.dataset.deviceId,body:document.body.className,space:document.querySelector('.co-mount')?.innerHTML})") }));await shot('collaboration-failure');throw error;}
 finally{await browser.close();await test.close();await new Promise(r=>node.close(r));db.close();}
