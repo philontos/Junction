@@ -30,9 +30,13 @@ export class CollaborationRuntime {
     const old=this.db.prepare('SELECT * FROM collaboration_delivery WHERE id=?').get(input.id) as any;
     if(old) {
       if(old.signature!==signature) throw new Error('消息编号已被不同内容使用。');
-      return this.result(input.id,input.actor.id);
+      // Only a proven pre-execution failure may be explicitly retried. Pending,
+      // delivered and unknown operations retain their durable at-most-once claim.
+      if(old.state!=='failed' || input.retry!==true)return this.result(input.id,input.actor.id);
+      this.db.prepare("UPDATE collaboration_delivery SET state='pending',error=NULL WHERE id=?").run(input.id);
+    } else {
+      this.db.prepare("INSERT INTO collaboration_delivery VALUES (?,?,?,'pending',NULL)").run(input.id,signature,input.actor.id);
     }
-    this.db.prepare("INSERT INTO collaboration_delivery VALUES (?,?,?,'pending',NULL)").run(input.id,signature,input.actor.id);
     const previous=this.queues.get(input.actor.id) || Promise.resolve();
     const pending=previous.catch(()=>{}).then(async()=>{
       const binding=this.db.prepare('SELECT task FROM collaboration_bindings WHERE actor=?').get(input.actor.id) as any;
@@ -43,7 +47,7 @@ export class CollaborationRuntime {
           if(!this.env.contexts)throw new Error('请升级节点以使用多 Context 引用。');
           const bundle=await this.env.contexts(input);
           input={...input,contextPrompt:bundle.prompt};
-          this.db.prepare('INSERT INTO collaboration_delivery_contexts VALUES (?,?)').run(input.id,JSON.stringify(bundle.snapshots));
+          this.db.prepare('INSERT INTO collaboration_delivery_contexts VALUES (?,?) ON CONFLICT(id) DO UPDATE SET snapshots=excluded.snapshots').run(input.id,JSON.stringify(bundle.snapshots));
         }
         started=true;
         if(!task) {
@@ -69,6 +73,10 @@ export class CollaborationRuntime {
     });
     this.queues.set(input.actor.id,pending);try{await pending;}finally{if(this.queues.get(input.actor.id)===pending)this.queues.delete(input.actor.id);}
     return this.result(input.id,input.actor.id);
+  }
+  receipt(id:string,actor:string) {
+    const entry=this.db.prepare('SELECT actor FROM collaboration_delivery WHERE id=?').get(id) as {actor:string}|undefined;
+    return entry?.actor===actor?this.result(id,actor):null;
   }
   private result(id:string,actor:string) {
     const entry=this.db.prepare('SELECT state,error FROM collaboration_delivery WHERE id=?').get(id) as any;

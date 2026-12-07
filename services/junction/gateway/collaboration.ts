@@ -13,7 +13,7 @@ import { attachmentName } from '../../../packages/collaboration/attachments.js';
 export function registerCollaboration(app: Express, accounts: CloudStore, broker: TunnelBroker, origin: string,
   authenticate: (req: Request) => string) {
   const store=new CollaborationStore(accounts.db);
-  async function node(device: string, owner: string, route: string, body?: object) {
+  async function node(device: string, owner: string, route: string, body?: object,timeoutMs=120_000) {
     if(!accounts.device(device,owner)) throw new CloudError(404,'执行设备已解绑或不属于当前账号。');
     const stream=await broker.open(device);
     if(!accounts.device(device,owner)) { stream.destroy(); throw new CloudError(403,'设备绑定已变更。'); }
@@ -37,7 +37,7 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
       });
       // The relay is a WebSocket Duplex, not a net.Socket. ClientRequest's
       // setTimeout calls socket.setTimeout and crashes on that stream type.
-      const timeout=setTimeout(()=>request.destroy(new Error('设备操作超时；请核对执行记录。')),120_000);
+      const timeout=setTimeout(()=>request.destroy(new Error('设备操作超时；请核对执行记录。')),timeoutMs);
       timeout.unref();request.on('close',()=>clearTimeout(timeout));
       request.on('error',error=>{stream.destroy();reject(error);}); request.end(data);
     });
@@ -76,7 +76,7 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
         const contexts=store.contextActors(target,contextIds).map(publicParticipant);
         if(images.length && !(await collaborationOptions(target.device,target.owner)).collaboration_images)throw new CloudError(426,'请先升级此设备，再从合作面板发送图片。');
         const result=await node(target.device,target.owner,'/api/collaboration-runtime/send',{
-          id,actor:publicParticipant(target),room:{id:room.id,title:room.title,description:room.description},
+          id,retry:true,actor:publicParticipant(target),room:{id:room.id,title:room.title,description:room.description},
           contexts,workspace:sharing?{actor:primary!.id,task:primary!.task}:undefined,
           text:request.text,images,source:request.source,origins:JSON.parse(request.origins),references:JSON.parse(request.references),
           connection:token?{url:origin+'/a2a',token}:undefined,
@@ -160,6 +160,26 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
       if(!(await collaborationOptions(target.device,owner)).collaboration_contexts)throw new CloudError(426,'请先升级此设备，再使用多 Context 引用。草稿已保留。');
     }
     const message=store.submit({owner},req.body);void dispatch(message.id).catch(()=>{});return message;
+  }));
+  handler.get('/messages/:id',route(async(req,owner)=>{
+    const request=store.request(req.params.id);
+    if(!request)throw new CloudError(404,'消息尚未确认。');
+    store.member(owner,request.room);
+    const actor=store.actor(request.target);
+    if(actor && ['dispatching','unknown'].includes(request.state)) {
+      try {
+        // Read the durable receipt, never call send to recover a lost response.
+        // Older nodes lack this endpoint and keep their existing unknown state.
+        const receipt=await node(actor.device,actor.owner,`/api/collaboration-runtime/receipts/${actor.id}/${request.id}`,undefined,5000);
+        if(receipt.task)store.db.prepare('UPDATE collaboration_actors SET task=? WHERE id=?').run(receipt.task,actor.id);
+        if(receipt.snapshots)store.snapshots(request.id,receipt.snapshots.map(({directory,...snapshot}:any)=>snapshot));
+        if(['delivered','failed'].includes(receipt.state))store.reconcile(request.id,receipt.state,receipt.error);
+      }catch{/* A failed status query is not evidence of failed execution. */}
+    }
+    return store.request(request.id);
+  }));
+  handler.post('/messages/:id/retry',route((req,owner)=>{
+    const message=store.retry(owner,req.params.id);void dispatch(message.id).catch(()=>{});return message;
   }));
   handler.post('/messages/:id/decision',route((req,owner)=>{
     if(typeof req.body.accept!=='boolean') throw new CloudError(400,'审批决定无效。');
