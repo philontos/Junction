@@ -25,6 +25,7 @@ const tools=[{id:'codex',name:'Codex'},{id:'claude',name:'Claude Code'},{id:'pi'
 let upgraded=false;
 let postGate=null,nativeGate=null,gatedActor=null,rejectPost=false,dropPostResponse=false,rejectNative=false;
 let roomGate=null,releaseRoom=()=>{};
+let stalledHistory=false,stalledStatus=false,malformedHistory=false,abortedHistory=0,abortedStatus=0;
 let releasePost=()=>{},releaseNative=()=>{};
 const nodeApp=express();nodeApp.use(express.json());
 nodeApp.get('/api/tasks/options',(_req,res)=>res.json({...(upgraded?{collaboration_runtime:true,collaboration_images:true,collaboration_contexts:true}:{}),agents:tools}));
@@ -54,6 +55,15 @@ const broker={nodes:new Map(devices.map(d=>[d.id,{}])),async open(){return net.c
 test.app.get('/api/repos/:id/branches',(_req,res)=>res.json(['main']));
 test.app.use('/api/collaboration',(_req,res)=>res.sendStatus(404));
 test.app.get('/hub/collaboration/rooms/:id',async(_req,_res,next)=>{if(roomGate)await roomGate;next();});
+test.app.get('/hub/collaboration/actors/:id/history',(_req,res,next)=>{
+  if(stalledHistory){res.once('close',()=>abortedHistory++);return;}
+  if(malformedHistory){res.type('json').send('{"items":');return;}
+  next();
+});
+test.app.post('/hub/collaboration/actors/:id/operation',express.json(),(req,res,next)=>{
+  if(stalledStatus && req.body.operation==='status'){res.once('close',()=>abortedStatus++);return;}
+  next();
+});
 test.app.post('/hub/collaboration/messages',async(_req,res,next)=>{
   if(postGate)await postGate;
   if(rejectPost){rejectPost=false;res.status(400).json({error:'暂时无法提交，内容未执行。'});return;}
@@ -155,6 +165,22 @@ try {
   assert.equal(nativeCalls.length,2,'status recovery never resends a message or restarts execution');
   failHistory=false;
   await wait("document.querySelector('.co-notice').hidden");
+  historyState='active';
+  await wait("document.querySelector('#ti-send').textContent.includes('停止')");
+  stalledHistory=true;stalledStatus=true;
+  await wait("document.querySelector('.co-notice').textContent.includes('读取超时')",30000);
+  assert.ok(abortedHistory>0 && abortedStatus>0,'both a stalled history read and its fallback status read have bounded lifetimes');
+  assert.ok(await cdp.evaluate("document.querySelector('.co-notice').textContent.includes('无法确认 Agent 当前状态')"),'an unreachable runtime is not reported as idle or still running');
+  assert.ok(!await cdp.evaluate("document.querySelector('#ti-send').textContent.includes('停止')"),'a stalled browser request cannot keep stale execution status forever');
+  stalledHistory=false;stalledStatus=false;historyState='idle';
+  histories.get(nativeCalls[0].actor.task || 100).push({id:'after-stalled-read',kind:'assistant',text:'历史连接恢复，执行结果仍在。'});
+  await wait("document.querySelector('.co-space').textContent.includes('历史连接恢复，执行结果仍在。')");
+  await wait("document.querySelector('.co-notice').hidden");
+  malformedHistory=true;
+  await wait("document.querySelector('.co-notice').textContent.includes('Agent 当前空闲')");
+  malformedHistory=false;
+  await wait("document.querySelector('.co-notice').hidden");
+  assert.equal(nativeCalls.length,2,'recovering stalled or incomplete history never replays accepted input');
   histories.get(nativeCalls[0].actor.task || 100).push({id:'image-example',turnId:'turn',kind:'tool',text:'',images:[{}]});
   await wait("document.querySelector('[data-item=image-example] img')?.complete");assert.ok(imageReads.length>0 && imageReads.every(id=>id===100),'images resolve through the actor-owned session');
   await field('@');await cdp.evaluate("[...document.querySelectorAll('.co-picker button')].find(b=>b.textContent.includes('新建 Agent')).click();true");
