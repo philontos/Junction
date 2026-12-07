@@ -172,6 +172,8 @@ test('real gateway enforces account, origin and device boundaries before opening
   const incoming=await request('/messages',bob,{id:'foreign-request',room:room.id,target:actor.actor.id,text:'Work',source:actor.actor.id});
   assert.equal(incoming.status,200);const message=await incoming.json() as any;assert.equal(message.state,'auth-required');assert.equal(message.source,null);
   assert.equal((await request('/messages/foreign-request/decision',bob,{accept:true})).status,404);
+  assert.equal((await request('/messages/foreign-request/retry',alice,{})).status,404,'recipient cannot retry someone else’s message');
+  assert.equal((await request('/messages/foreign-request',bob)).status,200);
   assert.equal((await request('/actors/'+actor.actor.id+'/attachments',bob,{fake:true})).status,404);
   assert.equal(opens,0,'sharing, browsing and unapproved requests never open an execution tunnel');
   assert.equal((await fetch(base+'/hub/collaboration',{headers:{Authorization:'Bearer '+actor.token}})).status,401,'actor credentials cannot impersonate an owner');
@@ -187,13 +189,14 @@ test('real relay Duplex carries catalog and approved delivery without socket-onl
   const login=gateway.store.activate(gateway.store.activation('alice',file),'fixture-password-123');
   const device=gateway.store.enroll(gateway.store.pair('alice'),'realrelay','Mac');
   const calls:any[]=[],historyCursors:(string | undefined)[]=[],backend=express();backend.use(express.json());
-  let generation='old',compatibilityReads=0,taskReads=0;
+  let generation='old',compatibilityReads=0,taskReads=0,receiptState='pending';
   const attachments=new CollaborationAttachments(dir),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64');
   backend.post('/api/collaboration-runtime/actors/:id/attachments',express.raw({type:'image/*'}),async(req,res)=>{res.json(await attachments.upload(req.params.id,req.headers['content-type']!,req.body));});
   backend.get('/api/collaboration-runtime/actors/:id/attachments/:name',async(req,res)=>{const [file]=await attachments.read(req.params.id,[req.params.name]);res.type(file.mime).send(file.data);});
   backend.get('/api/tasks/options',(_req,res)=>res.json({agents:[{id:'codex'}],...(generation==='current'?{collaboration_runtime:true,collaboration_images:true}:{})}));backend.get('/api/tasks',(_req,res)=>{taskReads++;res.json([]);});
   backend.get('/api/collaboration',(_req,res)=>{compatibilityReads++;if(generation==='old')res.status(404).type('html').send('<p>Not found</p>');else res.json({rooms:[],devices:[]});});
   backend.post('/api/collaboration-runtime/send',(req,res)=>{if(generation==='old'){res.sendStatus(404);return;}calls.push(req.body);res.json({task:42,state:'delivered'});});
+  backend.get('/api/collaboration-runtime/receipts/:actor/:id',(_req,res)=>res.json({state:receiptState,task:42}));
   backend.get('/api/collaboration-runtime/history/:id',(req,res)=>{
     if(req.query.cursor===''){res.status(409).json({error:'invalid cursor: '});return;}
     historyCursors.push(req.query.cursor as string | undefined);
@@ -239,4 +242,14 @@ test('real relay Duplex carries catalog and approved delivery without socket-onl
   assert.equal((await request('/messages',{id:'after-downgrade',room:room.id,target:actor.actor.id,text:'Do not execute on old runtime'})).status,200);
   for(let i=0;i<200 && store.request('after-downgrade')?.state!=='failed';i++)await new Promise(r=>setTimeout(r,10));
   assert.equal(store.request('after-downgrade')?.state,'failed');assert.match(store.request('after-downgrade')?.error || '',/升级/);assert.equal(calls.length,2);
+  generation='current';
+  assert.equal((await request('/messages/after-downgrade/retry',{})).status,200);
+  for(let i=0;i<200 && store.request('after-downgrade')?.state!=='delivered';i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(calls.length,3);assert.equal(calls.at(-1).id,'after-downgrade');
+  store.submit({owner:'alice'},{id:'lost-receipt',room:room.id,target:actor.actor.id,text:'already accepted'});
+  store.claim('lost-receipt');store.finish('lost-receipt','unknown');
+  assert.equal((await (await request('/messages/lost-receipt')).json() as any).state,'unknown');
+  receiptState='delivered';
+  assert.equal((await (await request('/messages/lost-receipt')).json() as any).state,'delivered');
+  assert.equal(calls.length,3,'late receipt reconciliation never sends to the node');
 });

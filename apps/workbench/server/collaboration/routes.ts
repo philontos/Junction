@@ -127,6 +127,11 @@ export function registerCollaborationRoutes(app:Express) {
       res.json(await runtime.send(req.body));
     }catch(error:any){res.status(400).json({error:error.message});}
   });
+  app.get('/api/collaboration-runtime/receipts/:actor/:id',(req,res)=>{
+    const receipt=runtime.receipt(req.params.id,req.params.actor);
+    if(!receipt){res.status(404).json({error:'消息尚未到达此设备。'});return;}
+    res.json(receipt);
+  });
   app.post('/api/collaboration-runtime/workspace-grant',async(req,res)=>{
     try {
       const taskFor=(actor:string)=>{

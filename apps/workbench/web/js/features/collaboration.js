@@ -6,13 +6,14 @@ import {openRuntimeReference} from './runtime-references.js';
 import { statusContent } from './agent-status.js';
 import { openTaskSurface } from './terminal.js';
 import { state } from '../core/state.js';
+import {createCollaborationOutbox} from '../core/collaboration-outbox.js';
 import { registerTaskSurface, refreshTaskSurface, setTaskSurfaceScope } from './task-view.js';
 
 // Shared spaces belong to the cloud. A workspace can be showing a node whose
 // backend predates collaboration; never route cloud operations through it.
 const cloudOrigin=document.querySelector('meta[name="switchyard-cloud-origin"]')?.content;
 const url=cloudOrigin!==undefined && new URL(cloudOrigin,location.href).origin===location.origin?'/hub/collaboration':'/api/collaboration';
-const call=(route,body,method='POST')=>api(url+route,body===undefined?{}:{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+const call=(route,body,method='POST',options={})=>api(url+route,{...(body===undefined?{}:{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}),...options});
 const sessions=new Map();
 let directory={rooms:[],devices:[]}, active=null, mount,picker,timer,onDirectory=()=>{};
 export const collaborationAvailable=()=>!!document.querySelector('meta[name="switchyard-cloud-origin"]');
@@ -56,11 +57,19 @@ export async function createSpace(title,description,environment) {
 function openSpace(id) { const room=directory.rooms.find(r=>r.id===id);state.selectedTaskId='space:'+id;openTaskSurface('space:'+id,room?.title || '任务空间'); }
 function create(id) {
   const root=element('section','co-space'),header=element('div','co-header'),notice=element('div','co-notice'),forms=element('div','ag-forms'),viewport=element('div','read-session ag-scroll');
-  const s={id,root,header,notice,forms,viewport,data:null,target:null,viewing:undefined,locked:false,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:'',pending:false};
+  const s={id,root,header,notice,forms,viewport,data:null,target:null,viewing:undefined,locked:false,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:''};
+  s.deliveryNodes=new Set();
+  s.outbox=createCollaborationOutbox({
+    post:request=>call('/messages',request,'POST',{signal:AbortSignal.timeout(15000)}),
+    lookup:id=>call('/messages/'+id,undefined,'GET',{signal:AbortSignal.timeout(10000)}),
+    retry:id=>call('/messages/'+id+'/retry',{},'POST',{signal:AbortSignal.timeout(15000)}),
+    change:()=>paint(s),
+  });
   const scroll=element('div','ag-scroll-wrap'),jump=button('↓',()=>s.view.latest(),'ag-jump');jump.title='回到最新';jump.hidden=true;
   scroll.append(viewport,jump);root.append(header,notice,scroll,forms);root.hidden=true;mount.append(root);
   s.view=createTranscriptView(viewport,row=>{
     if(row.shared) return sharedRow(s,row);
+    if(row.delivery) return deliveryRow(s,row.delivery);
     const actor=actorFor(s,s.viewing),node=renderAgentRow({id:actor?.task,target:{agent:identity(actor)},
       imageUrl:query=>nodePath(`${url}/actors/${actor.id}/image?${query}`),
       channel:{commands:s.commands,request:(op,args)=>readOperation(s,op,args,actor.id)},appendDraft:text=>{$('ti-field').value+=text;$('ti-field').dispatchEvent(new Event('input'));}},row);
@@ -71,9 +80,31 @@ function create(id) {
   });
   return s;
 }
+function deliveryRow(s,entry) {
+  const request=entry.request,actor=actorFor(s,request.target),images=request.images || [];
+  const node=renderAgentRow({target:{agent:identity(actor)},channel:{commands:new Map()},
+    imageUrl:query=>nodePath(`${url}/actors/${request.target}/attachments/${images[Number(query.get('index'))]}`)},
+    {id:entry.row.id,kind:'user',text:request.text,images:images.map(()=>({}))});
+  node.dataset.agent=actor?.agent || '';node.dataset.messageId=entry.id;
+  const footer=element('div','co-delivery'),feedback=element('span','ag-feedback'),icon=element('span','ag-feedback-icon'),label=element('span'),detail=element('span','co-delivery-error');
+  feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');icon.setAttribute('aria-hidden','true');feedback.append(icon,label);
+  const action=button('',()=>void s.outbox.check(entry,true),'co-delivery-action');
+  const update=()=>{
+    const state=entry.state;
+    const pending=['queued','sending','retrying','ready','dispatching'].includes(state);
+    feedback.dataset.state=pending?'pending':state==='delivered'?'delivered':['failed','rejected','canceled'].includes(state)?'failed':'unknown';
+    const nextLabel=entry.checkingFeedback && !entry.busy?'核对中':({queued:'等待提交',sending:'发送中 · 待确认',retrying:'重试中',ready:'排队送达',dispatching:actorFor(s,request.target)?.task?'送达中':'准备会话并送达'}[state] || stateLabel(state));
+    if(label.textContent!==nextLabel)label.textContent=nextLabel;
+    if(detail.textContent!==entry.error)detail.textContent=entry.error;detail.hidden=!entry.error;
+    action.hidden=!['failed','unknown'].includes(state);action.disabled=entry.busy || entry.checking;
+    const nextAction=state==='failed'?'重试':entry.accepted?'核对送达':'核对并重试';if(action.textContent!==nextAction)action.textContent=nextAction;
+    footer.dataset.state=state;
+  };
+  footer.append(feedback,action,detail);node.append(footer);s.deliveryNodes.add({node,update});update();return node;
+}
 function viewActor(s,id) {
   if(s.viewing===id)return;
-  s.viewing=id;s.runtime=null;s.snapshot=null;s.error='';s.sendError='';s.forms.replaceChildren();s.formNodes.clear();
+  s.viewing=id;s.runtime=null;s.snapshot=null;s.error='';s.forms.replaceChildren();s.formNodes.clear();
   s.view.update([],true);s.view.latest();
 }
 function sharedRow(s,row) {
@@ -87,6 +118,8 @@ function sharedRow(s,row) {
   const snapshots=JSON.parse(r.snapshots || '[]');
   if(snapshots.length)footer.append(button(`引用 ${snapshots.length} 个 Context`,()=>{const d=dialog('Context 来源');for(const source of snapshots)d.box.append(element('p','co-principles',`${source.name || source.actor} · #${source.task}\nContext ${source.context_id}\n版本 ${source.revision_id}`));}));
   if(r.error) footer.append(element('span','rd-delivery',r.error));
+  const outgoing=s.outbox.entries.get(r.id);
+  if(outgoing && ['failed','unknown'].includes(r.state))footer.append(button(r.state==='failed'?'重试':'核对送达',()=>void s.outbox.check(outgoing,true)));
   if(r.state==='auth-required' && target?.owner===directory.owner) {
     for(const [label,accept] of [['允许这一次',true],['拒绝',false]])footer.append(button(label,async()=>{try{await call('/messages/'+r.id+'/decision',{accept});await refresh(s);}catch(e){error(e.message);}}));
   }
@@ -109,19 +142,20 @@ function paintHeader(s) {
     s.header.replaceChildren(info,button(s.contexts.length?`引用 · ${s.contexts.length}`:'引用',()=>chooseContexts(s),'co-contexts'),records,button(workspaceApprovals?`管理 · ${workspaceApprovals}`:'管理',()=>manage(s),'co-manage'));
   }
   const actor=actorFor(s,s.viewing);
-  const last=s.data?.requests.filter(r=>r.target===s.viewing).at(-1),delivery=last && last.state!=='delivered'?`${stateLabel(last.state)}${last.error?' · '+last.error:''}`:'';
-  s.notice.textContent=s.sendError || s.error || delivery || (!s.data?.participants.length?'任务空间已就绪。输入 @ 选择设备上的 Agent 后开始；不带 @ 会继续当前会话。':s.viewing?actor?.task?'':'发送第一条消息后开始工作。':'指令、交接与授权记录；返回对话可继续与当前 Agent 工作。');
+  const hasOutgoing=[...s.outbox.entries.values()].some(e=>e.request.target===s.viewing);
+  s.notice.textContent=s.error || (!s.data?.participants.length?'任务空间已就绪。输入 @ 选择设备上的 Agent 后开始；不带 @ 会继续当前会话。':s.viewing?actor?.task || hasOutgoing?'':'发送第一条消息后开始工作。':'指令、交接与授权记录；返回对话可继续与当前 Agent 工作。');
   s.notice.hidden=!s.notice.textContent;
 }
 
 function paint(s) {
   if(active!==s)return;
   paintHeader(s);
-  const rows=s.viewing?[...(s.native.get(s.viewing)?.values() || [])].filter(hasAgentContent):(s.data?.requests || []).map(r=>{
+  const rows=s.viewing?s.outbox.rows(s.viewing,[...(s.native.get(s.viewing)?.values() || [])].filter(hasAgentContent)):(s.data?.requests || []).map(r=>{
     const old=s.rows.get(r.id),version=JSON.stringify([r.state,r.error,r.snapshots]);if(old?.version===version)return old;
     const row={id:r.id,shared:true,request:r,version};s.rows.set(r.id,row);return row;
   });
-  s.view.update(rows);refreshTaskSurface();
+  if(!s.viewing)for(const entry of s.outbox.entries.values())if(!s.records.has(entry.id))rows.push(entry.row);
+  s.view.update(rows);for(const item of s.deliveryNodes)if(item.node.isConnected)item.update();else s.deliveryNodes.delete(item);refreshTaskSurface();
 }
 async function refresh(s,older=false) {
   if(s.refreshing)return;s.refreshing=true;
@@ -130,6 +164,7 @@ async function refresh(s,older=false) {
     for(const record of page.requests)s.records.set(record.id,record);
     if(older || s.sharedCursor===undefined)s.sharedCursor=page.cursor;
     s.data={...page,requests:[...s.records.values()].sort((a,b)=>a.sequence-b.sequence)};
+    s.outbox.ingest(page.requests,directory.owner);
     if(!s.target)s.target=s.data.current;
     if(s.viewing===undefined)viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);
     setTaskSurfaceScope('space:'+s.id,s.target || '');
@@ -142,6 +177,7 @@ async function readOperation(s,operation,args={},actor=s.target) {
 }
 async function command(s,operation,args={}) {
   const id=crypto.randomUUID(),entry={id,state:'pending',args,actor:s.target};s.commands.set(id,entry);
+  entry.operation=operation;paint(s);
   try{Object.assign(entry,await readOperation(s,operation,{...args,commandId:id}));}
   catch(e){entry.state='failed';entry.error=e.message;s.error=e.message;}
   paint(s);return id;
@@ -178,7 +214,11 @@ async function loadHistory(s,older=false) {
       for(const form of s.formNodes.values())form.update();
       paint(s);
     }
-  }catch(e){if(s.viewing===viewing){s.error=e.message;paint(s);}}finally{s.loading.delete(viewing);}
+  }catch(e){if(s.viewing===viewing){
+    const starting=[...s.outbox.entries.values()].some(entry=>entry.request.target===viewing && ['sending','ready','dispatching'].includes(entry.state));
+    if(!starting || s.native.get(viewing)?.size)s.error=e.message;
+    paint(s);
+  }}finally{s.loading.delete(viewing);}
 }
 function choose(s,p) {
   const field=$('ti-field'),match=/(?:^|\s)@[^\s@]*$/.exec(field.value.slice(0,field.selectionStart));
@@ -280,7 +320,6 @@ function manage(s) {
   if(s.data.room.owner===directory.owner)d.box.append(button('生成一次性加入代码',async()=>{const result=await call('/rooms/'+s.id+'/invite',{});const code=element('input');code.value=result.token;code.readOnly=true;d.box.append(element('p','hint','24 小时有效，仅允许加入共享记录，不授予执行权限。'),code);code.select();}));
 }
 async function submit(s,text,attachments=[]) {
-  if(s.pending)return false;
   picker.hidden=true;
   if(text.startsWith('/') && !attachments.length) {
     if(text.trim()==='/help'){const d=dialog('指令');d.box.append(element('p','','@ 选择接收方；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
@@ -296,16 +335,12 @@ async function submit(s,text,attachments=[]) {
   }
   if(!s.target){chooseRecipient(s);throw new Error('先 @ 选择一个 Agent。');}
   if(attachments.some(image=>!image || image.actor!==s.target))throw new Error('图片接收方已变更，请等待重新上传完成。');
+  text=text.trim();if(text.length>64000)throw new Error('消息过长，请拆分后发送。');
   const images=attachments.map(image=>image.name);
-  s.pending=true;s.error='';s.sendError='';viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);paint(s);
-  try {
-    const request={id:crypto.randomUUID(),room:s.id,target:s.target,text,images,action:'execute',references:[...new Set(s.references)],contexts:s.contexts.slice()};
-    // Retain the same ID if the HTTP response is lost. Server idempotency rejects
-    // changed content under that ID and never repeats accepted native input.
-    const fingerprint=JSON.stringify([request.room,request.target,text,images,request.references,request.contexts]);
-    if(s.retry?.fingerprint===fingerprint)request.id=s.retry.id;else s.retry={id:request.id,fingerprint};
-    await call('/messages',request);s.retry=null;s.locked=false;s.references=[];s.contexts=[];s.view.latest();await refresh(s);void loadHistory(s);return true;
-  }catch(e){s.sendError=e.message;paint(s);throw e;}finally{s.pending=false;refreshTaskSurface();}
+  s.error='';viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);
+  const request={id:crypto.randomUUID(),room:s.id,target:s.target,text,images,action:'execute',references:[...new Set(s.references)],contexts:s.contexts.slice()};
+  s.outbox.enqueue(request,[...(s.native.get(s.target)?.values() || [])],!actorFor(s)?.task || s.cursors.has(s.target));
+  s.locked=false;s.references=[];s.contexts=[];paint(s);s.view.latest();return true;
 }
 async function uploadImage(id,file,signal) {
   const s=sessions.get(id.slice(6)),actor=actorFor(s);
@@ -324,7 +359,7 @@ export function initCollaboration(options={}) {
     owns:id=>typeof id==='string' && id.startsWith('space:'),
     show(id){const key=id.slice(6);if(!sessions.has(key))sessions.set(key,create(key));const s=active=sessions.get(key);s.root.hidden=false;document.body.classList.add('collaboration-open');s.view.show();void refresh(s).then(()=>loadHistory(s));},
     hide(){if(active){active.root.hidden=true;active=null;}picker.hidden=true;document.body.classList.remove('collaboration-open');},
-    state:()=>({connected:!!active?.data,running:active?.target===active?.viewing && active?.runtime?.status==='active',stopping:active?.pending,error:active?.error}),
+    state:()=>({connected:!!active?.data,running:active?.target===active?.viewing && active?.runtime?.status==='active',stopping:[...(active?.commands.values() || [])].some(c=>c.actor===active?.target && c.operation==='interrupt' && c.state==='pending'),error:active?.error}),
     upload:uploadImage,submit:(text,images)=>submit(active,text,images),stop:()=>command(active,'interrupt'),
     draft(text){const before=text.slice(0,$('ti-field').selectionStart),match=/(?:^|\s)@([^\s@]*)$/.exec(before);if(match)chooseRecipient(active,match[1]);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
     key(event){
@@ -341,5 +376,5 @@ export function initCollaboration(options={}) {
   });
   document.addEventListener('pointerdown',e=>{if(!picker.contains(e.target) && e.target!==$('ti-field'))picker.hidden=true;});
   void refreshDirectory().catch(()=>{});
-  timer=setInterval(()=>{if(document.hidden)return;if(active){const s=active;void refresh(s).then(()=>loadHistory(s));void pollReceipts(s);void refreshDirectory().catch(()=>{});}else void refreshDirectory().catch(()=>{});},2000);
+  timer=setInterval(()=>{if(document.hidden)return;if(active){const s=active;void refresh(s);void loadHistory(s);void s.outbox.poll();void pollReceipts(s);void refreshDirectory().catch(()=>{});}else void refreshDirectory().catch(()=>{});},1500);
 }

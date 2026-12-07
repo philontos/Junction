@@ -20,12 +20,16 @@ const file=path.join(temporary,'image.png');await fs.writeFile(file,png);
 let failUpload=false,taskReads=0;
 const tools=[{id:'codex',name:'Codex'},{id:'claude',name:'Claude Code'},{id:'pi',name:'Pi'},{id:'kimi',name:'Kimi'}];
 let upgraded=false;
+let postGate=null,nativeGate=null,gatedActor=null,rejectPost=false,dropPostResponse=false,rejectNative=false;
+let releasePost=()=>{},releaseNative=()=>{};
 const nodeApp=express();nodeApp.use(express.json());
 nodeApp.get('/api/tasks/options',(_req,res)=>res.json({...(upgraded?{collaboration_runtime:true,collaboration_images:true,collaboration_contexts:true}:{}),agents:tools}));
 nodeApp.get('/api/tasks',(_req,res)=>{taskReads++;res.json(Array.from({length:80},(_,id)=>({id,status:'running',agent:'codex',title:'Existing task '+id})));});
 nodeApp.post('/api/collaboration-runtime/actors/:id/attachments',express.raw({type:'image/*',limit:'25mb'}),async(req,res)=>{if(failUpload){failUpload=false;res.status(503).json({error:'Fixture upload retry'});return;}const image=await attachments.upload(req.params.id,req.headers['content-type'],req.body);uploads.push({actor:req.params.id,...image});res.json(image);});
 nodeApp.get('/api/collaboration-runtime/actors/:id/attachments/:name',async(req,res)=>{const [image]=await attachments.read(req.params.id,[req.params.name]);res.type(image.mime).send(image.data);});
 nodeApp.post('/api/collaboration-runtime/send',async(req,res)=>{
+  if(nativeGate && (!gatedActor || req.body.actor.id===gatedActor))await nativeGate;
+  if(rejectNative){rejectNative=false;res.status(400).json({error:'设备尚未就绪，内容未执行。'});return;}
   await attachments.read(req.body.actor.id,req.body.images);
   nativeCalls.push(req.body);const task=req.body.actor.task || 100+histories.size,rows=histories.get(task) || [];
   rows.push({id:req.body.id+'-user',kind:'user',text:req.body.text,images:(req.body.images || []).map(()=>({}))},{id:req.body.id+'-reply',kind:'assistant',text:'已按当前任务原则处理：'+req.body.text});histories.set(task,rows);
@@ -44,6 +48,12 @@ const devices=[device,device2];
 const broker={nodes:new Map(devices.map(d=>[d.id,{}])),async open(){return net.connect(node.address().port,'127.0.0.1');}};
 test.app.get('/api/repos/:id/branches',(_req,res)=>res.json(['main']));
 test.app.use('/api/collaboration',(_req,res)=>res.sendStatus(404));
+test.app.post('/hub/collaboration/messages',async(_req,res,next)=>{
+  if(postGate)await postGate;
+  if(rejectPost){rejectPost=false;res.status(400).json({error:'暂时无法提交，内容未执行。'});return;}
+  if(dropPostResponse){dropPostResponse=false;res.json=()=>{res.destroy();return res;};}
+  next();
+});
 const service=registerCollaboration(test.app,{db,devices:()=>devices,device:(id,owner)=>devices.find(d=>d.id===id && d.user_id===owner)},broker,test.url,()=>device.user_id);
 const browser=await launchBrowser(),{cdp,wait}=browser;
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -83,8 +93,19 @@ try {
   failUpload=true;await pick();await wait("document.querySelector('.ti-image[data-state=failed]')");
   await cdp.evaluate("document.querySelector('.ti-image-preview').click();true");await wait("document.querySelector('.ti-image[data-state=ready]')");
   assert.equal(nativeCalls.length,0,'uploading a first-message image does not start the agent');
-  await field('先做方案');await cdp.evaluate("document.querySelector('#ti-send').click();true");
+  postGate=new Promise(r=>releasePost=r);nativeGate=new Promise(r=>releaseNative=r);
+  await field('先做方案');await cdp.evaluate("document.querySelector('#ti-send').click();document.querySelector('#ti-send').click();true");
+  await wait("document.querySelector('.co-delivery[data-state=sending]') && document.querySelector('#ti-field').value===''");
+  assert.equal(nativeCalls.length,0,'echo and image are visible before any remote acceptance');
+  assert.equal(await cdp.evaluate("document.querySelectorAll('[data-message-id] .rd-bubble').length"),1,'a double click cannot enqueue duplicate messages');
+  assert.ok(await cdp.evaluate("document.querySelector('[data-message-id] img')?.src.includes('/attachments/')"));
+  await field('还可以继续写下一条');
+  postGate=null;releasePost();
+  await wait("document.querySelector('.co-delivery[data-state=dispatching]')");
+  assert.equal(await cdp.evaluate("document.querySelector('#ti-field').value"),'还可以继续写下一条');
+  nativeGate=null;releaseNative();
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：先做方案')");
+  assert.equal(await cdp.evaluate("[...document.querySelectorAll('.co-space .rd-bubble')].filter(n=>n.textContent==='先做方案').length"),1,'native history replaces the optimistic echo without duplication');
   assert.equal(nativeCalls.length,1);assert.equal(nativeCalls[0].actor.environment.repo_id,1);const first=nativeCalls[0].actor.id;assert.deepEqual(nativeCalls[0].images,[uploads[0].attachment]);
   await field('继续补充');await cdp.evaluate("document.querySelector('#ti-send').click();true");
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：继续补充')");
@@ -127,9 +148,9 @@ try {
   await cdp.evaluate("document.querySelector('#ti-send').click();true");
   await wait("document.querySelectorAll('.ti-image').length===0");await pause(500);
   assert.equal(nativeCalls.at(-1).text,'');assert.equal(nativeCalls.at(-1).actor.id,first);assert.deepEqual(nativeCalls.at(-1).images,[uploads.at(-1).attachment]);
-  const pictureId=nativeCalls.at(-1).id+'-user';
-  await wait(`document.querySelector('[data-item="${pictureId}"] img')?.complete`);
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-item="${pictureId}"] .rd-bubble')`),null,'image-only messages have no empty text bubble');
+  const pictureId=nativeCalls.at(-1).id;
+  await wait(`document.querySelector('[data-message-id="${pictureId}"] img')?.complete`);
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-message-id="${pictureId}"] .rd-bubble')`),null,'image-only messages have no empty text bubble');
   // Reopening a space uses its remembered recipient and conversation, not receipts.
   await cdp.send('Page.reload');await wait("document.querySelector('.co-task')");
   await cdp.evaluate("document.querySelector('.co-task').click();true");
@@ -181,13 +202,54 @@ try {
   assert.deepEqual(writeGrants,[{actor:third.id,workspace:second,allow:true}]);
   assert.equal(service.store.actor(third.id).task,nativeTask,'write approval does not restart or replace the session');
   await cdp.evaluate("document.querySelector('.co-dialog-head button').click();true");
-  for(const width of [320,390,1440]) {
+  // Failed submission remains inline; retry preserves the ID and the next draft.
+  const deliveredBefore=nativeCalls.length;
+  rejectPost=true;await field('失败后重试');await cdp.evaluate("document.querySelector('#ti-send').click();true");
+  await wait("document.querySelector('.co-delivery[data-state=failed]')");
+  const retryId=await cdp.evaluate("document.querySelector('.co-delivery[data-state=failed]').closest('[data-message-id]').dataset.messageId");
+  assert.equal(nativeCalls.length,deliveredBefore);await field('下一条草稿不应被清除');
+  await cdp.evaluate("document.querySelector('.co-delivery[data-state=failed] button').click();true");
+  await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：失败后重试')");
+  assert.equal(nativeCalls.at(-1).id,retryId);assert.equal(await cdp.evaluate("document.querySelector('#ti-field').value"),'下一条草稿不应被清除');
+  // An accepted message with a lost HTTP response is checked, never replayed.
+  nativeGate=new Promise(r=>releaseNative=r);dropPostResponse=true;
+  await field('回执丢失验证');await cdp.evaluate("document.querySelector('#ti-send').click();true");
+  await wait("document.querySelector('.co-delivery:is([data-state=unknown],[data-state=dispatching])')");
+  await cdp.evaluate("document.querySelector('.co-delivery[data-state=unknown] button')?.click();true");
+  await wait("document.querySelector('.co-delivery[data-state=dispatching]')");
+  nativeGate=null;releaseNative();
+  await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：回执丢失验证')");
+  assert.equal(nativeCalls.length,deliveredBefore+2,'checking a lost acceptance cannot duplicate a native send');
+  // A confirmed pre-execution device error can retry the exact same receipt.
+  rejectNative=true;await field('设备恢复后重试');await cdp.evaluate("document.querySelector('#ti-send').click();true");
+  await wait("document.querySelector('.co-delivery[data-state=failed]')");
+  const deviceRetryId=await cdp.evaluate("document.querySelector('.co-delivery[data-state=failed]').closest('[data-message-id]').dataset.messageId");
+  await cdp.evaluate("document.querySelector('.co-delivery[data-state=failed] button').click();true");
+  await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：设备恢复后重试')");
+  assert.equal(nativeCalls.at(-1).id,deviceRetryId);
+  // One actor may remain busy while another receives input in the same panel.
+  gatedActor=third.id;nativeGate=new Promise(r=>releaseNative=r);
+  await field('并行编码');await cdp.evaluate("document.querySelector('#ti-send').click();true");
+  await wait("document.querySelector('#ti-field').value===''");
+  await field('@');await cdp.evaluate("[...document.querySelectorAll('.co-picker .co-choice')].find(b=>b.textContent.includes('架构方案')).click();true");
+  await field('继续方案讨论');await cdp.evaluate("document.querySelector('#ti-send').click();true");
+  await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：继续方案讨论')");
+  assert.equal(nativeCalls.filter(c=>c.text==='并行编码').length,0,'the first actor is still busy');
+  assert.equal(nativeCalls.filter(c=>c.text==='继续方案讨论').length,1,'another actor can run independently');
+  await field('@');await cdp.evaluate("[...document.querySelectorAll('.co-picker .co-choice')].find(b=>b.textContent.includes('实现')).click();true");
+  await wait("document.querySelector('.co-space').textContent.includes('并行编码')");
+  assert.ok(!await cdp.evaluate("document.querySelector('.co-space').textContent.includes('继续方案讨论')"),'native conversations remain isolated');
+  nativeGate=null;gatedActor=null;releaseNative();
+  await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：并行编码')");
+  for(const width of [320,390,1440,2560]) {
     await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});await pause(200);
     assert.ok(await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth'),'no horizontal overflow');
     const visible=await cdp.evaluate("document.querySelector('.co-space:not([hidden])').getBoundingClientRect().height");assert.ok(visible>200);
     assert.ok(await cdp.evaluate("document.querySelector('.co-space:not([hidden])').getBoundingClientRect().top-document.querySelector('.termbar').getBoundingClientRect().bottom<5"),'conversation uses the whole content region');
+    const geometry=await cdp.evaluate("(()=>{const row=document.querySelector('.co-space:not([hidden]) .rd-row'),pane=document.querySelector('.co-space:not([hidden]) .ag-scroll');const r=row.getBoundingClientRect(),p=pane.getBoundingClientRect();return {inset:r.left-p.left,width:r.width,available:p.width}})()");
+    assert.ok(geometry.inset<30 && geometry.width>geometry.available-60,'conversation stays left aligned and fills available width');
     await shot('collaboration-'+width);
   }
-  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,toolCatalog:true,imageUpload:true,imageOnly:true,recipientImageIsolation:true,defaultConversation:true,repoGrouping:true,namedInstances:true,multiContext:true,workspaceApprovals:true,responsive:[320,390,1440]}));
+  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,toolCatalog:true,imageUpload:true,imageOnly:true,recipientImageIsolation:true,defaultConversation:true,repoGrouping:true,namedInstances:true,multiContext:true,workspaceApprovals:true,optimisticDelivery:true,inlineRetry:true,lostReceiptNoReplay:true,parallelInstances:true,leftAligned:true,responsive:[320,390,1440,2560]}));
 }catch(error){console.error(JSON.stringify({browser:browser.errors,nativeCalls:nativeCalls.length,rooms:service.store.rooms(device.user_id),page:await cdp.evaluate("({toasts:document.querySelector('#toasts')?.textContent,device:document.querySelector('#cloud-device-switcher')?.dataset.deviceId,body:document.body.className,space:document.querySelector('.co-mount')?.innerHTML})") }));await shot('collaboration-failure');throw error;}
-finally{await browser.close();await test.close();await new Promise(r=>node.close(r));db.close();await fs.rm(temporary,{recursive:true,force:true});}
+finally{releasePost();releaseNative();await browser.close();await test.close();node.closeAllConnections();await new Promise(r=>node.close(r));db.close();await fs.rm(temporary,{recursive:true,force:true});}

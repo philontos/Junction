@@ -76,3 +76,33 @@ test('native runtime pins contexts once before execution, retains receipts and f
   const failed=await restarted.send({...input,id:'fail',text:'fail',actor:{id:'another'}});
   assert.equal(failed.state,'failed');assert.equal(failed.task,null);assert.equal(calls.length,3);db.close();
 });
+test('retry reclaims only failed deliveries and still enforces sender identity and permissions',()=>{
+  const {db,store,room,a}=fixture();
+  store.submit({owner:'alice'},{id:'retry',room:room.id,target:a.id,text:'original'});
+  store.claim('retry');store.finish('retry','failed','device unavailable');
+  assert.throws(()=>store.retry('bob','retry'));
+  assert.equal(store.retry('alice','retry').state,'ready');assert.ok(store.claim('retry'));
+  store.finish('retry','unknown','lost response');
+  assert.equal(store.retry('alice','retry').state,'unknown');assert.equal(store.claim('retry'),null);
+  store.reconcile('retry','delivered');assert.equal(store.request('retry')?.state,'delivered');
+  assert.equal(store.retry('alice','retry').state,'delivered');assert.equal(store.claim('retry'),null);
+  assert.equal(store.request('retry')?.text,'original');db.close();
+});
+test('native receipt lookup never submits; explicit retries are limited to pre-execution failures',async()=>{
+  const db=new Database(':memory:');let captures=0,creates=0,submits=0,missing=true;
+  const runtime=new CollaborationRuntime(db,{
+    async contexts(){captures++;if(missing)throw Error('source unavailable');return {prompt:'history',snapshots:[]};},
+    async create(_input,record){creates++;record(42);return 42;},async prepare(){},
+    async submit(){submits++;throw Error('response lost after execution');},
+  });
+  const input={id:'message',actor:{id:'actor'},room:{id:'room'},text:'original',contexts:[{id:'source',task:1}]};
+  assert.equal((await runtime.send(input)).state,'failed');assert.equal(captures,1);assert.equal(creates,0);
+  assert.equal(runtime.receipt('message','other'),null);assert.equal(runtime.receipt('missing','actor'),null);
+  missing=false;assert.equal((await runtime.send(input)).state,'failed','a read/repeated send alone does not retry');
+  assert.equal((await runtime.send({...input,retry:true})).state,'delivered');assert.equal(creates,1);assert.equal(captures,2);
+  assert.equal(runtime.receipt('message','actor')?.task,42);assert.equal(creates,1);
+  const uncertain={...input,id:'uncertain',text:'another'};
+  assert.equal((await runtime.send(uncertain)).state,'unknown');
+  assert.equal((await runtime.send({...uncertain,retry:true})).state,'unknown');assert.equal(submits,1);
+  db.close();
+});

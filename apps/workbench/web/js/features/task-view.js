@@ -157,9 +157,11 @@ function submit(kind = "submit") {
   capture();
   const id = active, state = get(id);
   if (custom(id)) {
+    if (state.submitting) return;
     if (!state.draft.trim() && !images.items(id).length) return;
     if (!images.ready(id)) { paintStatus(); return; }
     const draft = state.draft, saved = images.snapshot(id), scope = state.scope;
+    state.submitting = true;
     void surface.submit(draft, saved.map(image => image.attachment)).then(accepted => {
       if (!accepted) return;
       for (const image of [...images.items(id)]) if (saved.some(sent => sent.file === image.file && sent.attachment === image.attachment)) images.remove(id, image);
@@ -168,7 +170,8 @@ function submit(kind = "submit") {
         state.draft = ""; state.start = state.end = 0;
         if (active === id) { field.value = ""; grow(); }
       }
-    }).catch(error => { if (active === id) status.textContent = error.message; });
+    }).catch(error => { if (active === id) status.textContent = error.message; })
+      .finally(() => { state.submitting = false; });
     return;
   }
   if (!images.ready(id)) { status.textContent = I18N.t(images.items(id).some(image => image.state === "failed") ? "image.failed" : "image.pending"); return; }

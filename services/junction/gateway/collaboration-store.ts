@@ -214,6 +214,18 @@ export class CollaborationStore {
     this.db.prepare("UPDATE collaboration_requests SET state=?,approved_by=? WHERE id=? AND state='auth-required'").run(accept?'ready':'rejected',owner,id);
     return this.request(id)!;
   }
+  retry(owner:string,id:string) {
+    const request=this.request(id);
+    if(!request || request.sender!==owner || request.source)throw new CloudError(404,'只能重试自己发送的消息。');
+    this.member(owner,request.room);
+    // Unknown is not failed: the node may already have executed it. Reclaiming
+    // failed work still rechecks permissions and the node's durable journal.
+    if(request.state==='failed')this.db.prepare("UPDATE collaboration_requests SET state='ready',error=NULL WHERE id=? AND state='failed'").run(id);
+    return this.request(id)!;
+  }
+  reconcile(id:string,state:'delivered'|'failed',error?:string) {
+    this.db.prepare("UPDATE collaboration_requests SET state=?,error=? WHERE id=? AND state IN ('dispatching','unknown')").run(state,error?.slice(0,500) || null,id);
+  }
   claim(id: string) {
     return this.db.transaction(() => {
       const request=this.request(id); if(!request || request.state!=='ready') return null;
