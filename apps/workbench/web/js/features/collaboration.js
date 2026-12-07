@@ -345,8 +345,9 @@ function chooseContexts(s) {
     const copy=element('span');copy.append(element('strong','',identity(p)),element('small','muted',`${deviceIdentity(p)} · #${p.task}`));row.append(check,copy);d.box.append(row);
   }
   if(!candidates.length)d.box.append(element('p','hint','其他实例开始对话后，会出现在这里，无需先发布。'));
-  d.box.append(button('应用',()=>{s.contexts=[...selected];s.references=s.references.filter(id=>selected.has(id));d.close();paint(s);}));
-  if(target.owner===directory.owner && target.task && target.device===currentDevice())d.box.append(button('添加仓库 Ref',async()=>{
+  const actions=element('div','co-dialog-actions');d.box.append(actions);
+  actions.append(button('应用',()=>{s.contexts=[...selected];s.references=s.references.filter(id=>selected.has(id));d.close();paint(s);}));
+  if(target.owner===directory.owner && target.task && target.device===currentDevice())actions.append(button('添加仓库 Ref',async()=>{
     try{const tasks=await api('/api/tasks'),task=tasks.find(t=>t.id===target.task);if(!task)throw new Error('任务尚未就绪。');d.close();openRuntimeReference({id:task.id,repoId:task.repo_id,title:target.name || task.title,agent:target.agent,references:task.references});}catch(e){note.textContent=e.message;}
   }));
 }
