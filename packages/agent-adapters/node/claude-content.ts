@@ -1,5 +1,6 @@
 import { contextItem, eventMessage, type Block } from './content.js';
 import type { AgentItem } from './session.js';
+import { claudeTaskNotification } from './browser/claude-notifications.js';
 export function claudeBlock(block: any): Block {
   if (block?.type === 'text') return { kind: 'text', text: block.text || '', native_type: block.type };
   if (block?.type === 'thinking') return { kind: 'reasoning', text: block.thinking || '', native_type: block.type };
@@ -35,13 +36,15 @@ export class ClaudeContent {
   private streamBlocks = new Map<number, any>();
   turnId = '';
   constructor(private sessionId: string) {}
-  private row(id: string, o: any, content: Block[], runtime: Partial<AgentItem> = {}) {
-    const message = eventMessage(id, this.turnId, content.every(b => b.kind === 'tool_result') ? 'tool' : o.type === 'user' ? 'user' : 'assistant', content,
+  private row(id: string, o: any, content: Block[], runtime: Partial<AgentItem> = {}, notification = false) {
+    const message = eventMessage(id, this.turnId, notification ? 'system' : content.every(b => b.kind === 'tool_result') ? 'tool' : o.type === 'user' ? 'user' : 'assistant', content,
       { record_type: `claude.${o.type}`, native_id: o.uuid, native_message_id: o.message?.id,
+        native_role: o.message?.role || o.type,
         native_session_id: this.sessionId, native_parent_id: o.parentUuid || o.parent_uuid,
         origin: o.projectionOrigin || 'native_event', turn_boundary: 'inferred_user_message',
         ...(o.parent_tool_use_id ? { native_tool_use_parent_id: o.parent_tool_use_id } : {}) });
     if (o.timestamp) message.timestamp = o.timestamp;
+    if (notification) message.is_meta = true;
     if (o.parent_tool_use_id || o.isSidechain) message.is_sidechain = true;
     return contextItem(message, runtime);
   }
@@ -50,6 +53,8 @@ export class ClaudeContent {
     const blocks = typeof o.message.content === 'string' ? [{ type: 'text', text: o.message.content }] : o.message.content || [];
     const id = o.uuid || o.message.id;
     if (!id) return [];
+    const notification = o.type === 'user' ? claudeTaskNotification(blocks, o.origin) : null;
+    if (notification) return [this.row(id, o, [notification], {}, true)];
     // Claude Code records harness-injected context as user-role records: skill
     // bodies, re-invocation notes, image references and compact summaries.
     // Native JSONL marks them `isMeta`; the live SDK stream and replay convert

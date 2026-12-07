@@ -10,6 +10,7 @@ const { cdp, wait } = browser;
 const content = new ClaudeContent('fixture-claude');
 const message = (type, uuid, blocks) => content.message({ type, uuid, message:{ id:uuid, content:blocks } });
 const send = item => test.agent.item(48,item);
+const notificationText = '<task-notification>\n<task-id>fixture-background</task-id>\n<tool-use-id>fixture-tool</tool-use-id>\n<status>completed</status>\n<summary>Background checks completed</summary>\n</task-notification>';
 const records = [
   ...message('user','prompt',[{type:'text',text:'统一的 Claude Code 会话'}]),
   ...message('assistant','reason',[{type:'thinking',thinking:'公开摘要：核对内容模型。'}]),
@@ -19,6 +20,11 @@ const records = [
   contextItem(eventMessage('image','prompt','system',[{kind:'attachment',resource:{kind:'embedded',availability:'raw_only',media_type:'image/png'}}],{record_type:'fixture'}),{images:[{}]}),
 ];
 records.forEach(send);
+const oldNotice = { id:'old-notification', turnId:'old-notification', kind:'user', title:'', text:notificationText,
+  context:{id:'old-notification',turn_id:'old-notification',role:'user',content:[{kind:'text',text:notificationText}],source:{record_type:'claude.user',lines:[]}} };
+send(oldNotice);
+const [newNotice] = message('user','new-notification',notificationText);
+send(newNotice);
 const type = async text => cdp.evaluate(`(() => {const f=document.getElementById('ti-field');f.value=${JSON.stringify(text)};f.dispatchEvent(new Event('input',{bubbles:true}));return true;})()`);
 try {
   await cdp.send('Page.addScriptToEvaluateOnNewDocument',{source:"localStorage.setItem('switchyard:onboarding-seen:demo-home-studio','1')"});
@@ -30,6 +36,19 @@ try {
   assert.equal(await cdp.evaluate("document.querySelector('[data-item=\"empty:0\"]')"),null);
   assert.equal(await cdp.evaluate("document.querySelector('[data-item=image] details')"),null);
   assert.equal(await cdp.evaluate("document.querySelector('[data-item=\"answer:0\"] strong').textContent"),'Claude Code');
+  for (const id of ['old-notification','new-notification']) {
+    await wait(`document.querySelector('[data-item="${id}"] summary')`);
+    assert.equal(await cdp.evaluate(`document.querySelector('[data-item="${id}"] .rd-role')`),null);
+    assert.ok(await cdp.evaluate(`document.querySelector('[data-item="${id}"] summary').textContent.includes('后台任务通知')`));
+    await cdp.evaluate(`document.querySelector('[data-item="${id}"] summary').click();true`);
+    assert.ok(await cdp.evaluate(`document.querySelector('[data-item="${id}"]').textContent.includes('Background checks completed')`));
+  }
+  const direct = await cdp.evaluate(`(async()=>{
+    const {renderAgentRow}=await import('/js/features/agent-content.js');
+    const row=renderAgentRow({target:{agent:'Claude'}},${JSON.stringify(oldNotice)});
+    return {user:!!row.querySelector('.rd-role.user'),title:row.querySelector('summary')?.textContent};
+  })()`);
+  assert.equal(direct.user,false); assert.ok(direct.title.includes('后台任务通知'));
   await type('/'); await wait("document.querySelector('.ag-menu:not([hidden])')");
   assert.equal(await cdp.evaluate("document.querySelector('.ag-menu').textContent.includes('/btw')"),false);
   await type('');
@@ -56,5 +75,5 @@ try {
   await wait("!document.querySelector('.ag-interaction')");
   assert.equal(test.writes.find(w=>w.operation==='answer').args.answer.answers['0'],'本地');
   assert.deepEqual(browser.errors,[]);
-  console.log(JSON.stringify({claude_unified:true,canonical_rendering:true,archive_renderer_shared:true,capability_menu:true,question_form:true,image_no_empty_fold:true,widths:[390,1440]}));
+  console.log(JSON.stringify({claude_unified:true,canonical_rendering:true,archive_renderer_shared:true,notification_roles:true,old_host_compatibility:true,capability_menu:true,question_form:true,image_no_empty_fold:true,widths:[390,1440]}));
 } finally { await browser.close(); await test.close(); }

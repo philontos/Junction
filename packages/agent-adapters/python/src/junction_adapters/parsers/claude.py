@@ -1,4 +1,5 @@
 from collections import defaultdict
+import re
 
 from junction_adapters.models import Block
 
@@ -19,6 +20,21 @@ METADATA = {
     "pr-link",
     "saved_hook_context",
 }
+
+
+def task_notification(content, origin):
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    if not isinstance(blocks, list) or not blocks or not all(isinstance(b, dict) and b.get("type") == "text" for b in blocks):
+        return None
+    text = "\n".join(string(b.get("text")) or "" for b in blocks)
+    wrapper = re.fullmatch(r"\s*<task-notification>\s*([\s\S]*?)\s*</task-notification>\s*", text)
+    def field(name):
+        match = re.search(rf"<{name}>([\s\S]*?)</{name}>", wrapper[1]) if wrapper else None
+        return match[1].strip() if match else None
+    complete = bool(field("task-id")) and field("status") in {"completed", "failed", "stopped"} and bool(field("summary"))
+    if not complete and not (isinstance(origin, dict) and origin.get("kind") == "task-notification"):
+        return None
+    return Block(kind="marker", name="后台任务通知" if complete else "任务通知", text=text, native_type="task_notification")
 
 
 def parse_claude(records: list[tuple[int, dict]], state: ParseState):
@@ -61,7 +77,10 @@ def parse_claude(records: list[tuple[int, dict]], state: ParseState):
             role = string(message.get("role")) or kind
             content = content_blocks(message.get("content"), state, line)
             native_id = native_id or identifier(message.get("id"))
-            if content and all(b.kind == "tool_result" for b in content):
+            notification = task_notification(message.get("content"), raw.get("origin")) if kind == "user" else None
+            if notification:
+                role, is_meta, content = "system", True, [notification]
+            elif content and all(b.kind == "tool_result" for b in content):
                 role = "tool"
             content += metadata_block(message, ("model", "usage", "stop_reason", "stop_sequence"), line=line)
             content += metadata_block(raw, ("requestId", "agentId", "permissionMode"), line=line)

@@ -31,7 +31,7 @@ test('history pages immutable native IDs and only recovers incomplete derived ta
 });
 test('an older read-view projection is discarded instead of rendering stale rows', async t => {
   const root = await fixture(t), file = path.join(root, 'projection');
-  await fs.writeFile(file, JSON.stringify({ projection: 'junction.claude-context/1',
+  await fs.writeFile(file, JSON.stringify({ projection: 'junction.claude-context/2',
     item: codexItem({ id: 'stale', type: 'agentMessage', text: 'Base directory for this skill: …' }, 'turn') }) + '\n');
   const store = new ClaudeHistory(file);
   assert.equal(await store.open(), true, 'a stale projection is reported for rebuild');

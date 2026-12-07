@@ -34,6 +34,7 @@ export type Entry =
   | { t: "user"; text: string }
   | { t: "assistant"; text: string }
   | { t: "thinking"; text: string }
+  | { t: "notice"; name: string; text: string }
   | { t: "tool_call"; id: string; name: string; arg: string; detail: string }
   | { t: "tool_result"; id: string; ok: boolean; output: string };
 

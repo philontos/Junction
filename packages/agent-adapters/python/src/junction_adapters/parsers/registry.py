@@ -30,7 +30,7 @@ class Adapter:
 
 ADAPTERS = {
     adapter.id: adapter for adapter in (
-        Adapter("claude", "1", "claude-code.jsonl", parse_claude),
+        Adapter("claude", "2", "claude-code.jsonl", parse_claude),
         Adapter("codex", "1", "codex-rollout.jsonl", parse_codex),
         Adapter("pi", "1", "pi-session.jsonl", parse_pi),
     )

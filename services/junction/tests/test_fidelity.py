@@ -66,6 +66,30 @@ def test_same_visible_message_with_changed_native_fields_is_not_collapsed():
     assert context.records[2].message_ids == context.records[0].message_ids
 
 
+@pytest.mark.parametrize("as_blocks", [False, True])
+@pytest.mark.parametrize("extra", [{}, {"isMeta": True}, {"isSynthetic": True}, {"origin": {"kind": "task-notification"}}])
+def test_claude_background_notification_is_not_user_speech(as_blocks, extra):
+    notice = "<task-notification>\n<task-id>fixture</task-id>\n<status>completed</status>\n<summary>Background command completed</summary>\n</task-notification>"
+    body = [{"type": "text", "text": notice}] if as_blocks else notice
+    raw = jsonl(
+        {"type": "user", "uuid": "u", "message": {"role": "user", "content": "Run checks"}},
+        {"type": "user", "uuid": "n", "parentUuid": "u", "message": {"role": "user", "content": body}, **extra},
+        {"type": "assistant", "uuid": "a", "parentUuid": "n", "message": {"role": "assistant", "content": "Done"}},
+    )
+    context = normalize(raw, "claude")
+    prompt, notification, answer = context.session.messages
+    assert notification.role == "system" and notification.is_meta
+    assert notification.content[0].name == "后台任务通知" and notification.content[0].text == notice
+    assert notification.source.native_role == "user" and notification.source.native_id == "n"
+    assert notification.turn_id == answer.turn_id == prompt.turn_id
+    assert context.parser_version.endswith("+claude.2")
+    record = context.records[1]
+    assert record.sha256 == hashlib.sha256(raw[record.byte_offset:record.byte_offset + record.byte_length]).hexdigest()
+    for quoted in ("Explain this: " + notice, "```xml\n" + notice + "\n```", "<task-notification>unfinished"):
+        message = normalize(jsonl({"type": "user", "message": {"role": "user", "content": quoted}}), "claude").session.messages[0]
+        assert message.role == "user" and message.content[0].text == quoted
+
+
 def test_codex_arguments_keep_lexical_form_and_lifecycle_data():
     args = '{ "n": 1.00, "label": "\\u4e2d" }'
     raw = jsonl(

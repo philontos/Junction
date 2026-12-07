@@ -1,7 +1,9 @@
 // One presentation projection for live Agent events, legacy reading and shared
 // junction.context/1 messages. Runtime status belongs to the row, not the archive.
+import { claudeNotificationContext } from './claude-notifications.js';
 export const contentText = value => value == null ? '' : typeof value === 'string' ? value : Array.isArray(value) && value.every(b => (b?.kind || b?.type) === 'text') ? value.map(b => b.text || '').join('\n') : JSON.stringify(value, null, 2);
 export function projectContext(message, runtime = {}) {
+  message = claudeNotificationContext(message);
   const blocks = message.content || [], first = blocks.find(b => b.kind !== 'attachment');
   const text = blocks.filter(b => b.kind === 'text').map(b => b.text || '').join('\n');
   let kind = ['user', 'assistant'].includes(message.role) ? message.role : 'notice';
@@ -45,11 +47,12 @@ export function legacyContext(row, id = row.id || 'legacy') {
   const role = row.t || row.type, content = [];
   if (['user', 'assistant', 'local'].includes(role)) content.push({ kind: 'text', text: row.text || '' });
   else if (role === 'thinking') content.push({ kind: 'reasoning', text: row.text || '' });
+  else if (role === 'notice') content.push({ kind: 'marker', name: row.name, text: row.text || '' });
   else if (role === 'tool_call') {
     content.push({ kind: 'tool_call', name: row.name, call_id: row.id, arguments_text: row.detail || row.arg || '' });
     if (row.result) content.push({ kind: 'tool_result', call_id: row.id, output: row.result.output, is_error: !row.result.ok });
   } else if (role === 'tool_result') content.push({ kind: 'tool_result', call_id: row.id, output: row.output, is_error: !row.ok });
   else content.push({ kind: 'unknown', output: row });
-  return { id, turn_id: '', role: role === 'user' || role === 'local' ? 'user' : 'assistant', content,
+  return { id, turn_id: '', role: role === 'notice' ? 'system' : role === 'user' || role === 'local' ? 'user' : 'assistant', content,
     source: { lines: [], record_type: 'legacy_reading', origin: 'legacy_projection' } };
 }
