@@ -7,6 +7,7 @@ import { statusContent } from './agent-status.js';
 import { openTaskSurface } from './terminal.js';
 import { state } from '../core/state.js';
 import {createCollaborationOutbox} from '../core/collaboration-outbox.js';
+import {joinTask,inviteToTask} from './collaboration-invitations.js';
 import { registerTaskSurface, refreshTaskSurface, setTaskSurfaceScope } from './task-view.js';
 
 // Shared spaces belong to the cloud. A workspace can be showing a node whose
@@ -21,6 +22,7 @@ const labels={codex:'Codex',claude:'Claude Code',kimi:'Kimi',pi:'Pi',shell:'Shel
 const deviceIdentity=p=>p?`${p.deviceName || directory.devices.find(d=>d.id===p.device)?.name || p.device.slice(0,8)} · ${labels[p.agent] || p.agent}`:'Agent';
 const identity=p=>p?`${p.name || p.description || '未命名实例'} · ${labels[p.agent] || p.agent}`:'Agent';
 const actorFor=(s,id=s.target)=>s.data?.participants.find(p=>p.id===id);
+const readOnly=s=>(s.data?.room || directory.rooms.find(room=>room.id===s.id))?.access==='view';
 const stateLabel=state=>({'auth-required':'等待审批',ready:'等待送达',dispatching:'正在送达',delivered:'已送达',rejected:'已拒绝',unknown:'送达状态待核对',failed:'发送失败',canceled:'已取消'}[state] || state);
 function error(message) { if(active){active.error=message;refreshTaskSurface();}else toast(message,'error'); }
 
@@ -38,15 +40,20 @@ async function refreshDirectory() {
 }
 const escape=value=>String(value || '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const currentDevice=()=>$('cloud-device-switcher')?.dataset.deviceId;
+const taskCard=r=>`<button class="card task co-task" data-space="${escape(r.id)}" data-pane="space:${escape(r.id)}"><strong>${escape(r.title)}</strong><span class="muted">${escape(r.access==='view'?I18N.t('task.viewOnly'):r.environment.base_branch || r.description || '选择 Agent 开始工作')}</span></button>`;
 export function collaborationCards(repoId=null) {
-  return directory.rooms.filter(r=>r.environment.device===currentDevice() && (repoId===null?(!r.environment.repo_id || !state.repos.some(repo=>repo.id===r.environment.repo_id)):r.environment.repo_id===repoId)).map(r=>
-    `<button class="card task co-task" data-space="${escape(r.id)}" data-pane="space:${escape(r.id)}"><strong>${escape(r.title)}</strong><span class="muted">${escape(r.environment.base_branch || r.description || '选择 Agent 开始工作')}</span></button>`).join('');
+  return directory.rooms.filter(r=>r.owner===directory.owner && r.environment.device===currentDevice() && (repoId===null?(!r.environment.repo_id || !state.repos.some(repo=>repo.id===r.environment.repo_id)):r.environment.repo_id===repoId)).map(taskCard).join('');
+}
+export function joinedCollaborationTasks() {
+  const rooms=directory.rooms.filter(r=>r.owner!==directory.owner);
+  return rooms.length?`<div class="grp open co-joined-tasks"><div class="grp-head static"><span class="grp-name">${I18N.t('task.joined')}</span></div>${rooms.map(taskCard).join('')}</div>`:'';
+}
+export function collaborationTaskMenu() {
+  return collaborationAvailable()?`<details class="mh-task-menu"><summary aria-label="${I18N.t('task.actions')}" title="${I18N.t('task.actions')}">⋯</summary><div class="mh-menu"><button type="button" class="mh-join-task" data-collaboration-join>${I18N.t('task.joinByCode')}</button></div></details>`:'';
 }
 export function collaborationBoundTask(id) {return (directory.bindings || []).some(b=>b.device===currentDevice() && b.task===id && directory.rooms.some(room=>room.id===b.room));}
 async function join() {
-  const d=dialog('加入任务空间'),input=element('input');input.placeholder='粘贴邀请代码';
-  const note=element('p','hint','加入共享空间不会获得控制他人 Agent 的权限。');
-  d.box.append(input,note,button('加入',async()=>{try{const room=await call('/join',{token:input.value.trim()});d.close();await refreshDirectory();openSpace(room.id);}catch(e){note.textContent=e.message;}}));input.focus();
+  joinTask({call,dialog,onJoined:async room=>{await refreshDirectory();openSpace(room.id);}});
 }
 export async function createSpace(title,description,environment) {
   const device=$('cloud-device-switcher')?.dataset.deviceId;
@@ -119,16 +126,21 @@ function sharedRow(s,row) {
   if(snapshots.length)footer.append(button(`引用 ${snapshots.length} 个 Context`,()=>{const d=dialog('Context 来源');for(const source of snapshots)d.box.append(element('p','co-principles',`${source.name || source.actor} · #${source.task}\nContext ${source.context_id}\n版本 ${source.revision_id}`));}));
   if(r.error) footer.append(element('span','rd-delivery',r.error));
   const outgoing=s.outbox.entries.get(r.id);
-  if(outgoing && ['failed','unknown'].includes(r.state))footer.append(button(r.state==='failed'?'重试':'核对送达',()=>void s.outbox.check(outgoing,true)));
-  if(r.state==='auth-required' && target?.owner===directory.owner) {
+  if(!readOnly(s) && outgoing && ['failed','unknown'].includes(r.state))footer.append(button(r.state==='failed'?'重试':'核对送达',()=>void s.outbox.check(outgoing,true)));
+  if(!readOnly(s) && r.state==='auth-required' && target?.owner===directory.owner) {
     for(const [label,accept] of [['允许这一次',true],['拒绝',false]])footer.append(button(label,async()=>{try{await call('/messages/'+r.id+'/decision',{accept});await refresh(s);}catch(e){error(e.message);}}));
   }
-  if(r.action==='receive' && r.state==='delivered' && target?.owner===directory.owner) footer.append(button('交给此 Agent 继续',async()=>{
+  if(!readOnly(s) && r.action==='receive' && r.state==='delivered' && target?.owner===directory.owner) footer.append(button('交给此 Agent 继续',async()=>{
     await call('/messages',{id:crypto.randomUUID(),room:s.id,target:target.id,action:'execute',text:`请基于已接收的协作资料继续。来源记录 ${r.id}；来源用户 ${r.sender}。\n\n${r.text}`});await refresh(s);
   }));
   node.append(footer);return node;
 }
 function paintHeader(s) {
+  if(readOnly(s)) {
+    const key='readonly:'+!!s.data;
+    if(s.headerKey!==key) {s.headerKey=key;const info=button('任务信息',()=>manage(s),'co-manage');info.disabled=!s.data;s.header.replaceChildren(element('span','co-readonly-label','只读 · 共享协作记录'),info);}
+    s.notice.textContent=s.error || '可查看任务信息与共享记录。Agent 的原生对话仅对所有者开放。';s.notice.hidden=false;return;
+  }
   const receiver=actorFor(s), approvals=s.data?.requests.filter(r=>r.state==='auth-required' && actorFor(s,r.target)?.owner===directory.owner).length || 0;
   const workspaceApprovals=(s.data?.participants || []).filter(p=>p.owner===directory.owner).reduce((n,p)=>n+(p.workspace?.state==='pending'?1:0)+(p.workspaceGrants || []).filter(g=>g.state==='pending').length,0);
   const headerKey=JSON.stringify([receiver,s.viewing,s.locked,approvals,workspaceApprovals,s.contexts]);
@@ -149,6 +161,7 @@ function paintHeader(s) {
 
 function paint(s) {
   if(active!==s)return;
+  document.body.classList.toggle('collaboration-readonly',readOnly(s));
   paintHeader(s);
   const rows=s.viewing?s.outbox.rows(s.viewing,[...(s.native.get(s.viewing)?.values() || [])].filter(hasAgentContent)):(s.data?.requests || []).map(r=>{
     const old=s.rows.get(r.id),version=JSON.stringify([r.state,r.error,r.snapshots]);if(old?.version===version)return old;
@@ -166,7 +179,8 @@ async function refresh(s,older=false) {
     s.data={...page,requests:[...s.records.values()].sort((a,b)=>a.sequence-b.sequence)};
     s.outbox.ingest(page.requests,directory.owner);
     if(!s.target)s.target=s.data.current;
-    if(s.viewing===undefined)viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);
+    if(readOnly(s))viewActor(s,null);
+    else if(s.viewing===undefined)viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);
     setTaskSurfaceScope('space:'+s.id,s.target || '');
     paint(s);
   }catch(e){s.error=e.message;paint(s);}finally{s.refreshing=false;}
@@ -228,6 +242,7 @@ function choose(s,p) {
   picker.hidden=true;field.dispatchEvent(new Event('input'));field.focus({preventScroll:true});paint(s);void loadHistory(s);
 }
 function chooseRecipient(s,query='') {
+  if(readOnly(s))return;
   picker.replaceChildren();picker.hidden=false;
   picker.append(element('div','co-picker-title',s.locked?'添加引用（接收方保持锁定）':'选择接收方'));
   for(const p of s.data?.participants || [])if((identity(p)+' '+deviceIdentity(p)+' '+p.description).toLowerCase().includes(query.toLowerCase())) {
@@ -287,11 +302,11 @@ function workspaceDialog(s,p) {
   }
 }
 function manage(s) {
-  const d=dialog('实例与授权');
+  const d=dialog(readOnly(s)?'任务信息':'实例与授权');
   const description=element('p','co-principles',s.data.room.description || '未设置任务原则');d.box.append(description);
   for(const p of s.data.participants) {
     const row=element('div','co-policy');row.append(element('strong','',identity(p)),element('span','muted',deviceIdentity(p)+(p.description?' · '+p.description:'')));
-    if(p.owner===directory.owner) {
+    if(!readOnly(s) && p.owner===directory.owner) {
       row.append(button('重命名',()=>{d.close();renameInstance(s,p);}));
       const workspace=p.workspace || {workspace:p.id,state:'approved'},primary=actorFor(s,workspace.workspace);
       row.append(element('span','hint',workspace.workspace===p.id?'独立工作区':`工作区：${identity(primary)} · ${{pending:'等待确认',approved:'已登记',rejected:'已拒绝'}[workspace.state]}`));
@@ -309,17 +324,19 @@ function manage(s) {
       }
     }d.box.append(row);
   }
-  const own=s.data.participants.filter(p=>p.owner===directory.owner),other=s.data.participants.filter(p=>p.owner!==directory.owner);
+  const own=s.data.participants.filter(p=>!readOnly(s) && p.owner===directory.owner),other=s.data.participants.filter(p=>p.owner!==directory.owner);
   for(const a of own)for(const b of other)for(const action of ['receive','execute']) {
     const row=element('div','co-policy'),note=element('span','hint',`${identity(a)} ↔ ${identity(b)} · ${action==='receive'?'接收资料':'执行指令'}`);
     row.append(note,...[['同意持续互信',true],['撤销我的同意',false]].map(([label,allow])=>button(label,async()=>{
       const result=await call('/trust',{from:a.id,to:b.id,action,allow});note.textContent=result.active?'双方已同意，此范围持续有效。':allow?'已记录你的同意；仍需对方同意，且双方均为持续授权。':'已撤销；之后的消息需要逐次确认。';
     })));d.box.append(row);
   }
-  d.box.append(button('加入其他任务',()=>{d.close();join();}));
-  if(s.data.room.owner===directory.owner)d.box.append(button('生成一次性加入代码',async()=>{const result=await call('/rooms/'+s.id+'/invite',{});const code=element('input');code.value=result.token;code.readOnly=true;d.box.append(element('p','hint','24 小时有效，仅允许加入共享记录，不授予执行权限。'),code);code.select();}));
+  if(s.data.room.owner===directory.owner) {
+    const invitation=element('div','co-invitation');invitation.append(element('p','hint','邀请其他账号查看此任务'),button('生成邀请码',()=>{d.close();inviteToTask({call,dialog,room:s.data.room});}));d.box.append(invitation);
+  }
 }
 async function submit(s,text,attachments=[]) {
+  if(readOnly(s))throw new Error('此任务为只读，暂不支持参与执行。');
   picker.hidden=true;
   if(text.startsWith('/') && !attachments.length) {
     if(text.trim()==='/help'){const d=dialog('指令');d.box.append(element('p','','@ 选择接收方；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
@@ -344,6 +361,7 @@ async function submit(s,text,attachments=[]) {
 }
 async function uploadImage(id,file,signal) {
   const s=sessions.get(id.slice(6)),actor=actorFor(s);
+  if(readOnly(s))throw new Error('此任务为只读。');
   if(!actor)throw new Error('先 @ 选择接收图片的 Agent。');
   const response=await fetch(nodePath(`${url}/actors/${actor.id}/attachments`),{method:'POST',signal,headers:{'content-type':file.type},body:file});
   const data=await response.json().catch(()=>({}));
@@ -353,12 +371,18 @@ async function uploadImage(id,file,signal) {
 export function initCollaboration(options={}) {
   if(!collaborationAvailable())return;
   onDirectory=options.onDirectory || onDirectory;
-  $('m-list').addEventListener('click',event=>{const card=event.target.closest('[data-space]');if(card)openSpace(card.dataset.space);});
+  $('m-list').addEventListener('click',event=>{
+    const joinButton=event.target.closest('[data-collaboration-join]');
+    if(joinButton){joinButton.closest('details').open=false;void join();return;}
+    const card=event.target.closest('[data-space]');if(card)openSpace(card.dataset.space);
+  });
+  document.addEventListener('click',event=>{for(const menu of document.querySelectorAll('.mh-task-menu[open]'))if(!menu.contains(event.target))menu.open=false;});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')for(const menu of document.querySelectorAll('.mh-task-menu[open]')){menu.open=false;menu.querySelector('summary').focus();}});
   mount=element('div','co-mount');$('term').before(mount);picker=element('div','co-picker');picker.hidden=true;$('term-input').append(picker);
   registerTaskSurface({
     owns:id=>typeof id==='string' && id.startsWith('space:'),
-    show(id){const key=id.slice(6);if(!sessions.has(key))sessions.set(key,create(key));const s=active=sessions.get(key);s.root.hidden=false;document.body.classList.add('collaboration-open');s.view.show();void refresh(s).then(()=>loadHistory(s));},
-    hide(){if(active){active.root.hidden=true;active=null;}picker.hidden=true;document.body.classList.remove('collaboration-open');},
+    show(id){const key=id.slice(6);if(!sessions.has(key))sessions.set(key,create(key));const s=active=sessions.get(key);s.root.hidden=false;document.body.classList.add('collaboration-open');s.view.show();paint(s);void refresh(s).then(()=>loadHistory(s));},
+    hide(){if(active){active.root.hidden=true;active=null;}picker.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
     state:()=>({connected:!!active?.data,running:active?.target===active?.viewing && active?.runtime?.status==='active',stopping:[...(active?.commands.values() || [])].some(c=>c.actor===active?.target && c.operation==='interrupt' && c.state==='pending'),error:active?.error}),
     upload:uploadImage,submit:(text,images)=>submit(active,text,images),stop:()=>command(active,'interrupt'),
     draft(text){const before=text.slice(0,$('ti-field').selectionStart),match=/(?:^|\s)@([^\s@]*)$/.exec(before);if(match)chooseRecipient(active,match[1]);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},

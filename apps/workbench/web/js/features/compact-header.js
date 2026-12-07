@@ -16,6 +16,7 @@ export function initCompactHeader() {
   const workspaceActions = [
     ['app-add-repo', 'repo.modalTitle', '.mh-add-repo'],
     ['app-new-task', 'header.independentTask', '.mh-new-task'],
+    ['app-join-task', 'task.joinByCode', '.mh-join-task'],
     ['app-new-shell', 'local.new', '.shell-new'],
     ['app-update-node', 'header.updateNode', '#self-update'],
   ].map(([id, label, selector]) => {

@@ -165,6 +165,10 @@
       // task modal
       "task.modalTitle": "新建任务",
       "task.new": "任务",
+      "task.actions": "任务操作",
+      "task.joinByCode": "通过邀请码加入任务",
+      "task.joined": "参与的任务",
+      "task.viewOnly": "只读",
       "task.workspaceLabel": "工作位置",
       "task.directoryMode": "工作目录",
       "task.managedTitle": "独立工作区",
@@ -608,6 +612,10 @@
 
       "task.modalTitle": "New task",
       "task.new": "Task",
+      "task.actions": "Task actions",
+      "task.joinByCode": "Join task with invite code",
+      "task.joined": "Joined tasks",
+      "task.viewOnly": "View only",
       "task.workspaceLabel": "Workspace",
       "task.directoryMode": "Working directory",
       "task.managedTitle": "Task workspace",

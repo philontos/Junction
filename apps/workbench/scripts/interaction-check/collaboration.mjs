@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import express from 'express';
 import { fixture } from './fixture.mjs';
 import { launchBrowser } from './browser.mjs';
+import { checkInvitations } from './collaboration-invitations.mjs';
 import { registerCollaboration } from '../../../../services/junction/gateway/collaboration.ts';
 const require=createRequire(new URL('../../../../services/junction/gateway/package.json',import.meta.url)),Database=require('better-sqlite3');
 const test=await fixture({cloud:true,unified:true}),db=new Database(':memory:');
@@ -250,6 +251,7 @@ try {
     assert.ok(geometry.inset<30 && geometry.width>geometry.available-60,'conversation stays left aligned and fills available width');
     await shot('collaboration-'+width);
   }
-  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,toolCatalog:true,imageUpload:true,imageOnly:true,recipientImageIsolation:true,defaultConversation:true,repoGrouping:true,namedInstances:true,multiContext:true,workspaceApprovals:true,optimisticDelivery:true,inlineRetry:true,lostReceiptNoReplay:true,parallelInstances:true,leftAligned:true,responsive:[320,390,1440,2560]}));
+  await checkInvitations({cdp,wait,pause,shot,store:service.store,owner:device.user_id,room:service.store.actor(first).room});
+  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,toolCatalog:true,imageUpload:true,imageOnly:true,recipientImageIsolation:true,defaultConversation:true,repoGrouping:true,namedInstances:true,multiContext:true,workspaceApprovals:true,optimisticDelivery:true,inlineRetry:true,lostReceiptNoReplay:true,parallelInstances:true,leftAligned:true,readOnlyInvitations:true,globalJoin:true,responsive:[320,390,1440,2560]}));
 }catch(error){console.error(JSON.stringify({browser:browser.errors,nativeCalls:nativeCalls.length,rooms:service.store.rooms(device.user_id),page:await cdp.evaluate("({toasts:document.querySelector('#toasts')?.textContent,device:document.querySelector('#cloud-device-switcher')?.dataset.deviceId,body:document.body.className,space:document.querySelector('.co-mount')?.innerHTML})") }));await shot('collaboration-failure');throw error;}
 finally{releasePost();releaseNative();await browser.close();await test.close();node.closeAllConnections();await new Promise(r=>node.close(r));db.close();await fs.rm(temporary,{recursive:true,force:true});}
