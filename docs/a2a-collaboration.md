@@ -142,9 +142,10 @@ upgrade action and cannot acquire a new participant until their runtime supports
 collaboration. Compare release revisions, not just the shared package version.
 
 The main panel follows the current recipient and uses the shared structured
-renderer for its conversation. The first `@` chooses a receiver; later mentions
-in the same message are references. Sending without a new mention continues that
-receiver. Collaboration receipts and the original native session are secondary
+renderer for its conversation. A leading `@` or the header's Agent button chooses
+a receiver. An `@` inside the message body adds a private Context source without
+switching the recipient or dispatching to the referenced instance. Sending without
+a recipient change continues the current receiver. Collaboration receipts and the original native session are secondary
 views, not a required step in normal messaging. Another owner's private native
 transcript is never exposed merely because they joined the space.
 
@@ -181,6 +182,13 @@ revision, and writes a private per-delivery bundle with query readers. It inject
 an index and instructions to read selected sources, not a concatenated transcript.
 The delivery receipt preserves source IDs, revision IDs and hashes. Capture errors
 fail before starting execution. No selection means no other history is imported.
+The composer and the Context selection dialog share one source list. Body mentions
+add both the source ID to `contexts` and its identity to `references`; visible,
+removable chips show the selected sources before sending. Repeated selection is
+deduplicated and clearing a chip removes its Context and identity reference.
+Each message captures the sources at delivery time; selections reset after enqueue.
+Mention suggestions never start a new source instance or silently fall back to an
+identity-only reference when its Context cannot be read.
 
 `send ID --execute [text-file] --contexts ID,ID` exposes the same operation to a
 registered Agent. Cross-owner provenance follows referenced sources; Context

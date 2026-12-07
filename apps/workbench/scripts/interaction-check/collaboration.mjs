@@ -10,6 +10,7 @@ import express from 'express';
 import { fixture } from './fixture.mjs';
 import { launchBrowser } from './browser.mjs';
 import { checkInvitations } from './collaboration-invitations.mjs';
+import { checkContextMentions } from './collaboration-mentions.mjs';
 import { registerCollaboration } from '../../../../services/junction/gateway/collaboration.ts';
 const require=createRequire(new URL('../../../../services/junction/gateway/package.json',import.meta.url)),Database=require('better-sqlite3');
 const test=await fixture({cloud:true,unified:true}),db=new Database(':memory:');
@@ -123,6 +124,7 @@ try {
   await cdp.evaluate("document.querySelector('#ti-send').click();true");
   await wait("document.querySelector('#ti-field').value===''");await pause(300);
   assert.equal(nativeCalls.length,3);assert.equal(nativeCalls[2].actor.agent,'claude');assert.deepEqual(nativeCalls[2].references,[first]);
+  assert.deepEqual(nativeCalls[2].contexts.map(c=>c.id),[first],'body mentions include Context, not only identity');
   const second=nativeCalls[2].actor.id;
   service.store.policy(device.user_id,second,'once');
   const pending=service.store.submit({owner:device.user_id,actor:first},{id:'needs-approval',room:service.store.actor(first).room,target:second,text:'交接结果，请继续'});
@@ -242,6 +244,7 @@ try {
   assert.ok(!await cdp.evaluate("document.querySelector('.co-space').textContent.includes('继续方案讨论')"),'native conversations remain isolated');
   nativeGate=null;gatedActor=null;releaseNative();
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：并行编码')");
+  await checkContextMentions({cdp,field,wait,nativeCalls,first,second,third});
   for(const width of [320,390,1440,2560]) {
     await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});await pause(200);
     assert.ok(await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth'),'no horizontal overflow');

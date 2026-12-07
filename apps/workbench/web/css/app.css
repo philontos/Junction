@@ -264,6 +264,11 @@ header { padding: 12px 18px; background: var(--surface); border-bottom: 1px soli
 .co-choice { display:flex; flex-direction:column; text-align:left; width:100%; gap:4px; padding:10px; margin:3px 0; border-left:3px solid var(--co-ink,var(--border)); }
 .co-choice span { font-size:12px; overflow-wrap:anywhere; }
 .co-choice.selected { outline:1px solid var(--accent); outline-offset:-1px; }
+.co-context-draft { display:flex; align-items:center; gap:6px; overflow-x:auto; padding:0 0 6px; }
+.co-context-draft[hidden] { display:none; }
+.co-context-label { flex:none; font-size:12px; color:var(--muted); }
+.co-context-chip { display:flex; align-items:center; gap:8px; flex:none; max-width:min(280px,75%); padding:3px 8px; font-size:12px; border-left:3px solid var(--co-ink,var(--border)); }
+.co-context-name { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .co-dialog { display:flex; z-index:300; }
 .co-dialog .modal { max-height:85dvh; overflow:auto; }
 .co-dialog-head { justify-content:space-between; margin-bottom:14px; }
