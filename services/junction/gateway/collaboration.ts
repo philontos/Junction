@@ -108,6 +108,7 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
   handler.post('/rooms/:id/invite',route((req,owner)=>({token:store.invite(owner,req.params.id)})));
   handler.get('/devices/:id/catalog',route(async(req,owner)=>({options:await collaborationOptions(req.params.id,owner),tasks:[]})));
   handler.post('/rooms/:id/actors',route(async(req,owner)=>{
+    store.editor(owner,req.params.id);
     const room=store.room(owner,req.params.id), device=accounts.device(String(req.body.device),owner);
     if(!device) throw new CloudError(404,'只能添加自己设备上的 Agent。');
     if(req.body.instance && room.environment.device!==device.id)throw new CloudError(400,'当前任务只在所选设备创建实例。');
@@ -153,6 +154,7 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
     return {active:store.permissions.trusted(a,b,req.body.action)};
   }));
   handler.post('/messages',route(async(req,owner)=>{
+    store.editor(owner,req.body.room);
     if(req.body.contexts?.length) {
       const target=store.actor(req.body.target);
       if(!target || target.owner!==owner)throw new CloudError(403,'只能引用到自己的实例。');

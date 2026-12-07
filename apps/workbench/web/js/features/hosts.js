@@ -1,4 +1,4 @@
-import {collaborationCards,collaborationBoundTask} from "./collaboration.js";
+import {collaborationCards,collaborationBoundTask,collaborationTaskMenu,joinedCollaborationTasks} from "./collaboration.js";
 import { handoffReportButton } from "./handoff-report.js";
 // Machines (hosts): col1 icon rail + col2 list. Loads the host list, renders the
 // rail (renderRail) and the active machine's repos+tasks (renderList, via
@@ -436,7 +436,10 @@ function renderListHtml() {
   // #m-list and yank the dragged node; cleanup() re-renders once on drop.
   if (isEditingTask() || isDraggingTask()) { lastListHtml = null; return; }
   const h = state.hostsById[state.activeHostId];
-  if (!h) { $("m-list").innerHTML = ""; lastListHtml = ""; lastListHost = null; return; }
+  if (!h) {
+    const html=`<div class="mh mh-local"><span class="mh-name">${t('workspace.tasks')}</span>${collaborationTaskMenu()}</div>`+joinedCollaborationTasks();
+    if(lastListHtml!==html)$("m-list").innerHTML=html;lastListHtml=html;lastListHost=null;return;
+  }
   const isLocal = h.kind === "local";
   const online = isLocal || h.status === "online";
   const tasks = allTasks().filter(t=>!collaborationBoundTask(t.id));
@@ -484,7 +487,7 @@ function renderListHtml() {
     </div>` : "";
   const cloud=!!nodeBase() || document.body.classList.contains('cloud-workspace');
   const title=isLocal ? t(cloud ? "workspace.tasks" : "host.local") : cloud ? `SSH · ${h.name}` : h.name;
-  const header = `<div class="mh${isLocal ? " mh-local" : ""}">${cloud && isLocal ? "" : `<span class="mh-ic">${isLocal ? `<span class="j-icon" data-icon="monitor" aria-hidden="true"></span>` : `<span class="j-icon" data-icon="server" aria-hidden="true"></span>`}</span>`}<span class="mh-name" title="${esc(title)}">${esc(title)}</span>${gear}${selfUpdate}${newTask}${newRepo}${menu}</div>`;
+  const header = `<div class="mh${isLocal ? " mh-local" : ""}">${cloud && isLocal ? "" : `<span class="mh-ic">${isLocal ? `<span class="j-icon" data-icon="monitor" aria-hidden="true"></span>` : `<span class="j-icon" data-icon="server" aria-hidden="true"></span>`}</span>`}<span class="mh-name" title="${esc(title)}">${esc(title)}</span>${gear}${selfUpdate}${newTask}${newRepo}${collaborationTaskMenu()}${menu}</div>`;
   let content = "";
   if (isLocal) {
     const repoBlocks = state.repos.map(r => {
@@ -548,7 +551,7 @@ function renderListHtml() {
     content = `<div class="grp open"><div class="grp-head static"><span class="grp-name"><span class="j-icon" data-icon="server" aria-hidden="true"></span> ${t("node.group")}</span></div><div class="grp-empty"><span class="j-icon" data-icon="warning" aria-hidden="true"></span> ${t("host." + reason)}</div></div>`;
   }
 
-  const html = header + content;
+  const html = header + joinedCollaborationTasks() + content;
   // Buffer: nothing changed since the last write → leave the DOM alone. The markup
   // is a pure function of the render state (host, tasks, fleet, selection, collapse/
   // menu flags), so identical markup means an identical list; rewriting it would only

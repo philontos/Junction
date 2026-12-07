@@ -18,7 +18,8 @@ function fixture() {
   const db=new Database(':memory:'),store=new CollaborationStore(db);
   const room=store.create('alice','Goal','Principles',{device:'mac'});
   const a=store.add('alice',room.id,'mac','codex','Plan',{}),b=store.add('alice',room.id,'mac','claude','Data',{});
-  store.join('bob',store.invite('alice',room.id));
+  // A previously authorized collaboration membership, predating read-only invites.
+  db.prepare('INSERT INTO collaboration_members VALUES (?,?)').run(room.id,'bob');
   const c=store.add('bob',room.id,'pc','codex','Review',{});
   return {db,store,room,a,b,c};
 }
@@ -34,6 +35,27 @@ test('empty spaces do not bind or run agents; identity and defaults are explicit
   assert.throws(()=>store.submit({owner:'eve'},{id:'intruder',room:room.id,target:a.actor.id,text:'Run'}));
   assert.throws(()=>store.submit({owner:'bob',actor:a.actor.id},{id:'spoof',room:room.id,target:c.actor.id,text:'Run'}));
   db.close();
+});
+test('invites grant persistent viewing only, expire, and cannot be reused or upgrade access',()=>{
+  const {db,store,room,a}=fixture();
+  const code=store.invite('alice',room.id);
+  assert.throws(()=>store.room('viewer',room.id));
+  assert.equal(store.join('viewer',code).access,'view');
+  assert.equal(db.prepare('SELECT 1 FROM collaboration_members WHERE room=? AND owner=?').get(room.id,'viewer'),undefined,'older gateways cannot mistake a viewer for an execution member after rollback');
+  assert.equal(store.rooms('viewer')[0].id,room.id);assert.equal(store.rooms('viewer')[0].access,'view');
+  assert.equal(store.snapshot('viewer',room.id).participants.length,3);
+  assert.throws(()=>store.join('another',code),/失效/);
+  assert.throws(()=>store.invite('viewer',room.id),/创建者/);
+  assert.throws(()=>store.add('viewer',room.id,'own-device','codex','',{}),/只读/);
+  assert.throws(()=>store.submit({owner:'viewer'},{id:'view-write',room:room.id,target:a.actor.id,text:'Execute'}),/只读/);
+  assert.equal(store.join('viewer',store.invite('alice',room.id)).access,'view');
+  assert.equal(store.join('alice',store.invite('alice',room.id)).access,'collaborate','self-join does not downgrade the owner');
+  assert.equal(store.join('bob',store.invite('alice',room.id)).access,'collaborate','earlier explicit memberships are preserved');
+  const expired=store.invite('alice',room.id);db.prepare('UPDATE collaboration_invites SET expires=0').run();
+  assert.throws(()=>store.join('late',expired),/失效/);
+  const reopened=new CollaborationStore(db);
+  assert.equal(reopened.room('viewer',room.id).access,'view');assert.equal(reopened.room('bob',room.id).access,'collaborate');
+  assert.equal((db.prepare('PRAGMA table_info(collaboration_members)').all()).length,2,'the prior membership schema is unchanged');db.close();
 });
 test('image-only requests are immutable, scoped and cannot be forwarded as another owner',()=>{
   const {db,store,room,a,b,c}=fixture();
@@ -158,12 +180,23 @@ test('real gateway enforces account, origin and device boundaries before opening
   t.after(()=>{gateway.close();fs.rmSync(dir,{recursive:true,force:true});});
   const base='http://127.0.0.1:'+(gateway.server.address() as any).port;
   const login=(owner:string)=>{const file=path.join(dir,owner+'.token');fs.writeFileSync(file,'fixture');return gateway.store.activate(gateway.store.activation(owner,file),'fixture-password-123').token;};
-  const alice=login('alice'),bob=login('bob'),device=gateway.store.enroll(gateway.store.pair('alice'),'testdevice','Mac');
+  const alice=login('alice'),bob=login('bob'),viewer=login('viewer'),device=gateway.store.enroll(gateway.store.pair('alice'),'testdevice','Mac');
   const store=new CollaborationStore(gateway.store.db),room=store.create('alice','Space','',{});
   const actor=store.add('alice',room.id,device.device_id,'codex','',{});store.db.prepare('UPDATE collaboration_actors SET task=42 WHERE id=?').run(actor.actor.id);
-  store.join('bob',store.invite('alice',room.id));
+  store.db.prepare('INSERT INTO collaboration_members VALUES (?,?)').run(room.id,'bob');
   let opens=0;gateway.broker.open=async()=>{opens++;throw new Error('Must not open a device');};
   const request=(route:string,token:string,body?:object,origin='http://localhost')=>fetch(base+'/hub/collaboration'+route,{method:body?'POST':'GET',headers:{Cookie:'sw_session='+token,Origin:origin,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const code=store.invite('alice',room.id);
+  assert.equal((await request('/rooms/'+room.id,viewer)).status,404);
+  const joined=await request('/join',viewer,{token:code});assert.equal(joined.status,200);assert.equal((await joined.json() as any).access,'view');
+  assert.equal((await request('/rooms/'+room.id,viewer)).status,200);
+  assert.equal((await request('/join',viewer,{token:code})).status,404);
+  assert.equal((await request('/rooms/'+room.id+'/invite',viewer,{})).status,403);
+  assert.equal((await request('/rooms/'+room.id+'/actors',viewer,{device:device.device_id,agent:'codex'})).status,403);
+  assert.equal((await request('/messages',viewer,{id:'viewer-send',room:room.id,target:actor.actor.id,text:'Run',contexts:[actor.actor.id]})).status,403);
+  assert.equal((await request('/actors/'+actor.actor.id+'/history',viewer)).status,404);
+  assert.equal((await request('/actors/'+actor.actor.id+'/operation',viewer,{operation:'interrupt'})).status,404);
+  assert.equal(opens,0,'viewing membership never opens a device or starts preflight execution');
   assert.equal((await request('/rooms/'+room.id,bob)).status,200,'membership permits shared records');
   for(const suffix of ['/history','/image?item=x&turn=t&index=0','/attachments/paste-00000000-0000-4000-8000-000000000000.png'])assert.equal((await request('/actors/'+actor.actor.id+suffix,bob)).status,404);
   assert.equal((await request('/actors/'+actor.actor.id+'/operation',bob,{operation:'interrupt'})).status,404);

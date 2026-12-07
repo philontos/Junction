@@ -97,6 +97,30 @@ grant OS isolation between processes already running as the same local user.
 
 ## Persistence and compatibility
 
+New invite codes grant account-level, read-only task membership. Joined tasks are
+listed independently of the selected device. Viewers can read task metadata,
+registered participant identities and shared collaboration records; membership
+does not expose private native transcripts or images. Viewer membership is stored
+in an additive table, preserving the earlier member schema and previously
+authorized collaboration memberships. Viewers are not inserted into the legacy
+execution membership table, so an older gateway cannot grant them execution on
+rollback. Execution submission and participant creation reject viewers before
+contacting a device.
+
+## TODO: Cross-account participation
+
+- Define explicit opt-in authorization for a viewing member to participate in
+  execution; joining by invite must remain a separate operation from this grant.
+- Decide how a member brings their own device and Agent instance into a task,
+  without implicitly reusing another device's workspace or execution permission.
+- Define which responses and Context snapshots are shared with task members,
+  and how approvals, revocation and result handoff appear in the panel.
+
+This second phase is deferred. Same-account named instances, explicit multi-Context
+references and existing A2A communication keep their current behavior.
+
+## Stored state and compatibility
+
 Cloud SQLite stores space membership, participant identities, scoped consent,
 immutable delivery content and A2A receipts. The node stores the actor-to-native
 task binding and a durable delivery journal. A disconnected or restarted request

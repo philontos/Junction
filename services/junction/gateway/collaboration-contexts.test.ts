@@ -38,7 +38,7 @@ test('multi-context references are explicit, same panel and device, immutable an
   assert.deepEqual(store.snapshot('alice',room.id).requests.map(r=>r.contexts),[result.contexts,'[]']);db.close();
 });
 test('untrusted material provenance propagates through context references',()=>{
-  const {db,store,room,a,c}=fixture();store.join('bob',store.invite('alice',room.id));
+  const {db,store,room,a,c}=fixture();db.prepare('INSERT INTO collaboration_members VALUES (?,?)').run(room.id,'bob');
   const other=store.add('bob',room.id,'other','kimi','',{}).actor;
   store.submit({owner:'bob',actor:other.id},{id:'foreign',room:room.id,target:a.id,action:'receive',text:'incoming'});
   store.decide('alice','foreign',true);store.claim('foreign');store.finish('foreign','delivered');

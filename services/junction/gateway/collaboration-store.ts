@@ -18,6 +18,7 @@ export class CollaborationStore {
     this.permissions = new PermissionDomain(db);
     db.exec(`CREATE TABLE IF NOT EXISTS collaboration_rooms (id TEXT PRIMARY KEY,owner TEXT NOT NULL,title TEXT NOT NULL,description TEXT NOT NULL,environment TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS collaboration_members (room TEXT NOT NULL,owner TEXT NOT NULL,PRIMARY KEY(room,owner));
+      CREATE TABLE IF NOT EXISTS collaboration_viewers (room TEXT NOT NULL,owner TEXT NOT NULL,PRIMARY KEY(room,owner));
       CREATE TABLE IF NOT EXISTS collaboration_invites (hash TEXT PRIMARY KEY,room TEXT NOT NULL,expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS collaboration_actors (id TEXT PRIMARY KEY,owner TEXT NOT NULL,room TEXT NOT NULL,device TEXT NOT NULL,agent TEXT NOT NULL,description TEXT NOT NULL,policy TEXT NOT NULL DEFAULT 'continuous',task INTEGER,token_hash TEXT NOT NULL,environment TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS collaboration_requests (id TEXT PRIMARY KEY,room TEXT NOT NULL,sender TEXT NOT NULL,source TEXT,target TEXT NOT NULL,action TEXT NOT NULL,text TEXT NOT NULL,references_json TEXT NOT NULL,origins TEXT NOT NULL,state TEXT NOT NULL,error TEXT,created INTEGER NOT NULL,approved_by TEXT);
@@ -33,15 +34,20 @@ export class CollaborationStore {
     db.prepare("UPDATE collaboration_requests SET state='unknown',error='服务重启；请核对接收方记录，未自动重发。' WHERE state='dispatching'").run();
   }
   member(owner: string, room: string) {
-    if (!this.db.prepare('SELECT 1 FROM collaboration_members WHERE room=? AND owner=?').get(room,owner)) throw new CloudError(404,'任务空间不存在。');
+    if (!this.db.prepare('SELECT 1 FROM collaboration_members WHERE room=? AND owner=? UNION ALL SELECT 1 FROM collaboration_viewers WHERE room=? AND owner=? LIMIT 1').get(room,owner,room,owner)) throw new CloudError(404,'任务空间不存在。');
+  }
+  editor(owner: string, room: string) {
+    this.member(owner,room);
+    if(this.db.prepare('SELECT 1 FROM collaboration_viewers WHERE room=? AND owner=?').get(room,owner))throw new CloudError(403,'此任务为只读，暂不支持参与执行。');
   }
   room(owner: string, id: string) {
     this.member(owner,id);
     const row = this.db.prepare('SELECT * FROM collaboration_rooms WHERE id=?').get(id) as any;
-    return {...row, environment:JSON.parse(row.environment)};
+    const access=this.db.prepare('SELECT 1 FROM collaboration_viewers WHERE room=? AND owner=?').get(id,owner)?'view':'collaborate';
+    return {...row, access, environment:JSON.parse(row.environment)};
   }
   rooms(owner: string) {
-    return this.db.prepare('SELECT r.* FROM collaboration_rooms r JOIN collaboration_members m ON m.room=r.id WHERE m.owner=? ORDER BY r.created DESC LIMIT 200').all(owner)
+    return this.db.prepare("SELECT r.*,CASE WHEN v.owner IS NULL THEN 'collaborate' ELSE 'view' END AS access FROM collaboration_rooms r JOIN (SELECT room,owner FROM collaboration_members UNION SELECT room,owner FROM collaboration_viewers) m ON m.room=r.id LEFT JOIN collaboration_viewers v ON v.room=r.id AND v.owner=m.owner WHERE m.owner=? ORDER BY r.created DESC LIMIT 200").all(owner)
       .map((r:any) => ({...r, environment:JSON.parse(r.environment)}));
   }
   create(owner: string, title: unknown, description: unknown, environment: object) {
@@ -62,7 +68,10 @@ export class CollaborationStore {
     return this.db.transaction(() => {
       const invite=this.db.prepare('SELECT * FROM collaboration_invites WHERE hash=? AND expires>?').get(hash(token),Date.now()) as any;
       if(!invite) throw new CloudError(404,'邀请已失效。');
-      this.db.prepare('INSERT OR IGNORE INTO collaboration_members VALUES (?,?)').run(invite.room,owner);
+      // Keep viewers out of the legacy execution-membership table: rolling back
+      // to an older gateway must not accidentally grant them execution rights.
+      if(!this.db.prepare('SELECT 1 FROM collaboration_members WHERE room=? AND owner=?').get(invite.room,owner))
+        this.db.prepare('INSERT OR IGNORE INTO collaboration_viewers VALUES (?,?)').run(invite.room,owner);
       this.db.prepare('DELETE FROM collaboration_invites WHERE hash=?').run(hash(token));
       return this.room(owner,invite.room);
     })();
@@ -70,7 +79,7 @@ export class CollaborationStore {
   actor(id: string) { return this.db.prepare('SELECT a.*,n.name FROM collaboration_actors a LEFT JOIN collaboration_actor_names n ON n.actor=a.id WHERE a.id=?').get(id) as Participant | undefined; }
   participants(owner: string, room: string) { this.member(owner,room); return (this.db.prepare('SELECT id FROM collaboration_actors WHERE room=? ORDER BY rowid').all(room) as {id:string}[]).map(p=>({...publicParticipant(this.actor(p.id)!),workspace:this.workspace(p.id),workspaceGrants:this.workspaceGrants(p.id)})); }
   add(owner: string, room: string, device: string, agent: string, description: string, environment: object, instance?:string, name?:string) {
-    this.member(owner,room);
+    this.editor(owner,room);
     if (!['claude','codex','pi','kimi','shell'].includes(agent)) throw new CloudError(400,'Agent 无效。');
     const task=(environment as {task_id?:number}).task_id;
     if(instance) {
@@ -173,7 +182,7 @@ export class CollaborationStore {
       try{images=imageReferences(input.images);}catch{throw new CloudError(400,'图片附件无效。');}
       const room=boundedText(input.room,80), id=boundedText(input.id,80), text=boundedText(input.text,64000,!!images.length);
       if(!/^[\w-]{1,80}$/.test(id)) throw new CloudError(400,'消息编号无效。');
-      this.member(principal.owner,room);
+      this.editor(principal.owner,room);
       const from=principal.actor ? this.actor(principal.actor) : null;
       if(principal.actor && (!from || from.room!==room || from.owner!==principal.owner)) throw new CloudError(403,'来源 Agent 无效。');
       const current=this.db.prepare('SELECT actor FROM collaboration_current WHERE room=? AND owner=?').get(room,principal.owner) as any;
