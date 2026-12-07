@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import { PermissionDomain, type Actor, type Action, type Principal } from '../../../packages/collaboration/permissions.js';
 import { CloudError } from './store.js';
 import { imageReferences } from '../../../packages/collaboration/attachments.js';
+import {CollaborationMailbox} from './collaboration-mailbox.js';
 
 export type Participant = Actor & { device: string; agent: string; description: string; task: number | null; token_hash: string; environment: string; name?: string };
 export type RequestRecord = { id: string; room: string; sender: string; source: string | null; target: string; action: Action; text: string; images: string; contexts: string; snapshots: string; references: string; origins: string; state: string; error: string | null; created: number; approved_by: string | null };
@@ -14,6 +15,7 @@ export const boundedText = (value: unknown, max: number, optional = false) => {
 };
 export class CollaborationStore {
   readonly permissions: PermissionDomain;
+  readonly mailbox: CollaborationMailbox;
   constructor(readonly db: Database.Database) {
     this.permissions = new PermissionDomain(db);
     db.exec(`CREATE TABLE IF NOT EXISTS collaboration_rooms (id TEXT PRIMARY KEY,owner TEXT NOT NULL,title TEXT NOT NULL,description TEXT NOT NULL,environment TEXT NOT NULL,created INTEGER NOT NULL);
@@ -30,6 +32,7 @@ export class CollaborationStore {
       CREATE TABLE IF NOT EXISTS collaboration_workspace_grants(actor TEXT NOT NULL,workspace TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(actor,workspace));
       CREATE INDEX IF NOT EXISTS collaboration_requests_room ON collaboration_requests(room,created);
       CREATE INDEX IF NOT EXISTS collaboration_actors_token ON collaboration_actors(token_hash);`);
+    this.mailbox=new CollaborationMailbox(db);
     // Crash recovery never replays a possibly delivered execution.
     db.prepare("UPDATE collaboration_requests SET state='unknown',error='服务重启；请核对接收方记录，未自动重发。' WHERE state='dispatching'").run();
   }
@@ -172,7 +175,9 @@ export class CollaborationStore {
     const hasMore=page.length>100;if(hasMore)page.pop();
     const current=this.db.prepare('SELECT actor FROM collaboration_current WHERE room=? AND owner=?').get(room,owner) as any;
     return {room:this.room(owner,room),participants:this.participants(owner,room),current:current?.actor || null,
-      cursor:hasMore?String(page.at(-1)!.sequence):null,requests:page.reverse().map(r=>({...r,images:this.images(r.id),...this.contextData(r.id)}))};
+      cursor:hasMore?String(page.at(-1)!.sequence):null,
+      inbox:Object.fromEntries(this.participants(owner,room).filter(p=>p.owner===owner).map(p=>[p.id,this.mailbox.unread(p.id)])),
+      requests:page.reverse().map(r=>({...r,images:this.images(r.id),...this.contextData(r.id),...this.mailbox.link(r.id),read_at:this.mailbox.readAt(r.id),result:this.mailbox.result(r.id)}))};
   }
   private images(id:string) { return (this.db.prepare('SELECT images FROM collaboration_request_images WHERE request=?').get(id) as {images:string} | undefined)?.images || '[]'; }
   request(id: string) { const row=this.db.prepare('SELECT *,references_json AS "references" FROM collaboration_requests WHERE id=?').get(id) as RequestRecord | undefined;return row?{...row,images:this.images(id),...this.contextData(id)}:undefined; }
@@ -191,6 +196,7 @@ export class CollaborationStore {
       if(images.length && (principal.actor || target.owner!==principal.owner || target.agent==='shell'))throw new CloudError(403,'图片只能发送给自己设备上的 Agent。');
       const action:Action=input.action || 'execute';
       if(!['execute','receive'].includes(action)) throw new CloudError(400,'操作无效。');
+      const link=this.mailbox.validate(principal.actor,target.id,action,input);
       const references=input.references || [];
       if(!Array.isArray(references) || references.length>16 || references.some(id=>typeof id!=='string' || this.actor(id)?.room!==room)) throw new CloudError(400,'引用无效。');
       const contexts=input.contexts || [];
@@ -205,11 +211,13 @@ export class CollaborationStore {
       }
       const existing=this.request(id);
       if(existing) {
+        if(JSON.stringify(this.mailbox.link(id) || null)!==JSON.stringify(link))throw new CloudError(409,'消息编号已被其他回复使用。');
         if(existing.sender!==principal.owner || existing.source!==(principal.actor || null) || existing.room!==room || existing.target!==target.id || existing.text!==text || existing.action!==action || existing.references!==JSON.stringify(references) || existing.images!==JSON.stringify(images) || existing.contexts!==JSON.stringify(contexts)) throw new CloudError(409,'消息编号已被其他内容使用。');
         return existing;
       }
       const allowed=this.permissions.allowed(principal,from || null,target,action,[...origins]);
       this.db.prepare('INSERT INTO collaboration_requests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,room,principal.owner,principal.actor || null,target.id,action,text,JSON.stringify(references),JSON.stringify([...origins]),allowed?'ready':'auth-required',null,Date.now(),null);
+      this.mailbox.save(id,link);
       if(contexts.length)this.db.prepare('INSERT INTO collaboration_request_contexts(request,actors) VALUES (?,?)').run(id,JSON.stringify(contexts));
       if(!target.name && !principal.actor && target.owner===principal.owner && text.trim())this.rename(principal.owner,target.id,text.trim().replace(/\s+/g,' ').slice(0,40));
       if(images.length)this.db.prepare('INSERT INTO collaboration_request_images VALUES (?,?)').run(id,JSON.stringify(images));
@@ -249,6 +257,7 @@ export class CollaborationStore {
     })();
   }
   finish(id: string,state: 'delivered'|'failed'|'unknown',error?: string) {
+    if(state==='delivered' && this.mailbox.terminalConflict(id)){state='failed';error='原请求已经收到最终结果，请使用普通回复补充信息。';}
     this.db.prepare('UPDATE collaboration_requests SET state=?,error=? WHERE id=? AND state=\'dispatching\'').run(state,error?.slice(0,500) || null,id);
   }
 }

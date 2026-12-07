@@ -58,17 +58,59 @@ inbox without injecting it into a model or shell. `execute` requests native inpu
 on the registered device. Text and links retain the sender's provenance; the
 gateway does not fetch arbitrary artifact URLs or transfer files implicitly.
 
-One A2A Task represents **delivery**, not the entire lifetime of a native Agent
-run. `AUTH_REQUIRED` means the recipient owner must approve through Junction.
-`COMPLETED` and the delivery receipt Artifact mean the instruction was delivered,
-not that the model completed the goal. Query `GetTask` for later decisions. New
-instructions use new message IDs and new A2A tasks; a prior approval cannot be
-reused by changing the content or following up on its completed task.
+One A2A Task represents one scoped request, not the entire native session.
+`AUTH_REQUIRED` means the recipient owner must approve through Junction. For an
+Agent's `execute` request, accepted native input remains `WORKING` with
+`metadata.deliveryState=delivered` and `workState=awaiting-result`. Only an explicit,
+authorized `completed` or `failed` reply sets the original Task's terminal state
+and result Artifact. These are the executor's reported outcome, not independent
+verification of its work. The first delivered terminal result is retained;
+later corrections use ordinary replies. A `receive` Task completes delivery only,
+with no implication that the recipient read the material or performed work.
+New execution Tasks carry `metadata.resultTracking=explicit`; legacy delivery-only
+Tasks keep their existing terminal semantics instead of reopening after upgrade.
 
-The connector provides `list`, `inbox`, `send ID --receive|--execute [text-file]`
-and `status A2A_TASK_ID`. With no file, `send` reads stdin. `list` and `inbox` use
-the actor-scoped Junction endpoints `/a2a/participants` and `/a2a/inbox` (these two
-discovery helpers are not standard A2A methods). They cannot modify owner grants.
+Replies use a new `SendMessage` ID with `metadata.junction.reply_to` pointing to
+the original request and `reply_kind` of `message`, `progress`, `completed` or
+`failed`. They must use `action=receive`, target the original sender, and originate
+from the original recipient. The existing permission policy still applies.
+Query `GetTask` for later results. New work uses new immutable requests; prior
+approval cannot be reused by changing the content or sender.
+
+The private connector is a CLI tool available to each native Agent:
+
+| Command after `node client.mjs` | Effect |
+| --- | --- |
+| `list` | Discover exact instance IDs |
+| `context snapshot SOURCE[,SOURCE] [--id ID]` | Capture current, private Context slices without executing their source Agents |
+| `context info SNAPSHOT [SOURCE]` | Sources, timestamps, fixed revisions, overview and diagnostics |
+| `context messages SNAPSHOT SOURCE [OFFSET] [LIMIT]` | Bounded message previews |
+| `context search SNAPSHOT SOURCE QUERY [OFFSET]` | Literal search within the fixed slice |
+| `context message SNAPSHOT SOURCE MESSAGE [OFFSET]` | Read full message JSON in bounded chunks |
+| `send ACTOR --receive\|--execute [file] [--contexts ID,ID] [--id ID]` | Send material or request work over A2A |
+| `inbox [--unread] [--after CURSOR]` | Page delivered messages; listing is not acknowledgment |
+| `message REQUEST` / `ack REQUEST` | Read content / explicitly acknowledge reading |
+| `reply REQUEST --receive\|--progress\|--completed\|--failed [file] [--id ID]` | Send a correlated reply over A2A |
+| `receipt REQUEST` / `status A2A_TASK` | Check delivery / request and result state |
+
+Without a file, send/reply read stdin. The tool saves outgoing payloads privately
+before network access and reports their ID even on an uncertain response. Retry
+with that ID and identical content; never create a second request to recover a
+lost receipt. JSON-RPC errors are reported as failures, including HTTP 200 errors.
+
+Context capture and mailbox discovery/read/ack endpoints are actor-scoped Junction
+helpers, not standard A2A methods. SendMessage/GetTask remain standard A2A with
+the declared extension. Context snapshots require the same panel, device and
+owner. Their IDs are immutable, so retrying capture never replaces evidence with
+later history. Capture a new snapshot explicitly for fresher data. Old sources
+remain readable through their pinned revision and source hash.
+
+Incoming material is durably retained, shown as pending in the panel, and exposed
+through the inbox tool. A normal subsequent input includes an unread reminder;
+the Agent can also poll at a natural boundary while working. Receipt alone never
+injects a new native turn, interrupts a running task or starts an automatic reply
+loop. Automatic background wake-up is not implemented. Viewing records as a human
+does not mark them read by an Agent. Older `/a2a/inbox` readers remain compatible.
 
 ## Authorization domain
 

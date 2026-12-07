@@ -11,6 +11,7 @@ import { fixture } from './fixture.mjs';
 import { launchBrowser } from './browser.mjs';
 import { checkInvitations } from './collaboration-invitations.mjs';
 import { checkContextMentions } from './collaboration-mentions.mjs';
+import { checkInbox } from './collaboration-inbox.mjs';
 import { registerCollaboration } from '../../../../services/junction/gateway/collaboration.ts';
 const require=createRequire(new URL('../../../../services/junction/gateway/package.json',import.meta.url)),Database=require('better-sqlite3');
 const test=await fixture({cloud:true,unified:true}),db=new Database(':memory:');
@@ -19,7 +20,7 @@ const operations=[],imageReads=[],uploads=[],writeGrants=[];
 const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'junction-collaboration-view-'));
 const attachments=new CollaborationAttachments(temporary),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64');
 const file=path.join(temporary,'image.png');await fs.writeFile(file,png);
-let failUpload=false,taskReads=0;
+let failUpload=false,taskReads=0,failHistory=false,historyState='idle';
 const tools=[{id:'codex',name:'Codex'},{id:'claude',name:'Claude Code'},{id:'pi',name:'Pi'},{id:'kimi',name:'Kimi'}];
 let upgraded=false;
 let postGate=null,nativeGate=null,gatedActor=null,rejectPost=false,dropPostResponse=false,rejectNative=false;
@@ -38,10 +39,11 @@ nodeApp.post('/api/collaboration-runtime/send',async(req,res)=>{
   res.json({task,state:'delivered',snapshots:(req.body.contexts || []).map(p=>({actor:p.id,name:p.name,task:p.task,context_id:'context-'+p.id,revision_id:'revision-'+p.id}))});
 });
 nodeApp.get('/api/collaboration-runtime/history/:id',(req,res)=>{
+  if(failHistory){res.status(502).json({error:'Synthetic truncated history'});return;}
   if(req.query.cursor===''){res.status(409).json({error:'invalid cursor: '});return;}
-  res.json({items:histories.get(Number(req.params.id)) || [],cursor:null,snapshot:{state:{status:'idle'},interactions:[],models:[]}});
+  res.json({items:histories.get(Number(req.params.id)) || [],cursor:null,snapshot:{state:{status:historyState},interactions:[],models:[]}});
 });
-nodeApp.post('/api/collaboration-runtime/operation',(req,res)=>{operations.push(req.body);res.json({id:req.body.args.commandId,state:'delivered'});});
+nodeApp.post('/api/collaboration-runtime/operation',(req,res)=>{operations.push(req.body);res.json(req.body.operation==='status'?{status:historyState}:{id:req.body.args.commandId,state:'delivered'});});
 nodeApp.get('/api/tasks/:id/agent-image',(req,res)=>{imageReads.push(Number(req.params.id));res.type('png').send(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64'));});
 nodeApp.post('/api/collaboration-runtime/workspace-grant',(req,res)=>{writeGrants.push(req.body);res.json({ok:true});});
 const node=http.createServer(nodeApp);await new Promise(r=>node.listen(0,'127.0.0.1',r));
@@ -112,6 +114,14 @@ try {
   await field('继续补充');await cdp.evaluate("document.querySelector('#ti-send').click();true");
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：继续补充')");
   assert.equal(nativeCalls[1].actor.id,first,'unmentioned continuation stays with current actor');
+  await field('');historyState='active';
+  await wait("document.querySelector('#ti-send').textContent.includes('停止')");
+  failHistory=true;historyState='idle';
+  await wait("document.querySelector('.co-notice').textContent.includes('Agent 当前空闲')");
+  assert.ok(!await cdp.evaluate("document.querySelector('#ti-send').textContent.includes('停止')"),'a failed history read cannot leave stale running status on screen');
+  assert.equal(nativeCalls.length,2,'status recovery never resends a message or restarts execution');
+  failHistory=false;
+  await wait("document.querySelector('.co-notice').hidden");
   histories.get(nativeCalls[0].actor.task || 100).push({id:'image-example',turnId:'turn',kind:'tool',text:'',images:[{}]});
   await wait("document.querySelector('[data-item=image-example] img')?.complete");assert.ok(imageReads.length>0 && imageReads.every(id=>id===100),'images resolve through the actor-owned session');
   await field('@');await cdp.evaluate("[...document.querySelectorAll('.co-picker button')].find(b=>b.textContent.includes('新建 Agent')).click();true");
@@ -245,6 +255,7 @@ try {
   nativeGate=null;gatedActor=null;releaseNative();
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：并行编码')");
   await checkContextMentions({cdp,field,wait,nativeCalls,first,second,third});
+  await checkInbox({cdp,wait,service,owner:device.user_id,source:first,target:third.id,nativeCalls});
   for(const width of [320,390,1440,2560]) {
     await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});await pause(200);
     assert.ok(await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth'),'no horizontal overflow');

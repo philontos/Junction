@@ -8,6 +8,7 @@ import {execFileSync} from 'node:child_process';
 import Database from 'better-sqlite3';
 import {initSchema} from '../core/schema.js';
 import {captureContextBundle} from './contexts.js';
+import {readContext} from './context-reader.mjs';
 import {cleanupTask} from '../task/lifecycle.js';
 
 test('two native sources become private, pinned and queryable Context snapshots without altering evidence',async()=>{
@@ -48,6 +49,22 @@ test('two native sources become private, pinned and queryable Context snapshots 
       assert.equal(JSON.parse(await fs.readFile(path.join(snapshot.directory,'manifest.json'),'utf8')).revision_id,snapshot.revision_id);
       assert.match(execFileSync(process.execPath,[path.join(snapshot.directory,'read.mjs'),'messages','0','10'],{encoding:'utf8'}),new RegExp(snapshot.name));
     }
+    const base=path.join(dir,'collaboration','target');
+    const info=await readContext(base,['info','delivery']);
+    assert.equal(info.sources.length,2);assert.equal('directory' in info.sources[0],false);
+    const page=await readContext(base,['messages','delivery','source-a','0','1']);
+    assert.match(page.items[0].preview,/方案/);assert.equal(page.next_offset,null);
+    assert.equal((await readContext(base,['search','delivery','source-b','数据'])).total,1);
+    const full=await readContext(base,['message','delivery','source-b','m1']);
+    assert.equal(JSON.parse(full.json).content[0].text,'数据');
+    await assert.rejects(readContext(base,['info','../delivery']),/snapshot ID/);
+    await assert.rejects(readContext(base,['messages','delivery','other']),/Source/);
+    await assert.rejects(readContext(base,['messages','delivery','source-a','-1']),/page/);
+    await fs.appendFile(path.join(dir,'1.jsonl'),'new future record\n');
+    const retries=await Promise.all([captureContextBundle(env,input),captureContextBundle(env,input)]);
+    assert.deepEqual(retries[0].snapshots,bundle.snapshots);assert.equal(retries[1].captured_at,bundle.captured_at);
+    assert.equal(requests.length,2,'retry of an existing handle never recaptures future history');
+    await assert.rejects(captureContextBundle(env,{...input,contexts:[sources[0]]}),/编号/);
     await assert.rejects(captureContextBundle(env,{...input,id:'invalid',contexts:[{...sources[0],task:2}]}),/不一致/);
     assert.equal(requests.length,2,'a spoofed source fails before uploading');
   }finally{db.close();await fs.rm(dir,{recursive:true,force:true});}

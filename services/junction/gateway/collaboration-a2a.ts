@@ -11,16 +11,23 @@ const states:Record<string,TaskState>={ready:TaskState.TASK_STATE_SUBMITTED,disp
   failed:TaskState.TASK_STATE_FAILED,unknown:TaskState.TASK_STATE_INPUT_REQUIRED,rejected:TaskState.TASK_STATE_REJECTED,canceled:TaskState.TASK_STATE_CANCELED};
 
 export function installA2A(app: Express, store: CollaborationStore, origin: string,
-  authenticate:(token:string)=>Principal|null,dispatch:(id:string)=>Promise<void>,workspace?:(principal:Principal,source?:string)=>Promise<unknown>) {
+  authenticate:(token:string)=>Principal|null,dispatch:(id:string)=>Promise<void>,workspace?:(principal:Principal,source?:string)=>Promise<unknown>,
+  snapshot?:(principal:Principal,input:any)=>Promise<unknown>) {
   store.db.exec('CREATE TABLE IF NOT EXISTS collaboration_a2a_tasks (id TEXT PRIMARY KEY,owner TEXT NOT NULL,body TEXT NOT NULL)');
   const scope=(context:ServerCallContext)=>context.user?.isAuthenticated ? context.user.userName : '';
   const project=(task:Task)=>{
     const record=typeof task.metadata?.requestId==='string' && store.request(task.metadata.requestId);
     if(record) {
-      task.status={state:states[record.state] || TaskState.TASK_STATE_UNSPECIFIED,timestamp:new Date(record.created).toISOString(),
+      // Existing A2A Tasks already completed as delivery receipts stay terminal.
+      const delegated=task.metadata?.resultTracking==='explicit';
+      const result=delegated?store.mailbox.result(record.id):undefined;
+      const state=result?(result.kind==='completed'?TaskState.TASK_STATE_COMPLETED:TaskState.TASK_STATE_FAILED):delegated && record.state==='delivered'?TaskState.TASK_STATE_WORKING:states[record.state] || TaskState.TASK_STATE_UNSPECIFIED;
+      task.metadata={...task.metadata,deliveryState:record.state,...(delegated?{workState:result?.kind || (record.state==='delivered'?'awaiting-result':'pending-delivery')}:{})};
+      task.status={state,timestamp:new Date(result?.created || record.created).toISOString(),
         message:Task.fromJSON({status:{message:{messageId:record.id+'-status',role:'ROLE_AGENT',taskId:task.id,contextId:task.contextId,
-          parts:[{text:record.error || (record.state==='auth-required'?'等待接收方所有者批准。':record.state==='delivered'?'已送达；此回执不代表 Agent 已完成工作。':record.state)}]}}}).status!.message};
-      if(record.state==='delivered') task.artifacts=Task.fromJSON({artifacts:[{artifactId:record.id,name:'Delivery receipt',parts:[{data:{requestId:record.id,action:record.action,state:record.state}}]}]}).artifacts;
+          parts:[{text:result?.text || record.error || (record.state==='auth-required'?'等待接收方所有者批准。':record.state==='delivered'?delegated?'已送达；等待实例明确回报结果。':'资料已送达；尚不代表已阅读或执行。':record.state)}]}}}).status!.message};
+      task.artifacts=result?Task.fromJSON({artifacts:[{artifactId:result.id,name:'Agent result',parts:[{text:result.text},{data:{requestId:record.id,source:result.source,outcome:result.kind}}]}]}).artifacts:
+        !delegated && record.state==='delivered'?Task.fromJSON({artifacts:[{artifactId:record.id,name:'Delivery receipt',parts:[{data:{requestId:record.id,action:record.action,state:record.state}}]}]}).artifacts:[];
     }
     return task;
   };
@@ -67,7 +74,7 @@ export function installA2A(app: Express, store: CollaborationStore, origin: stri
       if(context.task?.metadata?.requestId && context.task.metadata.requestId!==context.userMessage.messageId) throw new Error('Start a new delivery for new content.');
       if(context.userMessage.contextId && context.userMessage.contextId!==actor.room) throw new Error('Context does not match the authenticated actor.');
       const request=store.submit(principal,{...metadata,room:actor.room,id:context.userMessage.messageId,text});
-      const task=Task.fromJSON({id:context.taskId,contextId:actor.room,status:{state:'TASK_STATE_SUBMITTED'},metadata:{requestId:request.id}});task.history=[context.userMessage];
+      const task=Task.fromJSON({id:context.taskId,contextId:actor.room,status:{state:'TASK_STATE_SUBMITTED'},metadata:{requestId:request.id,...(request.action==='execute'?{resultTracking:'explicit'}:{})}});task.history=[context.userMessage];
       bus.publish(AgentEvent.task(project(task)));
       await dispatch(request.id);
       bus.publish(AgentEvent.task(project(task)));
@@ -83,6 +90,20 @@ export function installA2A(app: Express, store: CollaborationStore, origin: stri
     },
   },undefined,undefined,undefined,undefined,undefined,{keepBusAliveStates:[]});
   app.use('/.well-known/agent-card.json',agentCardHandler({agentCardProvider:handler}));
+  const tool=(run:(req:express.Request,p:Principal)=>unknown)=>async(req:express.Request,res:express.Response)=>{
+    const token=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization || '')?.[1] || '',principal=authenticate(token);
+    if(!principal?.actor){res.sendStatus(401);return;}
+    try {store.editor(principal.owner,store.actor(principal.actor)!.room);res.json(await run(req,principal));}
+    catch(error:any){res.status(error.status || 400).json({error:error.message});}
+  };
+  app.get('/a2a/mailbox',tool((req,p)=>store.mailbox.page(p.actor!,String(req.query.after || ''),req.query.unread==='true')));
+  app.get('/a2a/messages/:id',tool((req,p)=>{
+    const record=store.request(req.params.id);
+    if(!record || ![record.target,record.source].includes(p.actor!))throw Object.assign(new Error('消息不存在。'),{status:404});
+    return {...record,...store.mailbox.link(record.id),result:store.mailbox.result(record.id)};
+  }));
+  app.post('/a2a/messages/:id/read',tool((req,p)=>{store.mailbox.read(p.actor!,req.params.id);return {ok:true};}));
+  if(snapshot)app.post('/a2a/context-snapshots',express.json({limit:'4kb'}),tool((req,p)=>snapshot(p,req.body)));
   for(const name of ['participants','inbox'])app.get('/a2a/'+name,(req,res)=>{
     const token=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization || '')?.[1] || '',principal=authenticate(token);
     if(!principal?.actor){res.sendStatus(401);return;}
