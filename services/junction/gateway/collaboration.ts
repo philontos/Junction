@@ -79,6 +79,7 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
           id,retry:true,actor:publicParticipant(target),room:{id:room.id,title:room.title,description:room.description},
           contexts,workspace:sharing?{actor:primary!.id,task:primary!.task}:undefined,
           text:request.text,images,source:request.source,origins:JSON.parse(request.origins),references:JSON.parse(request.references),
+          inbox:{unread:store.mailbox.unread(target.id)},
           connection:token?{url:origin+'/a2a',token}:undefined,
         });
         if(result.snapshots)store.snapshots(id,result.snapshots.map(({directory,...snapshot}:any)=>snapshot));
@@ -252,6 +253,14 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
       const detail=grant.state==='approved' && primary.task?await node(actor.device,actor.owner,'/api/collaboration-runtime/workspace/'+primary.id):{};
       return {...grant,name:primary.name || primary.description,...detail};
     }));
+  },async(principal,input)=>{
+    const actor=store.actor(principal.actor!)!,sources=store.contextActors(actor,input.sources);
+    if(!sources.length || !/^[\w-]{1,80}$/.test(input.id || ''))throw new CloudError(400,'请选择 Context 来源与快照编号。');
+    if(!(await collaborationOptions(actor.device,actor.owner)).collaboration_tools)throw new CloudError(426,'请升级此设备以使用 Context 查询工具。');
+    const room=store.room(actor.owner,actor.room);
+    return node(actor.device,actor.owner,'/api/collaboration-runtime/context-snapshots',{
+      id:input.id,actor:publicParticipant(actor),room:{id:room.id},contexts:sources.map(publicParticipant),
+    });
   });
   for(const entry of store.db.prepare("SELECT id FROM collaboration_requests WHERE state='ready'").all() as {id:string}[]) void dispatch(entry.id).catch(()=>{});
   return {store,dispatch};

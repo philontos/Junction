@@ -122,6 +122,9 @@ function sharedRow(s,row) {
   const content=renderAgentRow({target:{agent:''},showRole:false,channel:{commands:new Map()},imageUrl:query=>nodePath(`${url}/actors/${r.target}/attachments/${images[Number(query.get('index'))]}`)},{id:r.id,kind:'assistant',text:r.text,images:images.map(()=>({}))});node.append(content);
   if(attached.length && !images.length)node.append(element('span','rd-delivery',`${attached.length} 张图片 · 仅所有者可见`));
   const footer=element('div','co-message-footer');footer.append(element('span','rd-delivery',`${r.action==='receive'?'接收资料':'请求执行'} · ${stateLabel(r.state)}`));
+  if(r.reply_to)footer.append(element('span','rd-delivery',`${({message:'回复',progress:'进度',completed:'完成回报',failed:'失败回报'})[r.reply_kind] || '回复'} · ${r.reply_to.slice(0,8)}`));
+  if(r.source && r.action==='execute' && r.state==='delivered')footer.append(element('span','rd-delivery',r.result?r.result.kind==='completed'?'Agent 已回报完成':'Agent 已回报失败':'等待 Agent 回报结果'));
+  if(r.action==='receive' && r.state==='delivered')footer.append(element('span','rd-delivery',r.read_at?'Agent 已查收':'待 Agent 查收'));
   const snapshots=JSON.parse(r.snapshots || '[]');
   if(snapshots.length)footer.append(button(`引用 ${snapshots.length} 个 Context`,()=>{const d=dialog('Context 来源');for(const source of snapshots)d.box.append(element('p','co-principles',`${source.name || source.actor} · #${source.task}\nContext ${source.context_id}\n版本 ${source.revision_id}`));}));
   if(r.error) footer.append(element('span','rd-delivery',r.error));
@@ -142,13 +145,14 @@ function paintHeader(s) {
     s.notice.textContent=s.error || '可查看任务信息与共享记录。Agent 的原生对话仅对所有者开放。';s.notice.hidden=false;return;
   }
   const receiver=actorFor(s), approvals=s.data?.requests.filter(r=>r.state==='auth-required' && actorFor(s,r.target)?.owner===directory.owner).length || 0;
+  const unread=s.data?.inbox?.[receiver?.id] || 0;
   const workspaceApprovals=(s.data?.participants || []).filter(p=>p.owner===directory.owner).reduce((n,p)=>n+(p.workspace?.state==='pending'?1:0)+(p.workspaceGrants || []).filter(g=>g.state==='pending').length,0);
-  const headerKey=JSON.stringify([receiver,s.viewing,approvals,workspaceApprovals,s.contexts]);
+  const headerKey=JSON.stringify([receiver,s.viewing,approvals,workspaceApprovals,s.contexts,unread]);
   if(s.headerKey!==headerKey) {
     s.headerKey=headerKey;
     const info=button(receiver?'@ '+identity(receiver):'@ 选择 Agent',()=>chooseRecipient(s),'co-recipient');
     info.dataset.agent=receiver?.agent || '';info.title=receiver?deviceIdentity(receiver)+' · '+receiver.id:'选择设备与 Agent';
-    const records=button((s.viewing?'记录':'对话')+(approvals?` · ${approvals} 待审批`:''),()=>{
+    const records=button((s.viewing?'记录':'对话')+(approvals?` · ${approvals} 待审批`:'')+(unread?` · ${unread} 待查收`:''),()=>{
       viewActor(s,s.viewing?null:receiver?.owner===directory.owner?receiver.id:null);paint(s);void loadHistory(s);
     },'co-records');
     s.header.replaceChildren(info,button(s.contexts.length?`引用 · ${s.contexts.length}`:'引用',()=>chooseContexts(s),'co-contexts'),records,button(workspaceApprovals?`管理 · ${workspaceApprovals}`:'管理',()=>manage(s),'co-manage'));
@@ -165,7 +169,7 @@ function paint(s) {
   paintHeader(s);
   paintContextDraft(s);
   const rows=s.viewing?s.outbox.rows(s.viewing,[...(s.native.get(s.viewing)?.values() || [])].filter(hasAgentContent)):(s.data?.requests || []).map(r=>{
-    const old=s.rows.get(r.id),version=JSON.stringify([r.state,r.error,r.snapshots]);if(old?.version===version)return old;
+    const old=s.rows.get(r.id),version=JSON.stringify([r.state,r.error,r.snapshots,r.reply_to,r.reply_kind,r.result,r.read_at]);if(old?.version===version)return old;
     const row={id:r.id,shared:true,request:r,version};s.rows.set(r.id,row);return row;
   });
   if(!s.viewing)for(const entry of s.outbox.entries.values())if(!s.records.has(entry.id))rows.push(entry.row);
@@ -230,8 +234,14 @@ async function loadHistory(s,older=false) {
       paint(s);
     }
   }catch(e){if(s.viewing===viewing){
+    // A history response can fail while the native Agent is healthy. Do not
+    // keep presenting an old active state as evidence of a stuck task.
+    let status;
+    if(!older && actor.task)try{status=await readOperation(s,'status',{},viewing);}catch{}
+    if(s.viewing!==viewing)return;
+    if(!older)s.runtime=status?.status?status:null;
     const starting=[...s.outbox.entries.values()].some(entry=>entry.request.target===viewing && ['sending','ready','dispatching'].includes(entry.state));
-    if(!starting || s.native.get(viewing)?.size)s.error=e.message;
+    if(!starting || s.native.get(viewing)?.size)s.error=status?.status?`对话记录暂时未能加载；${status.status==='idle'?'Agent 当前空闲':status.status==='active'?'Agent 仍在执行':'已读取 Agent 当前状态'}。正在重试。`:e.message;
     paint(s);
   }}finally{s.loading.delete(viewing);}
 }

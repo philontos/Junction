@@ -9,6 +9,7 @@ import { createLocalWorkspace, listenLocalWorkspace, type LocalAccessRequest, ty
 import { cloudSocketOptions, configureCloudNetwork } from './network.js';
 import { installedRelease } from './release.js';
 import type { NodeRelease } from '../../../../packages/node-transport/release.js';
+import { pipeNodeRelay } from '../../../../packages/node-transport/relay.js';
 
 export function startNodeTunnel(server: string, token: string, port: number, onState = (_state: string, _error?: string) => {}, localAccess?: (request: LocalAccessRequest) => LocalAccessResult, localOrigin?: string, outboundInterface = '', release?: NodeRelease | null) {
   const origin=new URL(server);
@@ -59,9 +60,7 @@ export function startNodeTunnel(server: string, token: string, port: number, onS
         // never an arbitrary host, file, or port supplied in a command.
         const tcp=net.connect(port,'127.0.0.1');
         const tunnel=createWebSocketStream(channel,{highWaterMark:64*1024});
-        const close=()=>{tcp.destroy();tunnel.destroy();};
-        tcp.on('error',close);tunnel.on('error',close);tcp.on('close',()=>tunnel.destroy());tunnel.on('close',()=>tcp.destroy());
-        tcp.pipe(tunnel);tunnel.pipe(tcp);
+        pipeNodeRelay(tcp,tunnel);
       });
     });
     ws.on('close',()=>{
