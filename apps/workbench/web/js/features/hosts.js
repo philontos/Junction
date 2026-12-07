@@ -15,6 +15,7 @@ import { taskLifecycle, taskRuntimePresentation } from "../core/task-lifecycle.j
 import { orderTasks, repoOrderKey } from "../core/task-order.js";
 import { remoteFollowTasks } from "../core/host-follow.js";
 import { replaceHostList } from "../core/host-list-scroll.js";
+import { patchTaskList } from "../core/task-list-dom.js";
 import { state } from "../core/state.js";
 import { repoGroupHead, repaintRepoDetails } from "./repos.js";
 import { paintSelection, taskCard, allTasks, isEditingTask, connect,
@@ -497,18 +498,18 @@ function renderListHtml() {
       const pend = pendingRepoCards(r.id).map(pendingCard).join("");
       const cards = pend + collaborationCards(r.id) + mine.map(tk => taskCard(tk, true, orderKey)).join("");
       const body = collapsed ? pend : (cards || `<div class="grp-empty">${t("repo.noTasks")}</div>`);
-      return `<div class="grp${collapsed ? "" : " open"}">${repoGroupHead(r, true, collapsed, mine)}${body}</div>`;
+      return `<div class="grp${collapsed ? "" : " open"}" data-list-key="repo:${r.id}">${repoGroupHead(r, true, collapsed, mine)}${body}</div>`;
     }).join("") || `<div class="muted mempty">${t("host.noRepos")}<button class="sec mobile-empty-action" onclick="openRepoModal(${h.id})">${t("repo.modalTitle")}</button></div>`;
     const directoryTasks = tasks.filter(tk => tk.kind === "directory" && tk.status !== "cleaned" && !isShadowedByPending(tk));
     const directoryCards = collaborationCards() + pendingDirectoryCards(h.id).map(pendingCard).join("") + directoryTasks.map(tk => taskCard(tk, true)).join("");
-    const directoryBlock = directoryCards ? `<div class="grp open"><div class="grp-head static"><span class="grp-name">${t("task.directoryTasks")}</span></div>${directoryCards}</div>` : "";
+    const directoryBlock = directoryCards ? `<div class="grp open" data-list-key="directory"><div class="grp-head static"><span class="grp-name">${t("task.directoryTasks")}</span></div>${directoryCards}</div>` : "";
     const shells = tasks.filter(tk => tk.kind === "local" && tk.status !== "cleaned" && !isShadowedByPending(tk));
     const shellCards = pendingShellCards(h.id).map(pendingCard).join("") + shells.map(tk => taskCard(tk, true)).join("");
-    const shellBlock = `<div class="grp open grp-shells${shellCards ? "" : " is-empty"}"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>
+    const shellBlock = `<div class="grp open grp-shells${shellCards ? "" : " is-empty"}" data-list-key="shells"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>
         <button class="grp-act shell-new" title="${t("local.new")}" onclick="event.stopPropagation();addLocalTask()"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button></div>
         ${shellCards || `<div class="grp-empty">${t("local.none")}</div>`}</div>`;
     const archived = tasks.filter(tk => tk.status === "cleaned");
-    const archBlock = `<div class="grp grp-archived${archived.length ? "" : " is-empty"}${archivedOpen ? " open" : ""}"><div class="grp-head" onclick="toggleArchived()">
+    const archBlock = `<div class="grp grp-archived${archived.length ? "" : " is-empty"}${archivedOpen ? " open" : ""}" data-list-key="archived"><div class="grp-head" onclick="toggleArchived()">
         <span class="grp-name">${t("list.archived")}</span><span class="muted">${archived.length ? `(${archived.length})` : ""}</span></div>
         ${archivedOpen ? (archived.map(tk => taskCard(tk, true)).join("") || `<div class="grp-empty">${t("empty.archTitle")}</div>`) : ""}</div>`;
     content = directoryBlock + repoBlocks + shellBlock + archBlock;
@@ -529,22 +530,22 @@ function renderListHtml() {
       const del = remoteReady ? `<button class="grp-del" title="${t("repo.delTitle")}" onclick="event.stopPropagation();delNodeRepo(${h.id},${r.id})"><span class="j-icon" data-icon="trash" aria-hidden="true"></span></button>` : "";
       const add = remoteReady && ready ? `<button class="grp-act" title="${t("node.newTask")}" onclick="event.stopPropagation();openNodeTaskModal(${h.id},${r.id})"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button>` : "";
       const status = r.status && r.status !== "ready" ? `<span class="grp-status ${r.status === "error" ? "error" : ""}">${esc(r.status)}</span>` : "";
-      return `<div class="grp open"><div class="grp-head repo-head" role="button" tabindex="0" title="${esc(t("repo.infoOpen"))}" onclick="openRepoDetails(${Number(r.id)},${h.id})" onkeydown="openRepoDetailsKey(event,${Number(r.id)},${h.id})"><span class="grp-name"><span class="j-icon" data-icon="repository" aria-hidden="true"></span> ${esc(r.name)}</span><span class="grp-repo-id">#${Number(r.id)}</span>${status}${code}${del}${add}</div>
+      return `<div class="grp open" data-list-key="repo:${r.id}"><div class="grp-head repo-head" role="button" tabindex="0" title="${esc(t("repo.infoOpen"))}" onclick="openRepoDetails(${Number(r.id)},${h.id})" onkeydown="openRepoDetailsKey(event,${Number(r.id)},${h.id})"><span class="grp-name"><span class="j-icon" data-icon="repository" aria-hidden="true"></span> ${esc(r.name)}</span><span class="grp-repo-id">#${Number(r.id)}</span>${status}${code}${del}${add}</div>
         ${cards || `<div class="grp-empty">${t("repo.noTasks")}</div>`}${r.error ? `<div class="grp-error-detail">${esc(r.error)}</div>` : ""}</div>`;
     }).join("") || `<div class="muted mempty">${t("host.noRepos")}</div>`;
     const nodeShells = live.filter(tk => tk.kind === "local" && !isShadowedByNodePending(h.id, tk));
     const shellCards = pendingShellCards(h.id).map(pendingCard).join("") + nodeShells.map(tk => fleetCard(h.id, tk)).join("");
     const addShell = remoteReady ? `<button class="grp-act shell-new" title="${t("local.new")}" onclick="event.stopPropagation();addNodeShell(${h.id})"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button>` : "";
-    const shellGroup = `<div class="grp open grp-shells${shellCards ? "" : " is-empty"}"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>${addShell}</div>${shellCards || `<div class="grp-empty">${t("local.none")}</div>`}</div>`;
+    const shellGroup = `<div class="grp open grp-shells${shellCards ? "" : " is-empty"}" data-list-key="shells"><div class="grp-head static"><span class="grp-name">${t("list.localGroup")}</span>${addShell}</div>${shellCards || `<div class="grp-empty">${t("local.none")}</div>`}</div>`;
     const orphans = live.filter(tk => tk.kind === "repo" && !known.has(tk.repo_id));
     const orphanGroup = orphans.length
-      ? `<div class="grp open"><div class="grp-head static"><span class="grp-name"><span class="j-icon" data-icon="server" aria-hidden="true"></span> ${t("node.group")}</span></div>${orphans.map(tk => fleetCard(h.id, tk)).join("")}</div>` : "";
+      ? `<div class="grp open" data-list-key="orphans"><div class="grp-head static"><span class="grp-name"><span class="j-icon" data-icon="server" aria-hidden="true"></span> ${t("node.group")}</span></div>${orphans.map(tk => fleetCard(h.id, tk)).join("")}</div>` : "";
     const archived = all.filter(tk => tk.status === "cleaned");
-    const archBlock = `<div class="grp${archivedOpen ? " open" : ""}"><div class="grp-head" onclick="toggleArchived()">
+    const archBlock = `<div class="grp${archivedOpen ? " open" : ""}" data-list-key="archived"><div class="grp-head" onclick="toggleArchived()">
         <span class="grp-name">${t("list.archived")}</span><span class="muted">${archived.length ? `(${archived.length})` : ""}</span></div>
         ${archivedOpen ? (archived.map(tk => fleetCard(h.id, tk)).join("") || `<div class="grp-empty">${t("empty.archTitle")}</div>`) : ""}</div>`;
     const directoryTasks = live.filter(tk => tk.kind === "directory");
-    const directoryGroup = directoryTasks.length ? `<div class="grp open"><div class="grp-head static"><span class="grp-name">${t("task.directoryTasks")}</span></div>${directoryTasks.map(tk => fleetCard(h.id, tk)).join("")}</div>` : "";
+    const directoryGroup = directoryTasks.length ? `<div class="grp open" data-list-key="directory"><div class="grp-head static"><span class="grp-name">${t("task.directoryTasks")}</span></div>${directoryTasks.map(tk => fleetCard(h.id, tk)).join("")}</div>` : "";
     content = directoryGroup + repoGroups + shellGroup + orphanGroup + archBlock;
   } else {
     const reason = fl?.reason === "notBootstrapped" ? "notBootstrapped" : (fl?.reason || "error");
@@ -559,7 +560,7 @@ function renderListHtml() {
   // to keep the highlight exact even on a skipped rebuild.
   if (html === lastListHtml && lastListHost === state.activeHostId) return;
   const list = $("m-list");
-  replaceHostList(list, html, lastListHost, state.activeHostId, listScrollByHost);
+  replaceHostList(list, html, lastListHost, state.activeHostId, listScrollByHost, lastListHost === state.activeHostId ? patchTaskList : undefined);
   lastListHtml = html;
   lastListHost = state.activeHostId;
 }

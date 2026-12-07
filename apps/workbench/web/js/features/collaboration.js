@@ -16,7 +16,7 @@ const cloudOrigin=document.querySelector('meta[name="switchyard-cloud-origin"]')
 const url=cloudOrigin!==undefined && new URL(cloudOrigin,location.href).origin===location.origin?'/hub/collaboration':'/api/collaboration';
 const call=(route,body,method='POST',options={})=>api(url+route,{...(body===undefined?{}:{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}),...options});
 const sessions=new Map();
-let directory={rooms:[],devices:[]}, active=null, mount,picker,contextDraft,timer,onDirectory=()=>{};
+let directory={rooms:[],devices:[]}, active=null, mount,picker,contextDraft,timer,onDirectory=()=>{},onSelection=()=>{};
 export const collaborationAvailable=()=>!!document.querySelector('meta[name="switchyard-cloud-origin"]');
 const labels={codex:'Codex',claude:'Claude Code',kimi:'Kimi',pi:'Pi',shell:'Shell'};
 const deviceIdentity=p=>p?`${p.deviceName || directory.devices.find(d=>d.id===p.device)?.name || p.device.slice(0,8)} · ${labels[p.agent] || p.agent}`:'Agent';
@@ -46,7 +46,7 @@ export function collaborationCards(repoId=null) {
 }
 export function joinedCollaborationTasks() {
   const rooms=directory.rooms.filter(r=>r.owner!==directory.owner);
-  return rooms.length?`<div class="grp open co-joined-tasks"><div class="grp-head static"><span class="grp-name">${I18N.t('task.joined')}</span></div>${rooms.map(taskCard).join('')}</div>`:'';
+  return rooms.length?`<div class="grp open co-joined-tasks" data-list-key="joined"><div class="grp-head static"><span class="grp-name">${I18N.t('task.joined')}</span></div>${rooms.map(taskCard).join('')}</div>`:'';
 }
 export function collaborationTaskMenu() {
   return collaborationAvailable()?`<details class="mh-task-menu"><summary aria-label="${I18N.t('task.actions')}" title="${I18N.t('task.actions')}">⋯</summary><div class="mh-menu"><button type="button" class="mh-join-task" data-collaboration-join>${I18N.t('task.joinByCode')}</button></div></details>`:'';
@@ -61,7 +61,11 @@ export async function createSpace(title,description,environment) {
   const room=await call('/rooms',{title,description,environment:{...environment,device}});
   await refreshDirectory();openSpace(room.id);return room;
 }
-function openSpace(id) { const room=directory.rooms.find(r=>r.id===id);state.selectedTaskId='space:'+id;openTaskSurface('space:'+id,room?.title || '任务空间'); }
+function openSpace(id) {
+  const room=directory.rooms.find(r=>r.id===id),pane='space:'+id;
+  state.selectedTaskId=pane;onSelection();
+  openTaskSurface(pane,room?.title || '任务空间');
+}
 function create(id) {
   const root=element('section','co-space'),header=element('div','co-header'),notice=element('div','co-notice'),forms=element('div','ag-forms'),viewport=element('div','read-session ag-scroll');
   const s={id,root,header,notice,forms,viewport,data:null,target:null,viewing:undefined,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:''};
@@ -142,12 +146,12 @@ function paintHeader(s) {
   if(readOnly(s)) {
     const key='readonly:'+!!s.data;
     if(s.headerKey!==key) {s.headerKey=key;const info=button('任务信息',()=>manage(s),'co-manage');info.disabled=!s.data;s.header.replaceChildren(element('span','co-readonly-label','只读 · 共享协作记录'),info);}
-    s.notice.textContent=s.error || '可查看任务信息与共享记录。Agent 的原生对话仅对所有者开放。';s.notice.hidden=false;return;
+    s.notice.textContent=s.error || (!s.data?'正在加载任务空间…':'可查看任务信息与共享记录。Agent 的原生对话仅对所有者开放。');s.notice.hidden=false;return;
   }
   const receiver=actorFor(s), approvals=s.data?.requests.filter(r=>r.state==='auth-required' && actorFor(s,r.target)?.owner===directory.owner).length || 0;
   const unread=s.data?.inbox?.[receiver?.id] || 0;
   const workspaceApprovals=(s.data?.participants || []).filter(p=>p.owner===directory.owner).reduce((n,p)=>n+(p.workspace?.state==='pending'?1:0)+(p.workspaceGrants || []).filter(g=>g.state==='pending').length,0);
-  const headerKey=JSON.stringify([receiver,s.viewing,approvals,workspaceApprovals,s.contexts,unread]);
+  const headerKey=JSON.stringify([!!s.data,receiver,s.viewing,approvals,workspaceApprovals,s.contexts,unread]);
   if(s.headerKey!==headerKey) {
     s.headerKey=headerKey;
     const info=button(receiver?'@ '+identity(receiver):'@ 选择 Agent',()=>chooseRecipient(s),'co-recipient');
@@ -156,15 +160,17 @@ function paintHeader(s) {
       viewActor(s,s.viewing?null:receiver?.owner===directory.owner?receiver.id:null);paint(s);void loadHistory(s);
     },'co-records');
     s.header.replaceChildren(info,button(s.contexts.length?`引用 · ${s.contexts.length}`:'引用',()=>chooseContexts(s),'co-contexts'),records,button(workspaceApprovals?`管理 · ${workspaceApprovals}`:'管理',()=>manage(s),'co-manage'));
+    for(const control of s.header.querySelectorAll('button'))control.disabled=!s.data;
   }
   const actor=actorFor(s,s.viewing);
   const hasOutgoing=[...s.outbox.entries.values()].some(e=>e.request.target===s.viewing);
-  s.notice.textContent=s.error || (!s.data?.participants.length?'任务空间已就绪。输入 @ 选择设备上的 Agent 后开始；不带 @ 会继续当前会话。':s.viewing?actor?.task || hasOutgoing?'':'发送第一条消息后开始工作。':'指令、交接与授权记录；返回对话可继续与当前 Agent 工作。');
+  s.notice.textContent=s.error || (!s.data?'正在加载任务空间…':!s.data.participants.length?'任务空间已就绪。输入 @ 选择设备上的 Agent 后开始；不带 @ 会继续当前会话。':s.viewing?actor?.task || hasOutgoing?'':'发送第一条消息后开始工作。':'指令、交接与授权记录；返回对话可继续与当前 Agent 工作。');
   s.notice.hidden=!s.notice.textContent;
 }
 
 function paint(s) {
   if(active!==s)return;
+  s.root.setAttribute('aria-busy',String(!s.data && !s.error));
   document.body.classList.toggle('collaboration-readonly',readOnly(s));
   paintHeader(s);
   paintContextDraft(s);
@@ -420,6 +426,7 @@ async function uploadImage(id,file,signal) {
 export function initCollaboration(options={}) {
   if(!collaborationAvailable())return;
   onDirectory=options.onDirectory || onDirectory;
+  onSelection=options.onSelection || onSelection;
   $('m-list').addEventListener('click',event=>{
     const joinButton=event.target.closest('[data-collaboration-join]');
     if(joinButton){joinButton.closest('details').open=false;void join();return;}

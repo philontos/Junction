@@ -78,9 +78,10 @@ export function createCollaborationOutbox({post, lookup, retry, change = () => {
     const positions=new Map(),inputs=new Map();
     native.forEach((row,index)=>{positions.set(row.id,index);if(row.kind==='user' && row.clientId)inputs.set(row.clientId,row);});
     // Exact provider IDs also survive a missing HTTP receipt. Text alone must
-    // never establish delivery. Older nodes without IDs may coalesce a visible
-    // echo only AFTER the server confirms that exact delivery, and only with a
-    // new row absent from the pre-send history. Each echo is consumed once.
+    // never establish delivery. Initial native launches may generate their own
+    // input ID. Coalesce that visible echo only AFTER the server confirms the
+    // delivery, beyond the pre-send boundary, without consuming another known
+    // request's ID. Each echo is consumed once.
     for (const entry of outgoing) {
       const exact = inputs.get(entry.id);
       if (exact) {
@@ -92,7 +93,7 @@ export function createCollaborationOutbox({post, lookup, retry, change = () => {
     for (const entry of outgoing) if (!entry.echo && entry.local && entry.historyKnown && entry.state === 'delivered') {
       const boundary=entry.anchor===null?-1:positions.get(entry.anchor);
       if(boundary===undefined)continue;
-      const echo = native.find((row,index) => index>boundary && row.kind === 'user' && !row.clientId && !claimed.has(row.id)
+      const echo = native.find((row,index) => index>boundary && row.kind === 'user' && (!row.clientId || !entries.has(row.clientId)) && !claimed.has(row.id)
         && row.text?.trim() === entry.request.text.trim()
         && (row.images?.length || 0) === (entry.request.images?.length || 0));
       if (echo) { entry.echo = echo.id; claimed.add(echo.id); }

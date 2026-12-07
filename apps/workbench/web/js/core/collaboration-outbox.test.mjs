@@ -89,3 +89,24 @@ test('late or paginated history cannot coalesce an identical old message without
   outbox.rows('a',[old]);assert.equal(later.echo,null);
   assert.deepEqual(outbox.rows('a',[old,{id:'native-one',kind:'user',clientId:'one',text:'继续'}]).map(r=>r.id),['old','outbox:one','outbox:two']);
 });
+
+test('a confirmed initial launch coalesces its provider-generated input ID without treating text as delivery evidence',async()=>{
+  const outbox=createCollaborationOutbox({post:async r=>receipt(r.id,'ready'),lookup:missing});
+  const entry=outbox.enqueue(request('first'),[]);
+  await tick();
+  const native=[{id:'initial-user',clientId:'native-launch-id',kind:'user',text:'继续'}];
+  assert.equal(outbox.rows('a',native).length,2);assert.equal(entry.state,'ready');
+  outbox.ingest([receipt('first')],'owner');
+  assert.deepEqual(outbox.rows('a',native).map(r=>r.id),['outbox:first']);
+  const second=outbox.enqueue(request('second'),native);await tick();
+  outbox.ingest([receipt('second')],'owner');
+  assert.equal(outbox.rows('a',native).length,2,'a second identical input cannot consume the first input again');
+  assert.equal(second.echo,null);
+});
+
+test('a provider input ID reserved by another request cannot be claimed by text fallback',async()=>{
+  const outbox=createCollaborationOutbox({post:async r=>receipt(r.id),lookup:missing});
+  const first=outbox.enqueue(request('one'),[]),second=outbox.enqueue(request('two'),[]);await tick();
+  const native=[{id:'native-two',clientId:'two',kind:'user',text:'继续'}];
+  assert.equal(outbox.rows('a',native).length,2);assert.equal(first.echo,null);assert.equal(second.echo,'native-two');
+});
