@@ -24,6 +24,7 @@ let failUpload=false,taskReads=0,failHistory=false,historyState='idle';
 const tools=[{id:'codex',name:'Codex'},{id:'claude',name:'Claude Code'},{id:'pi',name:'Pi'},{id:'kimi',name:'Kimi'}];
 let upgraded=false;
 let postGate=null,nativeGate=null,gatedActor=null,rejectPost=false,dropPostResponse=false,rejectNative=false;
+let roomGate=null,releaseRoom=()=>{};
 let releasePost=()=>{},releaseNative=()=>{};
 const nodeApp=express();nodeApp.use(express.json());
 nodeApp.get('/api/tasks/options',(_req,res)=>res.json({...(upgraded?{collaboration_runtime:true,collaboration_images:true,collaboration_contexts:true}:{}),agents:tools}));
@@ -35,7 +36,7 @@ nodeApp.post('/api/collaboration-runtime/send',async(req,res)=>{
   if(rejectNative){rejectNative=false;res.status(400).json({error:'设备尚未就绪，内容未执行。'});return;}
   await attachments.read(req.body.actor.id,req.body.images);
   nativeCalls.push(req.body);const task=req.body.actor.task || 100+histories.size,rows=histories.get(task) || [];
-  rows.push({id:req.body.id+'-user',kind:'user',text:req.body.text,images:(req.body.images || []).map(()=>({}))},{id:req.body.id+'-reply',kind:'assistant',text:'已按当前任务原则处理：'+req.body.text});histories.set(task,rows);
+  rows.push({id:req.body.id+'-user',clientId:!req.body.actor.task?'native-launch-'+req.body.id:undefined,kind:'user',text:req.body.text,images:(req.body.images || []).map(()=>({}))},{id:req.body.id+'-reply',kind:'assistant',text:'已按当前任务原则处理：'+req.body.text});histories.set(task,rows);
   res.json({task,state:'delivered',snapshots:(req.body.contexts || []).map(p=>({actor:p.id,name:p.name,task:p.task,context_id:'context-'+p.id,revision_id:'revision-'+p.id}))});
 });
 nodeApp.get('/api/collaboration-runtime/history/:id',(req,res)=>{
@@ -52,6 +53,7 @@ const devices=[device,device2];
 const broker={nodes:new Map(devices.map(d=>[d.id,{}])),async open(){return net.connect(node.address().port,'127.0.0.1');}};
 test.app.get('/api/repos/:id/branches',(_req,res)=>res.json(['main']));
 test.app.use('/api/collaboration',(_req,res)=>res.sendStatus(404));
+test.app.get('/hub/collaboration/rooms/:id',async(_req,_res,next)=>{if(roomGate)await roomGate;next();});
 test.app.post('/hub/collaboration/messages',async(_req,res,next)=>{
   if(postGate)await postGate;
   if(rejectPost){rejectPost=false;res.status(400).json({error:'暂时无法提交，内容未执行。'});return;}
@@ -65,6 +67,7 @@ const field=value=>cdp.evaluate(`(()=>{const f=document.querySelector('#ti-field
 await fs.mkdir('.local/interaction-check',{recursive:true});
 const shot=name=>cdp.send('Page.captureScreenshot',{format:'png'}).then(r=>fs.writeFile('.local/interaction-check/'+name+'.png',Buffer.from(r.data,'base64')));
 try {
+  await cdp.send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
   await cdp.send('Page.navigate',{url:test.url+'/?view=workbench'});
   await wait("typeof openTaskModal==='function'");
   await wait("document.querySelector('#m-list')?.textContent.includes('switchyard-web')");
@@ -72,7 +75,25 @@ try {
   await wait("document.querySelector('#t-base .cs-label')?.textContent==='main'");
   await wait("document.querySelector('#task-modal').classList.contains('space-create')");
   assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('#t-agent-sec')).display"),'none');
+  roomGate=new Promise(resolve=>releaseRoom=resolve);
   await cdp.evaluate("document.querySelector('#t-title').value='协作验证';document.querySelector('#t-prompt').value='保留来源，先规划再执行';addTask();true");
+  await wait("document.querySelector('.co-space:not([hidden])') && !document.querySelector('#task-modal').classList.contains('show')");
+  await field('切换时保留草稿');
+  const navigation=await cdp.evaluate(`(()=>{
+    const task=document.querySelector('#m-list .task.clickable[data-id]'),space=document.querySelector('.co-task');
+    task.click();const previousSelected=task.classList.contains('selected');
+    space.click();return {previousSelected,selected:space.classList.contains('selected'),oldSelected:task.classList.contains('selected'),title:document.querySelector('#term-title').textContent,draft:document.querySelector('#ti-field').value,notice:document.querySelector('.co-space:not([hidden]) .co-notice').textContent};
+  })()`);
+  assert.equal(navigation.previousSelected,true);
+  assert.equal(navigation.selected,true,'space selection changes in the click handler while room requests are blocked');
+  assert.equal(navigation.oldSelected,false,'the previous native task loses its selection immediately');
+  assert.equal(navigation.title,'协作验证');assert.equal(navigation.draft,'切换时保留草稿');
+  assert.match(navigation.notice,/正在加载/,'an unloaded room is not presented as ready');
+  await cdp.evaluate("document.querySelector('#m-list .task.clickable[data-id]').click();true");
+  roomGate=null;releaseRoom();await pause(250);
+  assert.ok(await cdp.evaluate("document.querySelector('#m-list .task.clickable[data-id]').classList.contains('selected') && !document.querySelector('.co-space:not([hidden])')"),'a late room response cannot steal the active task');
+  assert.ok(await cdp.evaluate("(()=>{const space=document.querySelector('.co-task');space.click();return space.classList.contains('selected') && document.querySelector('#ti-field').value==='切换时保留草稿'})()"),'returning to a cached room updates selection and restores its draft synchronously');
+  await field('');
   await wait("document.querySelector('.co-space:not([hidden]) .co-notice')?.textContent.includes('任务空间已就绪')");
   assert.equal(nativeCalls.length,0,'empty task does not start an agent');
   assert.ok(await cdp.evaluate("document.querySelector('.co-task').closest('.grp').textContent.includes('switchyard-web')"),'panel stays under its originating repository');
@@ -97,6 +118,10 @@ try {
   failUpload=true;await pick();await wait("document.querySelector('.ti-image[data-state=failed]')");
   await cdp.evaluate("document.querySelector('.ti-image-preview').click();true");await wait("document.querySelector('.ti-image[data-state=ready]')");
   assert.equal(nativeCalls.length,0,'uploading a first-message image does not start the agent');
+  const changedTaskId=await cdp.evaluate(`(()=>{
+    const list=document.querySelector('#m-list'),space=document.querySelector('.co-task'),task=list.querySelector('.task.clickable[data-id]');
+    list.scrollTop=80;window.stableTaskList={space,group:space.parentElement,task,scroll:list.scrollTop};return Number(task.dataset.id);
+  })()`);
   postGate=new Promise(r=>releasePost=r);nativeGate=new Promise(r=>releaseNative=r);
   await field('先做方案');await cdp.evaluate("document.querySelector('#ti-send').click();document.querySelector('#ti-send').click();true");
   await wait("document.querySelector('.co-delivery[data-state=sending]') && document.querySelector('#ti-field').value===''");
@@ -111,6 +136,14 @@ try {
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：先做方案')");
   assert.equal(await cdp.evaluate("[...document.querySelectorAll('.co-space .rd-bubble')].filter(n=>n.textContent==='先做方案').length"),1,'native history replaces the optimistic echo without duplication');
   assert.equal(nativeCalls.length,1);assert.equal(nativeCalls[0].actor.environment.repo_id,1);const first=nativeCalls[0].actor.id;assert.deepEqual(nativeCalls[0].images,[uploads[0].attachment]);
+  const changedTask=test.tasks.find(task=>task.id===changedTaskId),originalTitle=changedTask.title;
+  changedTask.title=originalTitle+' · 状态更新';
+  await wait("window.stableTaskList.task.textContent.includes('状态更新') || document.querySelector('#m-list').textContent.includes('状态更新')");
+  assert.ok(await cdp.evaluate(`(()=>{
+    const {space,group,task,scroll}=window.stableTaskList;
+    return space===document.querySelector('.co-task') && space.parentElement===group && task===document.querySelector('#m-list .task[data-id="${changedTaskId}"]') && space.classList.contains('selected') && document.querySelector('#m-list').scrollTop===scroll;
+  })()`),'a task update after sending preserves card nodes, selection and sidebar scroll');
+  changedTask.title=originalTitle;
   await field('继续补充');await cdp.evaluate("document.querySelector('#ti-send').click();true");
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：继续补充')");
   assert.equal(nativeCalls[1].actor.id,first,'unmentioned continuation stays with current actor');
@@ -153,6 +186,7 @@ try {
   await cdp.evaluate("document.querySelector('.co-records').click();true");
   await cdp.evaluate("document.querySelector('.co-records').click();true");
   await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:true});
+  await cdp.evaluate("document.querySelector('.co-task').click();true");
   await field('');await pick();await wait("document.querySelector('.ti-image[data-state=ready]')");
   const previousUpload=uploads.at(-1);assert.equal(previousUpload.actor,second);
   await field('@');await cdp.evaluate("[...document.querySelectorAll('.co-picker .co-choice')].find(b=>b.textContent.includes('Codex')).click();true");
@@ -266,6 +300,6 @@ try {
     await shot('collaboration-'+width);
   }
   await checkInvitations({cdp,wait,pause,shot,store:service.store,owner:device.user_id,room:service.store.actor(first).room});
-  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,toolCatalog:true,imageUpload:true,imageOnly:true,recipientImageIsolation:true,defaultConversation:true,repoGrouping:true,namedInstances:true,multiContext:true,workspaceApprovals:true,optimisticDelivery:true,inlineRetry:true,lostReceiptNoReplay:true,parallelInstances:true,leftAligned:true,readOnlyInvitations:true,globalJoin:true,responsive:[320,390,1440,2560]}));
+  assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({immediateSelection:true,lateNavigationResponse:true,stableTaskList:true,nativeLaunchEcho:true,empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,toolCatalog:true,imageUpload:true,imageOnly:true,recipientImageIsolation:true,defaultConversation:true,repoGrouping:true,namedInstances:true,multiContext:true,workspaceApprovals:true,optimisticDelivery:true,inlineRetry:true,lostReceiptNoReplay:true,parallelInstances:true,leftAligned:true,readOnlyInvitations:true,globalJoin:true,responsive:[320,390,1440,2560]}));
 }catch(error){console.error(JSON.stringify({browser:browser.errors,nativeCalls:nativeCalls.length,rooms:service.store.rooms(device.user_id),page:await cdp.evaluate("({toasts:document.querySelector('#toasts')?.textContent,device:document.querySelector('#cloud-device-switcher')?.dataset.deviceId,body:document.body.className,space:document.querySelector('.co-mount')?.innerHTML})") }));await shot('collaboration-failure');throw error;}
-finally{releasePost();releaseNative();await browser.close();await test.close();node.closeAllConnections();await new Promise(r=>node.close(r));db.close();await fs.rm(temporary,{recursive:true,force:true});}
+finally{releaseRoom();releasePost();releaseNative();await browser.close();await test.close();node.closeAllConnections();await new Promise(r=>node.close(r));db.close();await fs.rm(temporary,{recursive:true,force:true});}
