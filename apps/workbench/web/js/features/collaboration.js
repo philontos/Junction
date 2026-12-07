@@ -15,6 +15,9 @@ import { registerTaskSurface, refreshTaskSurface, setTaskSurfaceScope } from './
 const cloudOrigin=document.querySelector('meta[name="switchyard-cloud-origin"]')?.content;
 const url=cloudOrigin!==undefined && new URL(cloudOrigin,location.href).origin===location.origin?'/hub/collaboration':'/api/collaboration';
 const call=(route,body,method='POST',options={})=>api(url+route,{...(body===undefined?{}:{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}),...options});
+// Release polling guards even when a browser connection never finishes. A
+// timeout only retries reads; accepted input must never be sent again here.
+const read=route=>call(route,undefined,'GET',{signal:AbortSignal.timeout(15000)});
 const sessions=new Map();
 let directory={rooms:[],devices:[]}, active=null, mount,picker,contextDraft,timer,onDirectory=()=>{},onSelection=()=>{};
 export const collaborationAvailable=()=>!!document.querySelector('meta[name="switchyard-cloud-origin"]');
@@ -35,7 +38,7 @@ function dialog(title) {
   document.body.append(overlay);return {box,close:()=>overlay.remove()};
 }
 async function refreshDirectory() {
-  const next=await call('');
+  const next=await read('');
   if(JSON.stringify(next)!==JSON.stringify(directory)){directory=next;onDirectory();}
 }
 const escape=value=>String(value || '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -184,7 +187,7 @@ function paint(s) {
 async function refresh(s,older=false) {
   if(s.refreshing)return;s.refreshing=true;
   try {
-    const page=await call('/rooms/'+s.id+(older?'?cursor='+encodeURIComponent(s.sharedCursor):''));
+    const page=await read('/rooms/'+s.id+(older?'?cursor='+encodeURIComponent(s.sharedCursor):''));
     for(const record of page.requests)s.records.set(record.id,record);
     if(older || s.sharedCursor===undefined)s.sharedCursor=page.cursor;
     s.data={...page,requests:[...s.records.values()].sort((a,b)=>a.sequence-b.sequence)};
@@ -198,7 +201,8 @@ async function refresh(s,older=false) {
 }
 async function readOperation(s,operation,args={},actor=s.target) {
   const p=actorFor(s,actor);if(!p)throw new Error('请先选择 Agent。');
-  return call('/actors/'+p.id+'/operation',{operation,args});
+  return call('/actors/'+p.id+'/operation',{operation,args},'POST',
+    ['status','receipts'].includes(operation)?{signal:AbortSignal.timeout(8000)}:{});
 }
 async function command(s,operation,args={}) {
   const id=crypto.randomUUID(),entry={id,state:'pending',args,actor:s.target};s.commands.set(id,entry);
@@ -218,7 +222,8 @@ async function loadHistory(s,older=false) {
   const actor=actorFor(s,s.viewing);if(!actor || actor.owner!==directory.owner || s.loading.has(s.viewing))return;
   const viewing=s.viewing;s.loading.add(viewing);
   try {
-    const page=await call('/actors/'+actor.id+'/history'+(older?'?cursor='+encodeURIComponent(s.cursors.get(viewing)):''));
+    const page=await read('/actors/'+actor.id+'/history'+(older?'?cursor='+encodeURIComponent(s.cursors.get(viewing)):''));
+    if(page.terminal?typeof page.text!=='string':!Array.isArray(page.items))throw new Error('对话记录响应不完整。');
     let rows=s.native.get(viewing);if(!rows){rows=new Map();s.native.set(viewing,rows);}
     const items=page.terminal?[{id:'terminal',kind:'tool',title:'终端输出',text:page.text,open:true}]:page.items;
     if(older){const previous=rows;rows=new Map();for(const item of items)rows.set(item.id,item);for(const [id,row]of previous)rows.set(id,row);s.native.set(viewing,rows);}
@@ -247,7 +252,8 @@ async function loadHistory(s,older=false) {
     if(s.viewing!==viewing)return;
     if(!older)s.runtime=status?.status?status:null;
     const starting=[...s.outbox.entries.values()].some(entry=>entry.request.target===viewing && ['sending','ready','dispatching'].includes(entry.state));
-    if(!starting || s.native.get(viewing)?.size)s.error=status?.status?`对话记录暂时未能加载；${status.status==='idle'?'Agent 当前空闲':status.status==='active'?'Agent 仍在执行':'已读取 Agent 当前状态'}。正在重试。`:e.message;
+    if(!starting || s.native.get(viewing)?.size)s.error=status?.status?`对话记录暂时未能加载；${status.status==='idle'?'Agent 当前空闲':status.status==='active'?'Agent 仍在执行':'已读取 Agent 当前状态'}。正在重试。`:
+      `${e.name==='TimeoutError'?'对话记录读取超时。':e.message} 暂时无法确认 Agent 当前状态，正在重试。`;
     paint(s);
   }}finally{s.loading.delete(viewing);}
 }
@@ -399,7 +405,7 @@ async function submit(s,text,attachments=[]) {
     if(text.trim()==='/stop'){await command(s,'interrupt');return true;}
     if(text.trim()==='/status'){const d=dialog('会话状态');d.box.append(statusContent(await readOperation(s,'status')));return true;}
     if(text.trim()==='/model') {
-      const page=await call('/actors/'+s.target+'/history'),d=dialog('模型');
+      const page=await read('/actors/'+s.target+'/history'),d=dialog('模型');
       const models=page.snapshot?.models || [];
       if(!models.length)d.box.append(element('p','hint',page.snapshot?.modelsError || '模型列表尚未就绪，请稍后重试。'));
       for(const m of models)d.box.append(button(m.name || m.id,async()=>{await command(s,'model',{model:m.id});d.close();}));return true;

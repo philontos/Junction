@@ -110,6 +110,6 @@ export async function launchBrowser() {
     const cdp = new Cdp(socket), errors = [];
     socket.addEventListener("message", event => { const m = JSON.parse(String(event.data)); if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails); });
     await cdp.send("Page.enable"); await cdp.send("Runtime.enable");
-    return { cdp, errors, wait: condition => waitFor(cdp, condition, 20000), close };
+    return { cdp, errors, wait: (condition, timeoutMs = 20000) => waitFor(cdp, condition, timeoutMs), close };
   } catch (error) { await close(); throw error; }
 }
