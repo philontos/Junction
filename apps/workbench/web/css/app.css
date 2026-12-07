@@ -400,7 +400,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
    expanded group is marked by a faint wash + a left accent bar (.open) instead of
    a caret glyph; both are clipped to the rounded corners, so the gap between
    groups breaks the accent bars apart instead of fusing them into one rail (2). */
-.grp { padding: 2px 2px 3px; border-radius: 8px; margin-bottom: 7px; }
+.grp { --task-card-inset: 14px; padding: 2px 2px 3px; border-radius: 8px; margin-bottom: 7px; }
 .grp:last-child { margin-bottom: 0; }
 .grp.open { background: color-mix(in srgb, var(--text) 3%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-bar) 60%, transparent); padding-bottom: 6px; }
 .grp-head { display: flex; align-items: center; gap: 6px; padding: 4px 4px; border-radius: 6px; cursor: pointer; position: relative; }
@@ -440,7 +440,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .grp-head:hover .grp-del, .grp-del:focus-visible { opacity: 1; }
 .grp-del:hover { background: #f8514914; border-color: #f8514955; color: var(--red); }
 .grp-empty { font-size: 11.5px; color: var(--faint-2); padding: 2px 0 6px 16px; }
-.grp .card.task { margin: 0 0 6px 14px; }
+.grp .card.task { width: calc(100% - var(--task-card-inset)); margin: 0 0 6px var(--task-card-inset); }
 /* "local" tag on a repo-less task card */
 .tag-local { font-size: 10px; color: var(--accent-text); background: #d977571f; border: 1px solid #d9775744; border-radius: 999px; padding: 0 6px; margin-left: 4px; vertical-align: 1px; }
 .tm-lbl { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
@@ -1003,7 +1003,7 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   .mh-act { min-height: 38px; padding: 8px 13px; font-size: 14px; border-radius: 10px; }
   .mh-menu { right: 8px; min-width: 210px; border-radius: 12px; padding: 8px; }
   .mh-menu button { min-height: 42px; }
-  .grp { margin-bottom: 10px; padding: 3px 2px 4px; border-radius: 10px; }
+  .grp { --task-card-inset: 10px; margin-bottom: 10px; padding: 3px 2px 4px; border-radius: 10px; }
   .grp.open { padding-bottom: 8px; }
   .grp-head { min-height: 44px; gap: 8px; padding: 7px 6px; border-radius: 10px; }
   .grp-toggle { width: 36px; height: 36px; min-height: 36px; border-radius: 9px; }
@@ -1014,7 +1014,7 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   .grp-act:active { background: #d9775714; border-color: #d9775733; color: var(--accent-text-hi); }
   .grp-del { display: none; }
   .grp-empty { font-size: 13px; padding: 5px 0 10px 18px; }
-  .grp .card.task { margin-left: 10px; margin-bottom: 8px; }
+  .grp .card.task { margin-bottom: 8px; }
 
   .card { padding: 12px; margin-bottom: 10px; border-radius: 10px; }
   .task::before { border-radius: 10px 0 0 10px; width: 4px; }
