@@ -16,7 +16,7 @@ const cloudOrigin=document.querySelector('meta[name="switchyard-cloud-origin"]')
 const url=cloudOrigin!==undefined && new URL(cloudOrigin,location.href).origin===location.origin?'/hub/collaboration':'/api/collaboration';
 const call=(route,body,method='POST',options={})=>api(url+route,{...(body===undefined?{}:{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}),...options});
 const sessions=new Map();
-let directory={rooms:[],devices:[]}, active=null, mount,picker,timer,onDirectory=()=>{};
+let directory={rooms:[],devices:[]}, active=null, mount,picker,contextDraft,timer,onDirectory=()=>{};
 export const collaborationAvailable=()=>!!document.querySelector('meta[name="switchyard-cloud-origin"]');
 const labels={codex:'Codex',claude:'Claude Code',kimi:'Kimi',pi:'Pi',shell:'Shell'};
 const deviceIdentity=p=>p?`${p.deviceName || directory.devices.find(d=>d.id===p.device)?.name || p.device.slice(0,8)} · ${labels[p.agent] || p.agent}`:'Agent';
@@ -64,7 +64,7 @@ export async function createSpace(title,description,environment) {
 function openSpace(id) { const room=directory.rooms.find(r=>r.id===id);state.selectedTaskId='space:'+id;openTaskSurface('space:'+id,room?.title || '任务空间'); }
 function create(id) {
   const root=element('section','co-space'),header=element('div','co-header'),notice=element('div','co-notice'),forms=element('div','ag-forms'),viewport=element('div','read-session ag-scroll');
-  const s={id,root,header,notice,forms,viewport,data:null,target:null,viewing:undefined,locked:false,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:''};
+  const s={id,root,header,notice,forms,viewport,data:null,target:null,viewing:undefined,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:''};
   s.deliveryNodes=new Set();
   s.outbox=createCollaborationOutbox({
     post:request=>call('/messages',request,'POST',{signal:AbortSignal.timeout(15000)}),
@@ -143,10 +143,10 @@ function paintHeader(s) {
   }
   const receiver=actorFor(s), approvals=s.data?.requests.filter(r=>r.state==='auth-required' && actorFor(s,r.target)?.owner===directory.owner).length || 0;
   const workspaceApprovals=(s.data?.participants || []).filter(p=>p.owner===directory.owner).reduce((n,p)=>n+(p.workspace?.state==='pending'?1:0)+(p.workspaceGrants || []).filter(g=>g.state==='pending').length,0);
-  const headerKey=JSON.stringify([receiver,s.viewing,s.locked,approvals,workspaceApprovals,s.contexts]);
+  const headerKey=JSON.stringify([receiver,s.viewing,approvals,workspaceApprovals,s.contexts]);
   if(s.headerKey!==headerKey) {
     s.headerKey=headerKey;
-    const info=button(receiver?'@ '+identity(receiver):'@ 选择 Agent',()=>{s.locked=false;chooseRecipient(s);},'co-recipient');
+    const info=button(receiver?'@ '+identity(receiver):'@ 选择 Agent',()=>chooseRecipient(s),'co-recipient');
     info.dataset.agent=receiver?.agent || '';info.title=receiver?deviceIdentity(receiver)+' · '+receiver.id:'选择设备与 Agent';
     const records=button((s.viewing?'记录':'对话')+(approvals?` · ${approvals} 待审批`:''),()=>{
       viewActor(s,s.viewing?null:receiver?.owner===directory.owner?receiver.id:null);paint(s);void loadHistory(s);
@@ -163,6 +163,7 @@ function paint(s) {
   if(active!==s)return;
   document.body.classList.toggle('collaboration-readonly',readOnly(s));
   paintHeader(s);
+  paintContextDraft(s);
   const rows=s.viewing?s.outbox.rows(s.viewing,[...(s.native.get(s.viewing)?.values() || [])].filter(hasAgentContent)):(s.data?.requests || []).map(r=>{
     const old=s.rows.get(r.id),version=JSON.stringify([r.state,r.error,r.snapshots]);if(old?.version===version)return old;
     const row={id:r.id,shared:true,request:r,version};s.rows.set(r.id,row);return row;
@@ -234,22 +235,60 @@ async function loadHistory(s,older=false) {
     paint(s);
   }}finally{s.loading.delete(viewing);}
 }
-function choose(s,p) {
-  const field=$('ti-field'),match=/(?:^|\s)@[^\s@]*$/.exec(field.value.slice(0,field.selectionStart));
-  const start=match?field.selectionStart-match[0].length+(match[0].startsWith(' ')?1:0):field.selectionStart;
-  if(!s.locked){if(s.target!==p.id)s.contexts=[];s.target=p.id;s.locked=true;setTaskSurfaceScope('space:'+s.id,p.id);viewActor(s,p.owner===directory.owner?p.id:null);field.setRangeText('',start,field.selectionStart,'end');}
-  else {s.references.push(p.id);field.setRangeText(`@${identity(p)} `,start,field.selectionStart,'end');}
-  picker.hidden=true;field.dispatchEvent(new Event('input'));field.focus({preventScroll:true});paint(s);void loadHistory(s);
+function draftMention() {
+  const field=$('ti-field'),end=field.selectionStart,before=field.value.slice(0,end),match=/@([^\s@]*)$/.exec(before);
+  if(!match || (match.index>0 && /[A-Za-z0-9._%+@-]/.test(before[match.index-1])))return null;
+  const start=match.index;
+  return {start,end,query:match[1],mode:before.slice(0,start).trim()?'context':'recipient'};
 }
-function chooseRecipient(s,query='') {
-  if(readOnly(s))return;
-  picker.replaceChildren();picker.hidden=false;
-  picker.append(element('div','co-picker-title',s.locked?'添加引用（接收方保持锁定）':'选择接收方'));
-  for(const p of s.data?.participants || [])if((identity(p)+' '+deviceIdentity(p)+' '+p.description).toLowerCase().includes(query.toLowerCase())) {
-    const option=button('',()=>choose(s,p),'co-choice');option.dataset.agent=p.agent;
-    option.append(element('strong','',identity(p)),element('span','muted',`${deviceIdentity(p)} · ${p.task?'#'+p.task:'尚未开始'}${p.description?' · '+p.description:''}`));picker.append(option);
+function contextUnavailable(s,p,checkLimit=true) {
+  const target=actorFor(s);
+  if(!target)return '请先从顶部选择接收方';
+  if(p.id===target.id)return '当前会话，无需引用';
+  if(target.owner!==directory.owner || p.owner!==directory.owner)return '仅支持引用自己实例的 Context';
+  if(p.device!==target.device)return '仅支持同一设备的 Context';
+  if(!p.task)return '尚未开始对话';
+  if(p.agent==='shell')return 'Shell 暂无可引用的 Context';
+  if(checkLimit && !s.contexts.includes(p.id) && s.contexts.length>=8)return '一次最多引用 8 个 Context';
+  return '';
+}
+function paintContextDraft(s) {
+  contextDraft.hidden=readOnly(s) || !s.contexts.length;
+  const key=JSON.stringify([s.id,s.contexts.map(id=>[id,identity(actorFor(s,id))])]);
+  if(contextDraft.dataset.key===key)return;
+  contextDraft.dataset.key=key;contextDraft.replaceChildren(element('span','co-context-label','引用 Context'));
+  for(const id of s.contexts) {
+    const actor=actorFor(s,id),label=identity(actor),chip=button('',()=>{s.contexts=s.contexts.filter(value=>value!==id);s.references=s.references.filter(value=>value!==id);paint(s);},'co-context-chip');
+    chip.dataset.agent=actor?.agent || '';chip.title=label;chip.setAttribute('aria-label','移除引用：'+label);
+    const remove=element('span','','×');remove.setAttribute('aria-hidden','true');chip.append(element('span','co-context-name',label),remove);contextDraft.append(chip);
   }
-  picker.append(button('＋ 新建 Agent 实例',()=>addActor(s),'co-choice'));
+}
+function choose(s,p,mention=null) {
+  const field=$('ti-field'),reference=mention?.mode==='context';
+  if(reference) {
+    const reason=contextUnavailable(s,p);if(reason){toast(reason,'error');return;}
+    if(!s.contexts.includes(p.id))s.contexts.push(p.id);
+    if(!s.references.includes(p.id))s.references.push(p.id);
+  } else {
+    if(s.target!==p.id){s.contexts=[];s.references=[];}
+    s.target=p.id;setTaskSurfaceScope('space:'+s.id,p.id);viewActor(s,p.owner===directory.owner?p.id:null);
+  }
+  if(mention)field.setRangeText(reference?`@${identity(p)} `:'',mention.start,mention.end,'end');
+  picker.hidden=true;field.dispatchEvent(new Event('input'));field.focus({preventScroll:true});paint(s);
+  if(!reference)void loadHistory(s);
+}
+function chooseRecipient(s,mention=null) {
+  if(readOnly(s))return;
+  const reference=mention?.mode==='context',query=mention?.query || '';
+  picker.replaceChildren();picker.hidden=false;
+  picker.append(element('div','co-picker-title',reference?`引用 Context · ${s.target?'继续发给 '+identity(actorFor(s)):'请先从顶部选择接收方'}`:'选择接收方'));
+  for(const p of s.data?.participants || [])if((identity(p)+' '+deviceIdentity(p)+' '+p.description).toLowerCase().includes(query.toLowerCase())) {
+    const option=button('',()=>choose(s,p,mention),'co-choice'),reason=reference?contextUnavailable(s,p):'';option.dataset.agent=p.agent;option.disabled=!!reason;
+    option.append(element('strong','',identity(p)),element('span','muted',`${deviceIdentity(p)} · ${p.task?'#'+p.task:'尚未开始'}${p.description?' · '+p.description:''}`));
+    if(reference)option.append(element('span','muted',reason || (s.contexts.includes(p.id)?'已引用 · 发送时读取最新内容':'发送时读取最新内容')));picker.append(option);
+  }
+  if(!reference)picker.append(button('＋ 新建 Agent 实例',()=>addActor(s,mention),'co-choice'));
+  else if(picker.childElementCount===1)picker.append(element('p','hint','没有匹配的实例。'));
 }
 function chooseCommand(query) {
   picker.replaceChildren();picker.hidden=false;
@@ -258,7 +297,7 @@ function chooseCommand(query) {
   }
   if(!picker.childElementCount)picker.hidden=true;
 }
-async function addActor(s) {
+async function addActor(s,mention) {
   picker.hidden=true;const d=dialog('新建 Agent 实例'),name=element('input'),catalog=element('div'),description=element('input'),note=element('p','hint');
   name.placeholder='实例名称（可选，默认取首条消息）';name.maxLength=80;name.setAttribute('aria-label','实例名称');
   description.placeholder='负责什么（可选）';description.maxLength=200;
@@ -269,7 +308,7 @@ async function addActor(s) {
     if(data.options.collaboration_runtime===false){note.textContent='请先在设备管理中升级此设备。';catalog.append(button('重新检查',load));return;}
     for(const item of [...new Map((data.options.agents || []).map(a=>[a.id,a])).values()])catalog.append(button(item.name,async()=>{
       for(const b of catalog.querySelectorAll('button'))b.disabled=true;
-      try{const p=await call('/rooms/'+s.id+'/actors',{device,agent:item.id,description:description.value,name:name.value,instance});d.close();await refresh(s);choose(s,p);}catch(e){note.textContent=e.message;for(const b of catalog.querySelectorAll('button'))b.disabled=false;}
+      try{const p=await call('/rooms/'+s.id+'/actors',{device,agent:item.id,description:description.value,name:name.value,instance});d.close();await refresh(s);choose(s,p,mention);}catch(e){note.textContent=e.message;for(const b of catalog.querySelectorAll('button'))b.disabled=false;}
     },'co-choice'));
     note.textContent='选择工具新建独立会话。历史实例在 @ 列表中继续；首条消息发送后才启动。';
   }catch(e){catalog.replaceChildren(button('重试',load));note.textContent=e.message;}}
@@ -284,13 +323,13 @@ function chooseContexts(s) {
   const target=actorFor(s);if(!target){chooseRecipient(s);return;}
   const d=dialog('引用 Context'),selected=new Set(s.contexts),note=element('p','hint','引用此任务内的多个实例。发送时固定各自版本；未选中的历史不会注入。');
   d.box.append(note);
-  const candidates=s.data.participants.filter(p=>p.id!==target.id && p.owner===directory.owner && p.device===target.device && p.task && p.agent!=='shell');
+  const candidates=s.data.participants.filter(p=>!contextUnavailable(s,p,false));
   for(const p of candidates){const row=element('label','co-context-choice'),check=element('input');check.type='checkbox';check.checked=selected.has(p.id);check.value=p.id;
     check.onchange=()=>{if(check.checked && selected.size>=8){check.checked=false;note.textContent='一次最多引用 8 个 Context。';return;}check.checked?selected.add(p.id):selected.delete(p.id);};
     const copy=element('span');copy.append(element('strong','',identity(p)),element('small','muted',`${deviceIdentity(p)} · #${p.task}`));row.append(check,copy);d.box.append(row);
   }
   if(!candidates.length)d.box.append(element('p','hint','其他实例开始对话后，会出现在这里，无需先发布。'));
-  d.box.append(button('应用',()=>{s.contexts=[...selected];d.close();paint(s);}));
+  d.box.append(button('应用',()=>{s.contexts=[...selected];s.references=s.references.filter(id=>selected.has(id));d.close();paint(s);}));
   if(target.owner===directory.owner && target.task && target.device===currentDevice())d.box.append(button('添加仓库 Ref',async()=>{
     try{const tasks=await api('/api/tasks'),task=tasks.find(t=>t.id===target.task);if(!task)throw new Error('任务尚未就绪。');d.close();openRuntimeReference({id:task.id,repoId:task.repo_id,title:target.name || task.title,agent:target.agent,references:task.references});}catch(e){note.textContent=e.message;}
   }));
@@ -339,7 +378,7 @@ async function submit(s,text,attachments=[]) {
   if(readOnly(s))throw new Error('此任务为只读，暂不支持参与执行。');
   picker.hidden=true;
   if(text.startsWith('/') && !attachments.length) {
-    if(text.trim()==='/help'){const d=dialog('指令');d.box.append(element('p','','@ 选择接收方；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
+    if(text.trim()==='/help'){const d=dialog('指令');d.box.append(element('p','','开头 @ 选择接收方，正文 @ 引用其他实例的 Context；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
     if(text.trim()==='/stop'){await command(s,'interrupt');return true;}
     if(text.trim()==='/status'){const d=dialog('会话状态');d.box.append(statusContent(await readOperation(s,'status')));return true;}
     if(text.trim()==='/model') {
@@ -357,7 +396,7 @@ async function submit(s,text,attachments=[]) {
   s.error='';viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);
   const request={id:crypto.randomUUID(),room:s.id,target:s.target,text,images,action:'execute',references:[...new Set(s.references)],contexts:s.contexts.slice()};
   s.outbox.enqueue(request,[...(s.native.get(s.target)?.values() || [])],!actorFor(s)?.task || s.cursors.has(s.target));
-  s.locked=false;s.references=[];s.contexts=[];paint(s);s.view.latest();return true;
+  s.references=[];s.contexts=[];paint(s);s.view.latest();return true;
 }
 async function uploadImage(id,file,signal) {
   const s=sessions.get(id.slice(6)),actor=actorFor(s);
@@ -379,19 +418,21 @@ export function initCollaboration(options={}) {
   document.addEventListener('click',event=>{for(const menu of document.querySelectorAll('.mh-task-menu[open]'))if(!menu.contains(event.target))menu.open=false;});
   document.addEventListener('keydown',event=>{if(event.key==='Escape')for(const menu of document.querySelectorAll('.mh-task-menu[open]')){menu.open=false;menu.querySelector('summary').focus();}});
   mount=element('div','co-mount');$('term').before(mount);picker=element('div','co-picker');picker.hidden=true;$('term-input').append(picker);
+  contextDraft=element('div','co-context-draft');contextDraft.hidden=true;$('ti-images').before(contextDraft);
   registerTaskSurface({
     owns:id=>typeof id==='string' && id.startsWith('space:'),
     show(id){const key=id.slice(6);if(!sessions.has(key))sessions.set(key,create(key));const s=active=sessions.get(key);s.root.hidden=false;document.body.classList.add('collaboration-open');s.view.show();paint(s);void refresh(s).then(()=>loadHistory(s));},
-    hide(){if(active){active.root.hidden=true;active=null;}picker.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
+    hide(){if(active){active.root.hidden=true;active=null;}picker.hidden=true;contextDraft.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
     state:()=>({connected:!!active?.data,running:active?.target===active?.viewing && active?.runtime?.status==='active',stopping:[...(active?.commands.values() || [])].some(c=>c.actor===active?.target && c.operation==='interrupt' && c.state==='pending'),error:active?.error}),
     upload:uploadImage,submit:(text,images)=>submit(active,text,images),stop:()=>command(active,'interrupt'),
-    draft(text){const before=text.slice(0,$('ti-field').selectionStart),match=/(?:^|\s)@([^\s@]*)$/.exec(before);if(match)chooseRecipient(active,match[1]);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
+    draft(text){const before=text.slice(0,$('ti-field').selectionStart),mention=draftMention();if(mention)chooseRecipient(active,mention);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
     key(event){
       if(picker.hidden)return false;
       if(event.key==='Escape'){picker.hidden=true;event.preventDefault();return true;}
-      const options=[...picker.querySelectorAll('button')];
-      if(options.length && ['ArrowDown','ArrowUp','Enter'].includes(event.key)) {
-        event.preventDefault();const selected=options.findIndex(b=>b.classList.contains('selected'));
+      const options=[...picker.querySelectorAll('button:not(:disabled)')];
+      if(['ArrowDown','ArrowUp','Enter'].includes(event.key)) {
+        event.preventDefault();if(!options.length)return true;
+        const selected=options.findIndex(b=>b.classList.contains('selected'));
         if(event.key==='Enter')options[Math.max(0,selected)].click();
         else {const next=(selected+(event.key==='ArrowDown'?1:-1)+options.length)%options.length;options.forEach((b,i)=>b.classList.toggle('selected',i===next));options[next].scrollIntoView({block:'nearest'});}
         return true;
