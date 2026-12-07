@@ -273,6 +273,7 @@ header { padding: 12px 18px; background: var(--surface); border-bottom: 1px soli
 .co-dialog .modal { max-height:85dvh; overflow:auto; }
 .co-dialog-head { justify-content:space-between; margin-bottom:14px; }
 .co-dialog-head h2 { margin:0; }
+.co-dialog-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; }
 .co-policy { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--border); }
 .co-policy strong { width:100%; }
 .co-principles { white-space:pre-wrap; overflow-wrap:anywhere; }
