@@ -80,6 +80,7 @@ function isEntry(value: unknown): value is Entry {
   if (entry.t === "user" || entry.t === "assistant" || entry.t === "thinking") {
     return typeof entry.text === "string";
   }
+  if (entry.t === 'notice') return typeof entry.text === 'string' && typeof entry.name === 'string';
   if (entry.t === "tool_call") {
     return typeof entry.id === "string"
       && typeof entry.name === "string"

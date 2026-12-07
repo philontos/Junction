@@ -9,7 +9,7 @@ import { historyPageSize } from './session.js';
 // Bumped when the read view changes how native records map to rows. A stale
 // projection is derived data, never evidence, so it is discarded on open and
 // rebuilt from the immutable native session.
-const PROJECTION = 'junction.claude-context/2';
+const PROJECTION = 'junction.claude-context/3';
 
 // An owner-local, rebuildable Context projection, separate from immutable native
 // JSONL evidence. Only offsets/IDs stay in memory; full bodies are paged from disk.

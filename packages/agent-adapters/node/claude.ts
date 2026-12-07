@@ -6,6 +6,7 @@ import type { Runner } from "./types.js";
 import { taskCwd, taskControlDir } from "./workspace.js";
 import type { AgentAdapter, Entry, LaunchOpts } from "./types.js";
 import { hasText, claudeAddDirArgs, toolArg, toolDetail, claudeContentStr, cap, OUT_CAP } from "./shared.js";
+import { claudeTaskNotification } from './browser/claude-notifications.js';
 
 // Skip Claude's synthetic user turns: slash-command wrappers and injected caveats that
 // aren't things the person typed. Real prompts and interruption notes pass through.
@@ -24,6 +25,8 @@ export function parseClaudeLine(o: any): Entry[] {
   const t = o.type;
   if (t !== "user" && t !== "assistant") return [];
   const c = o.message?.content;
+  const notification = t === 'user' ? claudeTaskNotification(c, o.origin) : null;
+  if (notification) return [{ t: 'notice', name: notification.name!, text: notification.text! }];
   if (t === "user" && (o.isMeta === true || o.is_meta === true)
     && !(Array.isArray(c) && c.some((b: any) => b?.type === "tool_result"))) return [];
   const out: Entry[] = [];

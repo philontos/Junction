@@ -69,6 +69,11 @@ export function hasAgentContent(row) {
 }
 
 export function renderAgentRow(s, row) {
+  // Collaboration history can arrive directly from an older running host.
+  if (row.context && row.kind === 'user') {
+    const projected = projectContext(row.context);
+    if (projected.kind !== 'user') row = { ...row, ...projected };
+  }
   const node = element("article", "rd-row ag-row"); node.dataset.item = row.id;
   if (row.kind === "user" || row.kind === "assistant") {
     if (s.showRole !== false) node.append(element("div", "rd-role " + row.kind, row.kind === "user" ? "你" : row.title || s.target.agent));
