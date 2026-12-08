@@ -20,7 +20,8 @@ const operations=[],imageReads=[],uploads=[],writeGrants=[];
 const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'junction-collaboration-view-'));
 const attachments=new CollaborationAttachments(temporary),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64');
 const file=path.join(temporary,'image.png');await fs.writeFile(file,png);
-let failUpload=false,taskReads=0,failHistory=false,historyState='idle';
+let failUpload=false,taskReads=0,failHistory=false,historyState='idle',pagedHistory=false,failOlder=false;
+const olderReads=[];
 const tools=[{id:'codex',name:'Codex'},{id:'claude',name:'Claude Code'},{id:'pi',name:'Pi'},{id:'kimi',name:'Kimi'}];
 let upgraded=false;
 let postGate=null,nativeGate=null,gatedActor=null,rejectPost=false,dropPostResponse=false,rejectNative=false;
@@ -43,7 +44,9 @@ nodeApp.post('/api/collaboration-runtime/send',async(req,res)=>{
 nodeApp.get('/api/collaboration-runtime/history/:id',(req,res)=>{
   if(failHistory){res.status(502).json({error:'Synthetic truncated history'});return;}
   if(req.query.cursor===''){res.status(409).json({error:'invalid cursor: '});return;}
-  res.json({items:histories.get(Number(req.params.id)) || [],cursor:null,snapshot:{state:{status:historyState},interactions:[],models:[]}});
+  const all=histories.get(Number(req.params.id)) || [],end=req.query.cursor===undefined?all.length:Number(req.query.cursor),start=pagedHistory?Math.max(0,end-12):0;
+  if(pagedHistory && req.query.cursor!==undefined){olderReads.push(req.query.cursor);if(failOlder){failOlder=false;res.status(502).json({error:'Older page failed'});return;}}
+  res.json({items:all.slice(start,end),cursor:start?String(start):null,snapshot:{state:{status:historyState},interactions:[],models:[]}});
 });
 nodeApp.post('/api/collaboration-runtime/operation',(req,res)=>{operations.push(req.body);res.json(req.body.operation==='status'?{status:historyState}:{id:req.body.args.commandId,state:'delivered'});});
 nodeApp.get('/api/tasks/:id/agent-image',(req,res)=>{imageReads.push(Number(req.params.id));res.type('png').send(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64'));});
@@ -297,6 +300,8 @@ try {
   rejectNative=true;await field('设备恢复后重试');await cdp.evaluate("document.querySelector('#ti-send').click();true");
   await wait("document.querySelector('.co-delivery[data-state=failed]')");
   const deviceRetryId=await cdp.evaluate("document.querySelector('.co-delivery[data-state=failed]').closest('[data-message-id]').dataset.messageId");
+  assert.equal(await cdp.evaluate("document.querySelector('.co-delivery[data-state=failed] button').textContent"),'重试');
+  assert.equal(await cdp.evaluate("document.querySelector('.co-delivery-error')"),null,'send errors do not add another warning paragraph');
   await cdp.evaluate("document.querySelector('.co-delivery[data-state=failed] button').click();true");
   await wait("document.querySelector('.co-space').textContent.includes('已按当前任务原则处理：设备恢复后重试')");
   assert.equal(nativeCalls.at(-1).id,deviceRetryId);
@@ -325,6 +330,25 @@ try {
     assert.ok(geometry.inset<30 && geometry.width>geometry.available-60,'conversation stays left aligned and fills available width');
     await shot('collaboration-'+width);
   }
+  // The same compact history control is usable in a multi-agent conversation.
+  pagedHistory=true;
+  for(const task of histories.keys())histories.set(task,Array.from({length:64},(_,i)=>({id:'page-'+i,kind:'assistant',text:'Older record '+i+'\n'+'保持阅读位置。'.repeat(24)})));
+  await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:true});
+  await cdp.send('Page.reload');await wait("document.querySelector('.co-task')");
+  await cdp.evaluate("document.querySelector('.co-task').click();true");
+  await wait("document.querySelector('.co-space:not([hidden]) [data-item=page-63]')");
+  failOlder=true;const callsBeforeHistory=nativeCalls.length;
+  const scroller="document.querySelector('.co-space:not([hidden]) .ag-scroll')",historyControl="document.querySelector('.co-space:not([hidden]) .ag-history-status')";
+  await cdp.evaluate(`${scroller}.scrollTop=0;true`);
+  await wait(`${historyControl}.dataset.state==='failed'`);
+  const head=await cdp.evaluate(`(()=>{const v=${scroller},n=v.querySelector('[data-item=page-52]');return n.getBoundingClientRect().top-v.getBoundingClientRect().top;})()`);
+  await shot('collaboration-history-retry-mobile');
+  await cdp.evaluate(`${historyControl}.querySelector('button').click();true`);
+  await wait("document.querySelector('.co-space:not([hidden]) [data-item=page-51]')");await pause(400);
+  assert.equal(olderReads[0],olderReads[1],'multi-agent paging retries the same cursor');
+  const nextHead=await cdp.evaluate(`(()=>{const v=${scroller},n=v.querySelector('[data-item=page-52]');return n.getBoundingClientRect().top-v.getBoundingClientRect().top;})()`);
+  assert.ok(Math.abs(head-nextHead)<=1,'multi-agent paging keeps the reading anchor');
+  assert.equal(nativeCalls.length,callsBeforeHistory,'history retry never sends a model message');
   await checkInvitations({cdp,wait,pause,shot,store:service.store,owner:device.user_id,room:service.store.actor(first).room});
   assert.deepEqual(browser.errors,[]);console.log(JSON.stringify({immediateSelection:true,lateNavigationResponse:true,stableTaskList:true,nativeLaunchEcho:true,empty_task:true,old_node_creation:true,upgrade_before_execution:true,explicit_mention:true,default_recipient:true,reference_only:true,approval_before_execution:true,toolCatalog:true,imageUpload:true,imageOnly:true,recipientImageIsolation:true,defaultConversation:true,repoGrouping:true,namedInstances:true,multiContext:true,workspaceApprovals:true,optimisticDelivery:true,inlineRetry:true,lostReceiptNoReplay:true,parallelInstances:true,leftAligned:true,readOnlyInvitations:true,globalJoin:true,responsive:[320,390,1440,2560]}));
 }catch(error){console.error(JSON.stringify({browser:browser.errors,nativeCalls:nativeCalls.length,rooms:service.store.rooms(device.user_id),page:await cdp.evaluate("({toasts:document.querySelector('#toasts')?.textContent,device:document.querySelector('#cloud-device-switcher')?.dataset.deviceId,body:document.body.className,space:document.querySelector('.co-mount')?.innerHTML})") }));await shot('collaboration-failure');throw error;}

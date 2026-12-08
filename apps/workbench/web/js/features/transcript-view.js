@@ -7,12 +7,31 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
   let deferredUpdate = null;
   let disclosureAnchor = null;
   let lastScrollTop = viewport.scrollTop, touchY = null, scrolling = false, settleTimer = null, requestedHead = null;
+  let historyState = null;
+  const historyStatus = document.createElement("div"), historyAction = document.createElement("button");
+  historyStatus.className = "ag-history-status"; historyStatus.hidden = true;
+  historyStatus.setAttribute("role", "status"); historyStatus.setAttribute("aria-live", "polite");
+  historyAction.type = "button"; historyStatus.append(historyAction);
+  const nearStart = () => viewport.scrollTop <= Math.min(480, viewport.clientHeight * .6);
+  function paintHistory() {
+    if (!historyState) return;
+    historyStatus.hidden = !historyState.loaded || !rows.length || !nearStart();
+    const label = historyState.loading ? "正在加载…" : historyState.error ? "加载失败 · 重试"
+      : historyState.hasMore ? "加载更早消息" : "已到对话开头";
+    if (historyAction.textContent !== label) historyAction.textContent = label;
+    historyAction.disabled = historyState.loading || !historyState.hasMore;
+    historyAction.title = historyState.error || "";
+    historyStatus.dataset.state = historyState.loading ? "loading" : historyState.error ? "failed" : historyState.hasMore ? "ready" : "complete";
+    historyStatus.setAttribute("aria-busy", String(!!historyState.loading));
+  }
+  historyAction.addEventListener("click", () => { follow(false); requestHistory(true); });
   const scrollLimit = () => Math.max(0, viewport.scrollHeight - viewport.clientHeight);
   const scrollPosition = () => Math.max(0, Math.min(viewport.scrollTop, scrollLimit()));
   const elastic = () => viewport.scrollTop < 0 || viewport.scrollTop > scrollLimit() + 1;
   const atBottom = () => scrollLimit() - scrollPosition() <= 1;
-  function requestHistory() {
-    if (reachStart && rows[0] !== requestedHead && viewport.scrollTop <= 160 && !selecting()) {
+  function requestHistory(force = false) {
+    if (historyState && (!historyState.hasMore || historyState.loading || historyState.error && !force)) return;
+    if (reachStart && (force || rows[0] !== requestedHead) && nearStart() && !selecting()) {
       if (reachStart() !== false) requestedHead = rows[0];
     }
   }
@@ -21,6 +40,7 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
     following = value; followChanged(value);
   }
   function readScroll() {
+    paintHistory();
     if (!viewport.clientHeight || disclosureAnchor) return;
     const next = scrollPosition();
     if (next === lastScrollTop) return;
@@ -137,6 +157,7 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
       if (Math.abs(delta) > 0.5) viewport.scrollTop += delta;
     }
     lastScrollTop = scrollPosition();
+    paintHistory();
     disclosureAnchor = null;
     // Very tall/short new rows can change the required range. Reconcile once
     // more without leaving measured heights pending in ResizeObserver.
@@ -155,7 +176,13 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
   // prepend; a debounce alone would reopen space underneath an active fling.
   const settling = () => {
     clearTimeout(settleTimer);
-    if (!("onscrollend" in viewport) || !scrolling) settleTimer = setTimeout(flushDeferred, 180);
+    // Some mobile browsers advertise scrollend but omit it at a clamped edge.
+    // Keep native gestures intact, with a bounded fallback once the finger is
+    // released and the viewport has stopped moving.
+    settleTimer = setTimeout(() => {
+      if (touchY !== null || elastic()) { settling(); return; }
+      flushDeferred();
+    }, "onscrollend" in viewport && scrolling ? 600 : 180);
   };
   const onScrollEnd = () => { scrolling = false; clearTimeout(settleTimer); flushDeferred(); };
   const onScroll = () => { scrolling = true; readScroll(); settling(); schedule(); };
@@ -204,7 +231,7 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
       if (!reset && prepend && (touchY !== null || scrolling || elastic())) {
         deferredUpdate = [next, reset]; settling(); return;
       }
-      requestedHead = null;
+      if (reset || next[0] !== rows[0]) requestedHead = null;
       // Reconcile insertions (older pages or newly available summaries) without
       // removing the visible DOM anchor before paint can measure it.
       if (reset || rows.length > next.length || rows.some((row, i) => row !== next[i])) {
@@ -223,10 +250,15 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
       index.grow(rows.length); schedule();
     },
     show() { schedule(); followChanged(following); },
+    history(value) {
+      if (!historyState) viewport.after(historyStatus);
+      historyState = value; paintHistory();
+    },
     latest() { follow(true); scrolling = false; flushDeferred(); lastScrollTop = scrollPosition(); schedule(); },
     dispose() {
       disposed = true; if (scheduled !== null) cancelAnimationFrame(scheduled);
       clearTimeout(settleTimer);
+      historyStatus.remove();
       observer.disconnect(); resize.disconnect(); document.removeEventListener("selectionchange", selectionChanged);
       for (const [event, listener] of Object.entries(listeners)) viewport.removeEventListener(event, listener);
     },

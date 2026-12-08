@@ -1,6 +1,6 @@
 import { $, api, nodePath } from '../core/dom.js';
 import { toast } from '../core/feedback.js';
-import { element, button, renderAgentRow, hasAgentContent, interactionForm } from './agent-content.js';
+import { element, button, renderAgentRow, hasAgentContent, interactionForm, createMessageDelivery } from './agent-content.js';
 import { createTranscriptView } from './transcript-view.js';
 import {openRuntimeReference} from './runtime-references.js';
 import { statusContent } from './agent-status.js';
@@ -26,7 +26,7 @@ const deviceIdentity=p=>p?`${p.deviceName || directory.devices.find(d=>d.id===p.
 const identity=p=>p?`${p.name || p.description || '未命名实例'} · ${labels[p.agent] || p.agent}`:'Agent';
 const actorFor=(s,id=s.target)=>s.data?.participants.find(p=>p.id===id);
 const readOnly=s=>(s.data?.room || directory.rooms.find(room=>room.id===s.id))?.access==='view';
-const stateLabel=state=>({'auth-required':'等待审批',ready:'等待送达',dispatching:'正在送达',delivered:'已送达',rejected:'已拒绝',unknown:'送达状态待核对',failed:'发送失败',canceled:'已取消'}[state] || state);
+const stateLabel=state=>({'auth-required':'等待审批',ready:'等待送达',dispatching:'正在送达',delivered:'已送达',rejected:'已拒绝',unknown:'等待送达确认',failed:'发送失败',canceled:'已取消'}[state] || state);
 function error(message) { if(active){active.error=message;refreshTaskSurface();}else toast(message,'error'); }
 
 function dialog(title) {
@@ -73,6 +73,7 @@ function create(id) {
   const root=element('section','co-space'),header=element('div','co-header'),notice=element('div','co-notice'),forms=element('div','ag-forms'),viewport=element('div','read-session ag-scroll');
   const s={id,root,header,notice,forms,viewport,data:null,target:null,viewing:undefined,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:''};
   s.deliveryNodes=new Set();
+  s.historyErrors=new Map();s.loadingOlder=new Set();s.olderRequested=new Set();
   s.outbox=createCollaborationOutbox({
     post:request=>call('/messages',request,'POST',{signal:AbortSignal.timeout(15000)}),
     lookup:id=>call('/messages/'+id,undefined,'GET',{signal:AbortSignal.timeout(10000)}),
@@ -89,8 +90,8 @@ function create(id) {
       channel:{commands:s.commands,request:(op,args)=>readOperation(s,op,args,actor.id)},appendDraft:text=>{$('ti-field').value+=text;$('ti-field').dispatchEvent(new Event('input'));}},row);
     node.dataset.agent=actor?.agent;return node;
   },following=>{jump.hidden=following;},()=>{
-    if(!s.viewing){if(!s.sharedCursor || s.refreshing)return false;void refresh(s,true);return true;}
-    if(!s.cursors.get(s.viewing) || s.loading.has(s.viewing))return false;void loadHistory(s,true);return true;
+    if(!s.viewing){if(!s.sharedCursor)return false;void refresh(s,true);return true;}
+    if(!s.cursors.get(s.viewing))return false;void loadHistory(s,true);return true;
   });
   return s;
 }
@@ -100,21 +101,13 @@ function deliveryRow(s,entry) {
     imageUrl:query=>nodePath(`${url}/actors/${request.target}/attachments/${images[Number(query.get('index'))]}`)},
     {id:entry.row.id,kind:'user',text:request.text,images:images.map(()=>({}))});
   node.dataset.agent=actor?.agent || '';node.dataset.messageId=entry.id;
-  const footer=element('div','co-delivery'),feedback=element('span','ag-feedback'),icon=element('span','ag-feedback-icon'),label=element('span'),detail=element('span','co-delivery-error');
-  feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');icon.setAttribute('aria-hidden','true');feedback.append(icon,label);
-  const action=button('',()=>void s.outbox.check(entry,true),'co-delivery-action');
+  const delivery=createMessageDelivery(()=>void s.outbox.check(entry,true));
+  delivery.node.classList.add('co-delivery');delivery.action.classList.add('co-delivery-action');
   const update=()=>{
-    const state=entry.state;
-    const pending=['queued','sending','retrying','ready','dispatching'].includes(state);
-    feedback.dataset.state=pending?'pending':state==='delivered'?'delivered':['failed','rejected','canceled'].includes(state)?'failed':'unknown';
-    const nextLabel=entry.checkingFeedback && !entry.busy?'核对中':({queued:'等待提交',sending:'发送中 · 待确认',retrying:'重试中',ready:'排队送达',dispatching:actorFor(s,request.target)?.task?'送达中':'准备会话并送达'}[state] || stateLabel(state));
-    if(label.textContent!==nextLabel)label.textContent=nextLabel;
-    if(detail.textContent!==entry.error)detail.textContent=entry.error;detail.hidden=!entry.error;
-    action.hidden=!['failed','unknown'].includes(state);action.disabled=entry.busy || entry.checking;
-    const nextAction=state==='failed'?'重试':entry.accepted?'核对送达':'核对并重试';if(action.textContent!==nextAction)action.textContent=nextAction;
-    footer.dataset.state=state;
+    delivery.update({state:entry.state,error:entry.error,busy:entry.busy || entry.checking,retrying:entry.checkingFeedback || entry.state==='retrying',
+      canRetry:['failed','unknown'].includes(entry.state) || ['ready','dispatching'].includes(entry.state) && Date.now()-entry.at>30000});
   };
-  footer.append(feedback,action,detail);node.append(footer);s.deliveryNodes.add({node,update});update();return node;
+  node.append(delivery.node);s.deliveryNodes.add({node,update});update();return node;
 }
 function viewActor(s,id) {
   if(s.viewing===id)return;
@@ -136,7 +129,7 @@ function sharedRow(s,row) {
   if(snapshots.length)footer.append(button(`引用 ${snapshots.length} 个 Context`,()=>{const d=dialog('Context 来源');for(const source of snapshots)d.box.append(element('p','co-principles',`${source.name || source.actor} · #${source.task}\nContext ${source.context_id}\n版本 ${source.revision_id}`));}));
   if(r.error) footer.append(element('span','rd-delivery',r.error));
   const outgoing=s.outbox.entries.get(r.id);
-  if(!readOnly(s) && outgoing && ['failed','unknown'].includes(r.state))footer.append(button(r.state==='failed'?'重试':'核对送达',()=>void s.outbox.check(outgoing,true)));
+  if(!readOnly(s) && outgoing && ['failed','unknown'].includes(r.state))footer.append(button('重试',()=>void s.outbox.check(outgoing,true),'ag-message-retry'));
   if(!readOnly(s) && r.state==='auth-required' && target?.owner===directory.owner) {
     for(const [label,accept] of [['允许这一次',true],['拒绝',false]])footer.append(button(label,async()=>{try{await call('/messages/'+r.id+'/decision',{accept});await refresh(s);}catch(e){error(e.message);}}));
   }
@@ -177,6 +170,10 @@ function paint(s) {
   document.body.classList.toggle('collaboration-readonly',readOnly(s));
   paintHeader(s);
   paintContextDraft(s);
+  const historyKey=s.viewing || null;
+  s.view.history({loaded:s.viewing?s.cursors.has(s.viewing):s.sharedCursor!==undefined,
+    hasMore:!!(s.viewing?s.cursors.get(s.viewing):s.sharedCursor),
+    loading:s.loadingOlder.has(historyKey) || s.olderRequested.has(historyKey),error:s.historyErrors.get(historyKey)});
   const rows=s.viewing?s.outbox.rows(s.viewing,[...(s.native.get(s.viewing)?.values() || [])].filter(hasAgentContent)):(s.data?.requests || []).map(r=>{
     const old=s.rows.get(r.id),version=JSON.stringify([r.state,r.error,r.snapshots,r.reply_to,r.reply_kind,r.result,r.read_at]);if(old?.version===version)return old;
     const row={id:r.id,shared:true,request:r,version};s.rows.set(r.id,row);return row;
@@ -185,9 +182,12 @@ function paint(s) {
   s.view.update(rows);for(const item of s.deliveryNodes)if(item.node.isConnected)item.update();else s.deliveryNodes.delete(item);refreshTaskSurface();
 }
 async function refresh(s,older=false) {
-  if(s.refreshing)return;s.refreshing=true;
+  if(s.refreshing){if(older && !s.loadingOlder.has(null)){s.olderRequested.add(null);paint(s);}return;}
+  s.refreshing=true;
+  if(older){s.loadingOlder.add(null);s.historyErrors.delete(null);paint(s);}
   try {
     const page=await read('/rooms/'+s.id+(older?'?cursor='+encodeURIComponent(s.sharedCursor):''));
+    if(older && page.cursor && page.cursor===s.sharedCursor)throw new Error('历史记录分页未推进，请重试。');
     for(const record of page.requests)s.records.set(record.id,record);
     if(older || s.sharedCursor===undefined)s.sharedCursor=page.cursor;
     s.data={...page,requests:[...s.records.values()].sort((a,b)=>a.sequence-b.sequence)};
@@ -197,7 +197,8 @@ async function refresh(s,older=false) {
     else if(s.viewing===undefined)viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);
     setTaskSurfaceScope('space:'+s.id,s.target || '');
     paint(s);
-  }catch(e){s.error=e.message;paint(s);}finally{s.refreshing=false;}
+  }catch(e){if(older)s.historyErrors.set(null,e.message);else s.error=e.message;}
+  finally{s.refreshing=false;s.loadingOlder.delete(null);paint(s);if(s.olderRequested.delete(null) && !s.viewing && s.sharedCursor)void refresh(s,true);}
 }
 async function readOperation(s,operation,args={},actor=s.target) {
   const p=actorFor(s,actor);if(!p)throw new Error('请先选择 Agent。');
@@ -219,11 +220,14 @@ async function pollReceipts(s) {
   }
 }
 async function loadHistory(s,older=false) {
-  const actor=actorFor(s,s.viewing);if(!actor || actor.owner!==directory.owner || s.loading.has(s.viewing))return;
+  const actor=actorFor(s,s.viewing);if(!actor || actor.owner!==directory.owner)return;
+  if(s.loading.has(s.viewing)){if(older && !s.loadingOlder.has(s.viewing)){s.olderRequested.add(s.viewing);paint(s);}return;}
   const viewing=s.viewing;s.loading.add(viewing);
+  if(older){s.loadingOlder.add(viewing);s.historyErrors.delete(viewing);paint(s);}
   try {
     const page=await read('/actors/'+actor.id+'/history'+(older?'?cursor='+encodeURIComponent(s.cursors.get(viewing)):''));
     if(page.terminal?typeof page.text!=='string':!Array.isArray(page.items))throw new Error('对话记录响应不完整。');
+    if(older && page.cursor && page.cursor===s.cursors.get(viewing))throw new Error('历史记录分页未推进，请重试。');
     let rows=s.native.get(viewing);if(!rows){rows=new Map();s.native.set(viewing,rows);}
     const items=page.terminal?[{id:'terminal',kind:'tool',title:'终端输出',text:page.text,open:true}]:page.items;
     if(older){const previous=rows;rows=new Map();for(const item of items)rows.set(item.id,item);for(const [id,row]of previous)rows.set(id,row);s.native.set(viewing,rows);}
@@ -232,8 +236,8 @@ async function loadHistory(s,older=false) {
       if(old?._fingerprint===fingerprint)continue;
       rows.set(item.id,{...item,title:item.kind==='assistant'?identity(actor):item.title,open:old?.open || item.open,_fingerprint:fingerprint,version:(old?.version || 0)+1});
     }
+    if(older || !s.cursors.has(viewing))s.cursors.set(viewing,page.cursor);
     if(s.viewing===viewing) {
-      if(older || !s.cursors.has(viewing))s.cursors.set(viewing,page.cursor);
       s.runtime=page.snapshot?.state;s.snapshot=page.snapshot;s.error='';
       const live=new Set((page.snapshot?.interactions || []).map(i=>i.id));
       for(const [id,form]of s.formNodes)if(!live.has(id)){form.node.remove();s.formNodes.delete(id);}
@@ -244,7 +248,7 @@ async function loadHistory(s,older=false) {
       for(const form of s.formNodes.values())form.update();
       paint(s);
     }
-  }catch(e){if(s.viewing===viewing){
+  }catch(e){if(older){s.historyErrors.set(viewing,e.message);return;}if(s.viewing===viewing){
     // A history response can fail while the native Agent is healthy. Do not
     // keep presenting an old active state as evidence of a stuck task.
     let status;
@@ -255,7 +259,8 @@ async function loadHistory(s,older=false) {
     if(!starting || s.native.get(viewing)?.size)s.error=status?.status?`对话记录暂时未能加载；${status.status==='idle'?'Agent 当前空闲':status.status==='active'?'Agent 仍在执行':'已读取 Agent 当前状态'}。正在重试。`:
       `${e.name==='TimeoutError'?'对话记录读取超时。':e.message} 暂时无法确认 Agent 当前状态，正在重试。`;
     paint(s);
-  }}finally{s.loading.delete(viewing);}
+  }}finally{s.loading.delete(viewing);s.loadingOlder.delete(viewing);paint(s);
+    if(s.olderRequested.delete(viewing) && s.viewing===viewing && s.cursors.get(viewing))void loadHistory(s,true);}
 }
 function draftMention() {
   const field=$('ti-field'),end=field.selectionStart,before=field.value.slice(0,end),match=/@([^\s@]*)$/.exec(before);

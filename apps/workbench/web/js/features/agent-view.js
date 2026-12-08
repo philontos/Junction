@@ -23,11 +23,10 @@ export function initAgentViews(callbacks) {
   window.addEventListener("pageshow", () => { if (active) { schedule(active); connect(active); } });
 }
 function create(id, target, parent = null, sideId = null) {
-  const root = element("section", "ag-session"), historyStatus = element("div", "ag-history-status", "正在加载历史…");
-  historyStatus.hidden = true; historyStatus.setAttribute("role", "status");
+  const root = element("section", "ag-session");
   const viewport = element("div", "read-session ag-scroll"), scrollWrap = element("div", "ag-scroll-wrap"), forms = element("div", "ag-forms");
   const notice = element("div", "ag-notice"), note = element("span"), retry = button("重试", () => {
-    if (s.channel.state.connected) { s.channel.dismiss(); void s.channel.history(!!s.channel.state.failedHistoryOlder); }
+    if (s.channel.state.connected) { s.channel.dismiss(); void s.channel.history(); }
     else { disconnect(s); connect(s); }
   });
   notice.append(note, retry); notice.setAttribute("role", "status");
@@ -38,10 +37,14 @@ function create(id, target, parent = null, sideId = null) {
     bar.append(button("← 主对话", () => selectSession(parent)), element("span", "", "临时旁支")); root.append(bar);
   }
   viewport.tabIndex = 0;
-  scrollWrap.append(viewport, historyStatus, jump); root.append(scrollWrap, panel, forms, notice); mount.append(root);
+  scrollWrap.append(viewport, jump); root.append(scrollWrap, panel, forms, notice); mount.append(root);
   root.hidden = true;
-  const s = { id, target, parent, sideId, root, viewport, historyStatus, forms, notice, note, retry, jump, panel,
+  const s = { id, target, parent, sideId, root, viewport, forms, notice, note, retry, jump, panel,
     appendDraft(text) { hooks.append?.(id, text); },
+    retrySubmit(commandId) {
+      void s.channel.retrySubmit(commandId);
+      if (!s.channel.state.connected) { disconnect(s); connect(s); }
+    },
     interactionNodes: new Map(), ws: null, timer: null, timeout: null, warmTimer: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
   s.channel = createAgentChannel({ change: (_state, kind) => {
     if (kind === "content" || kind === "receipt" || kind === "prepend" || kind === "history" || kind === "ready") s.contentDirty = true;
@@ -53,7 +56,8 @@ function create(id, target, parent = null, sideId = null) {
   } });
   s.view = createTranscriptView(viewport, row => renderAgentRow(s, row), following => { jump.hidden = following; }, () => {
     const state = s.channel.state;
-    if (!s.shown || !state.connected || !state.loaded || !state.cursor || state.loading || state.error) return false;
+    if (!s.shown || !state.loaded || !state.cursor) return false;
+    if (!state.connected) { disconnect(s); connect(s); return false; }
     void s.channel.history(true); return true;
   });
   return s;
@@ -93,8 +97,9 @@ function schedule(s) {
 function paint(s) {
   const state = s.channel.state;
   if (s.contentDirty) { s.contentDirty = false; s.view.update(state.rows.filter(hasAgentContent)); }
-  s.historyStatus.hidden = !(state.loading && !state.backgroundLoading && state.loaded && state.cursor);
-  s.note.textContent = state.error || (!state.connected ? (state.loaded ? "正在恢复连接，已有内容仍可阅读…" : "正在连接会话…") : !state.loaded ? "正在读取最近对话…" : !state.rows.length ? "会话已连接，可以开始输入。" : "");
+  s.view.history({ loaded: state.loaded, hasMore: !!state.cursor, loading: state.olderRequested || state.loading && state.loadingOlder && !state.backgroundLoading, error: state.historyError });
+  const unconfirmedInput = state.rows.some(row => row.local && s.channel.commands.get(row.commandId)?.state !== "delivered");
+  s.note.textContent = unconfirmedInput && !state.connected ? "" : state.error || (!state.connected ? (state.loaded ? "正在恢复连接，已有内容仍可阅读…" : "正在连接会话…") : !state.loaded ? "正在读取最近对话…" : !state.rows.length ? "会话已连接，可以开始输入。" : "");
   s.notice.hidden = !s.note.textContent; s.retry.hidden = !state.error;
   for (const [id, form] of s.interactionNodes) if (!s.channel.interactions.has(id)) { form.node.remove(); s.interactionNodes.delete(id); }
   for (const [id, interaction] of s.channel.interactions) {
