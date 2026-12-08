@@ -20,6 +20,7 @@ export function createAgentFixture(tasks, latency, writes) {
     historyRequests, statusRequests, connections,
     state(id, patch, silent = false) { const s = session(id); s.state = { ...s.state, ...patch }; if (!silent) broadcast(id, { type: 'state', state: s.state }); },
     failStatus() { failStatus = true; },
+    offline(id, message) { broadcast(id, { type: 'offline', message }); },
     holdCommands(...operations) { operations.forEach(operation => heldCommands.add(operation)); },
     receipt(id, commandId, state, error) {
       const receipt = { type: "receipt", id: commandId, state, ...(error ? { error } : {}) };

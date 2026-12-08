@@ -1,7 +1,7 @@
 // Older hosts still expose run state and partial rows. Use those as a fallback,
 // but never treat an old empty reasoning row as activity in a different turn.
 export function activityDescription({ runtime, connected = true, rows = [], slow = false, waitingForInput = false }) {
-  if (!runtime) return null;
+  if (!runtime || runtime.status === 'systemError') return null;
   if (!connected) return { phase: 'reconnecting', label: '正在恢复连接', detail: '恢复后同步最新进展' };
   if (runtime.status !== 'active') return null;
   if (slow) return { phase: 'checking', label: '暂未收到设备响应', detail: '正在核对连接' };

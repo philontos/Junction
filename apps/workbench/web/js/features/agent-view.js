@@ -111,7 +111,7 @@ function paint(s) {
   }
   s.view.history({ loaded: state.loaded, hasMore: !!state.cursor, loading: state.olderRequested || state.loading && state.loadingOlder && !state.backgroundLoading, error: state.historyError });
   const unconfirmedInput = state.rows.some(row => row.local && s.channel.commands.get(row.commandId)?.state !== "delivered");
-  s.note.textContent = (unconfirmedInput || activityVisible) && !state.connected ? "" : state.error || (!state.connected ? (state.loaded ? "正在恢复连接，已有内容仍可阅读…" : "正在连接会话…") : !state.loaded ? "正在读取最近对话…" : !state.rows.length && !activityVisible ? "会话已连接，可以开始输入。" : "");
+  s.note.textContent = unconfirmedInput && !state.connected ? "" : state.error || (!state.connected ? (activityVisible ? "" : state.loaded ? "正在恢复连接，已有内容仍可阅读…" : "正在连接会话…") : !state.loaded ? "正在读取最近对话…" : !state.rows.length && !activityVisible ? "会话已连接，可以开始输入。" : "");
   s.notice.hidden = !s.note.textContent; s.retry.hidden = !state.error;
   for (const [id, form] of s.interactionNodes) if (!s.channel.interactions.has(id)) { form.node.remove(); s.interactionNodes.delete(id); }
   for (const [id, interaction] of s.channel.interactions) {

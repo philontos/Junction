@@ -19,6 +19,7 @@ test('connection, approval and upstream retry are distinct from thinking and bil
   assert.equal(activityDescription({ runtime, slow: true }).phase, 'checking');
   assert.equal(activityDescription({ runtime, waitingForInput: true }).phase, 'approval');
   assert.equal(activityDescription({ runtime: null }), null);
+  assert.equal(activityDescription({ runtime: { status: 'systemError' }, connected: false }), null, 'an exited Agent must not masquerade as a reconnecting transport');
   const key = activityFingerprint(runtime, []);
   assert.equal(activityFingerprint({ ...runtime }, []), key, 'successful status reads do not invent model progress');
   assert.notEqual(activityFingerprint({ ...runtime, activity: { ...runtime.activity, updatedAt: 20 } }, []), key);
