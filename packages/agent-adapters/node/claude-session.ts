@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { query, getSessionMessages, type Options, type Query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import { AgentOperationError, type AgentEvent, type AgentItem, type AgentInteraction, type AgentModel, type AgentSession, type AgentState } from './session.js';
 import { ClaudeContent } from './claude-content.js';
+import { claudeActivity } from './claude-activity.js';
 import { ClaudeHistory } from './claude-history.js';
 import { contextItem, eventMessage } from './content.js';
 
@@ -48,7 +49,11 @@ export class ClaudeSession implements AgentSession {
     this.state = { threadId: options.threadId, model: options.model || '', effort: null, status: 'connecting', turnId: null };
     this.projection = new ClaudeContent(options.threadId); this.historyStore = new ClaudeHistory(options.projection);
   }
-  private update(patch: Partial<AgentState>) { this.state = { ...this.state, ...patch }; this.emit({ type: 'state', state: this.state }); }
+  private update(patch: Partial<AgentState>) {
+    this.state = { ...this.state, ...patch };
+    if (['idle', 'systemError'].includes(this.state.status)) this.state.activity = null;
+    this.emit({ type: 'state', state: this.state });
+  }
   async open() {
     const reset = await this.historyStore.open();
     if (this.options.resume || reset) {
@@ -145,6 +150,11 @@ export class ClaudeSession implements AgentSession {
         if (event.session_id && event.session_id !== this.options.threadId) throw Error('Claude 返回了另一个会话，已拒绝继续执行。');
         this.ack(event.user_message_uuid);
         for (const id of event.user_message_uuids || []) this.ack(id);
+        const activity = claudeActivity(event, this.state.activity);
+        if (activity && (this.state.status === 'active' || event.type === 'stream_event')) {
+          if (event.type === 'stream_event') this.state = { ...this.state, activity };
+          else this.update({ status: 'active', activity });
+        }
         if (event.type === 'system' && event.subtype === 'init') this.update({ model: event.model || this.state.model });
         else if (event.type === 'stream_event') {
           const e = event.event;
@@ -163,7 +173,10 @@ export class ClaudeSession implements AgentSession {
           this.nativeUsage = { usage: event.usage, modelUsage: event.modelUsage, totalCostUsd: event.total_cost_usd };
           const models = Object.values(event.modelUsage || {}) as any[];
           this.contextWindow = event.modelUsage?.[this.state.model]?.contextWindow || (models.length === 1 ? models[0].contextWindow : null) || null;
-          this.update({ status: event.queued_turn_count > 0 || this.pending.length ? 'active' : 'idle', turnId: null });
+          const queued = event.queued_turn_count > 0 || this.pending.length;
+          const now = Date.now();
+          this.update({ status: queued ? 'active' : 'idle', turnId: null,
+            activity: queued ? { phase: 'waiting', startedAt: now, updatedAt: now } : null });
           if (event.is_error && event.errors?.length) this.emit({ type: 'notice', message: event.errors.join('\n') });
         } else if (event.type === 'system' && event.subtype === 'compact_boundary') {
           await this.record(contextItem(eventMessage(event.uuid, this.projection.turnId, 'system',
@@ -204,7 +217,9 @@ export class ClaudeSession implements AgentSession {
       this.acks.set(uuid, { id, resolve, reject, timer });
     });
     this.pending.push({ type: 'user', uuid, session_id: this.options.threadId, parent_tool_use_id: null, message: { role: 'user', content } });
-    this.update({ status: 'active', turnId: uuid }); this.wake?.(); this.wake = null;
+    const now = Date.now();
+    this.update({ status: 'active', turnId: uuid, activity: this.state.status === 'active' ? this.state.activity
+      : { phase: 'waiting', startedAt: now, updatedAt: now } }); this.wake?.(); this.wake = null;
     return acknowledged;
   }
   async interrupt() { await this.q.interrupt(); }

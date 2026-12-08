@@ -1,6 +1,6 @@
 // Deterministic protocol peer. No model, user log, filesystem task or tmux runs.
 export function createAgentFixture(tasks, latency, writes) {
-  const sessions = new Map(), clients = new Map(), historyRequests = [], connections = []; let drop = false, failHistory = false, modelsDelay = 0;
+  const sessions = new Map(), clients = new Map(), historyRequests = [], statusRequests = [], connections = []; let drop = false, failHistory = false, failStatus = false, modelsDelay = 0;
   const heldCommands = new Set();
   const models = ["model-a", "model-b"].map(id => ({ id, name: id, description: "Fixture model", efforts: ["low", "high"], defaultEffort: "low" }));
   const commands = ["model", "status", "compact", "review", "stop", "help", "btw"].map(name => ({ name, description: name + " fixture", kind: name === "stop" ? "interrupt" : name === "btw" ? "side" : name }));
@@ -17,7 +17,9 @@ export function createAgentFixture(tasks, latency, writes) {
     detail: item.detail?.slice(0, 16000), detailLength: item.detail?.length || 0 });
   function broadcast(id, frame) { for (const client of clients.get(id) || []) client.send(frame); }
   return {
-    historyRequests, connections,
+    historyRequests, statusRequests, connections,
+    state(id, patch, silent = false) { const s = session(id); s.state = { ...s.state, ...patch }; if (!silent) broadcast(id, { type: 'state', state: s.state }); },
+    failStatus() { failStatus = true; },
     holdCommands(...operations) { operations.forEach(operation => heldCommands.add(operation)); },
     receipt(id, commandId, state, error) {
       const receipt = { type: "receipt", id: commandId, state, ...(error ? { error } : {}) };
@@ -53,7 +55,11 @@ export function createAgentFixture(tasks, latency, writes) {
               result = { items: s.items.slice(start, end).map(preview), cursor: start ? String(start) : null };
             } else if (frame.operation === "models") {
               setTimeout(() => send({ type: "response", id: frame.id, result: { models, selection: s.selection } }), Math.max(0, connection.opened + modelsDelay - Date.now())).unref(); return;
-            } else if (frame.operation === "status") result = { ...s.state, agent: "Codex", cwd: "/fixture/task-" + id, nextModel: s.selection, usage: s.usage || null };
+            } else if (frame.operation === "status") {
+              statusRequests.push({ id, at: Date.now() });
+              if (failStatus) { failStatus = false; send({ type: 'response', id: frame.id, error: 'Fixture status unavailable' }); return; }
+              result = { ...s.state, agent: "Codex", cwd: "/fixture/task-" + id, nextModel: s.selection, usage: s.usage || null };
+            }
             else if (frame.operation === "detail") {
               const item = s.items.find(item => item.id === frame.args.id), text = item?.[frame.args.field] || "";
               result = { text: text.slice(frame.args.offset, frame.args.offset + 64000), total: text.length, offset: frame.args.offset };

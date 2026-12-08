@@ -35,3 +35,41 @@ export function transcriptBody(row) {
   }
   return body;
 }
+
+// Animate only the card's height, with a fixed short duration even for a long
+// result. The transcript keeps the heading anchored while layout changes.
+export function animateTranscriptDisclosure(details, row, fill) {
+  const summary = details.querySelector('summary');
+  let animation = null, expanded = details.open;
+  summary.addEventListener('click', event => {
+    if (event.defaultPrevented || event.target.closest('a,button,input,select,textarea')) return;
+    event.preventDefault();
+    const from = details.getBoundingClientRect().height;
+    expanded = !(animation ? expanded : details.open);
+    row.open = expanded;
+    animation?.cancel(); animation = null;
+    // Keep the native body available during closing; commit the closed state
+    // after the effect, so keyboard focus and the native toggle remain usable.
+    details.open = true; fill();
+    const to = expanded ? details.getBoundingClientRect().height : summary.getBoundingClientRect().height
+      + details.offsetHeight - details.clientHeight;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(to - from) < 1) {
+      details.open = expanded; return;
+    }
+    animation = details.animate([{ height: from + 'px' }, { height: to + 'px' }],
+      { duration: 140, easing: 'cubic-bezier(.2, .8, .2, 1)', fill: 'both' });
+    animation.id = 'transcript-disclosure';
+    const current = animation;
+    current.onfinish = () => {
+      if (animation !== current) return;
+      details.open = expanded; animation = null; current.cancel();
+      // The last animation frame may already have the final height, so a
+      // ResizeObserver alone cannot reliably release retained reading space.
+      details.dispatchEvent(new Event('disclosureend', { bubbles: true }));
+    };
+  });
+  details.addEventListener('toggle', () => {
+    if (!animation) { expanded = details.open; row.open = expanded; }
+    if (details.open) fill();
+  });
+}
