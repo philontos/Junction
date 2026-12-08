@@ -56,6 +56,9 @@ try {
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   assert.equal(await cdp.evaluate(`getComputedStyle(${activity}.querySelector('.ag-activity-icon')).animationName`), 'none');
   test.agent.state(48, { status: 'idle', activity: null }); await wait(`!${activity}`);
+  test.agent.state(48, { status: 'systemError', activity: null }); test.agent.offline(48, 'Agent 已结束，请恢复任务。');
+  await wait(`document.querySelector('.ag-session:not([hidden]) .ag-notice:not([hidden])')?.textContent.includes('Agent 已结束')`);
+  assert.equal(await cdp.evaluate(activity), null, 'an ended process is not a reconnecting network');
   assert.deepEqual(browser.errors, []);
   console.log(JSON.stringify({ empty_reasoning: true, reported_usage: true, quiet_probe: true, no_resubmit: true, missed_idle: true, reconnect: true, mobile: true, reduced_motion: true }));
 } catch (error) { await shot('agent-activity-failure'); console.log(browser.errors); throw error; }
