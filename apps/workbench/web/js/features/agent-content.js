@@ -16,8 +16,12 @@ export const runLabel = state => ({ active: "执行中", idle: "就绪", systemE
 
 function feedbackContent(node, state, label = interactionStatus(state)) {
   node.dataset.state = interactionTone(state) || "idle";
-  const icon = element("span", "ag-feedback-icon"); icon.setAttribute("aria-hidden", "true");
-  node.replaceChildren(icon, element("span", "", label));
+  // Pending phases can change their label without restarting the spinner.
+  if (!node.firstElementChild) {
+    const icon = element("span", "ag-feedback-icon"); icon.setAttribute("aria-hidden", "true");
+    node.append(icon, element("span"));
+  }
+  node.lastElementChild.textContent = label;
 }
 
 // Every conversation keeps delivery feedback and its one recovery action with
@@ -139,7 +143,9 @@ export function renderAgentRow(s, row) {
     const command = s.channel.commands.get(row.commandId);
     if (command?.args.images?.length) node.append(element("div", "rd-delivery", `${command.args.images.length} 张图片`));
     const delivery = createMessageDelivery(s.retrySubmit && (() => s.retrySubmit(row.commandId)));
-    delivery.update(command || {}); node.append(delivery.node);
+    const update = () => delivery.update(s.channel.commands.get(row.commandId) || {});
+    s.deliveryNodes?.set(row, { node, update });
+    update(); node.append(delivery.node);
   }
   return node;
 }

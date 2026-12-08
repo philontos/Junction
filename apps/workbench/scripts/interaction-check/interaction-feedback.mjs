@@ -107,6 +107,10 @@ try {
   await until(() => test.writes.some(write => write.operation === 'submit'));
   const submitted = test.writes.find(write => write.operation === 'submit');
   await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=pending]')");
+  await wait("document.querySelector('.ag-message-delivery .ag-feedback-icon')?.getAnimations()[0]?.startTime != null");
+  await cdp.evaluate("window.deliverySpinner=document.querySelector('.ag-message-delivery .ag-feedback-icon');window.deliverySpin=deliverySpinner.getAnimations()[0];window.deliverySpinStart=deliverySpin.startTime;true");
+  await pause(2600); // Includes the normal pending-receipt polling cycle.
+  assert.ok(await cdp.evaluate("deliverySpinner.isConnected && deliverySpinner.getAnimations()[0]===deliverySpin && deliverySpin.startTime===deliverySpinStart && deliverySpin.currentTime>2000"), 'pending receipt polling keeps the spinner rotating without resetting its phase');
   test.agent.receipt(48, submitted.id, 'delivered');
   await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=delivered]')");
   // Consecutive inputs can be accepted after their acknowledgement times out.
@@ -153,6 +157,22 @@ try {
   assert.notEqual(retried.id,failed.id);assert.deepEqual(retried.args,failed.args);
   confirmInput(retried);await wait(`document.querySelector('[data-item="native-${retried.id}"]')`);
   await shot('late-input-confirmed');
+  const phases = await cdp.evaluate(`(async () => {
+    const {createMessageDelivery}=await import('/js/features/agent-content.js');
+    const delivery=createMessageDelivery(()=>{});delivery.update({state:'queued'});document.body.append(delivery.node);
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    try {
+      await frame();const icon=delivery.node.querySelector('.ag-feedback-icon'),animation=icon.getAnimations()[0],start=animation.startTime;
+      const results=[];
+      for(const state of ['sending','ready','dispatching']) {
+        delivery.update({state});await frame();
+        results.push({label:delivery.node.querySelector('.ag-feedback').textContent,continuous:icon.getAnimations()[0]===animation && animation.startTime===start});
+      }
+      delivery.update({state:'delivered'});await frame();
+      return {results,settled:icon.getAnimations().length===0};
+    } finally {delivery.node.remove();}
+  })()`);
+  assert.deepEqual(phases, {results:[{label:'发送中',continuous:true},{label:'等待送达',continuous:true},{label:'发送中',continuous:true}],settled:true}, 'multi-agent delivery phases keep the same rotation until delivery settles');
   assert.deepEqual(browser.errors, []);
   console.log('feedback: stable 1440/390/320px layouts; light/dark; reduced motion; preserved fields; explicit retry; no replay on unknown/reconnect; one error notice; shared message receipts; consecutive delayed inputs clear their own warnings without disturbing drafts');
 } catch (error) { await shot('failure'); throw error; }
