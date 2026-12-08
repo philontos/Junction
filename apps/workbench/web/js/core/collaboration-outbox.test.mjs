@@ -71,6 +71,25 @@ test('same-instance input keeps submission order while another instance can subm
   finish.get('two')(receipt('two'));finish.get('other')({...receipt('other'),target:'b'});await tick();
 });
 
+test('consecutive local inputs follow native output without overtaking each other as echoes arrive',async()=>{
+  const outbox=createCollaborationOutbox({post:async r=>receipt(r.id,'ready'),lookup:missing});
+  const native=[{id:'previous',kind:'assistant',text:'previous'}];
+  const entries=['one','two','three'].map(id=>outbox.enqueue(request(id),native));
+  await tick();
+  const order=()=>outbox.rows('a',native).map(row=>row.id);
+  assert.deepEqual(order(),['previous','outbox:one','outbox:two','outbox:three']);
+  native.push({id:'native-one',kind:'user',clientId:'one',text:'继续'});
+  assert.deepEqual(order(),['previous','outbox:one','outbox:two','outbox:three']);
+  native.push({id:'tool-one',kind:'tool',text:'result'});
+  assert.deepEqual(order(),['previous','outbox:one','tool-one','outbox:two','outbox:three']);
+  assert.equal(outbox.rows('a',native).at(-1),entries[2].row,'pending feedback retains the same row');
+  native.push({id:'native-two',kind:'user',clientId:'two',text:'继续'});
+  assert.deepEqual(order(),['previous','outbox:one','tool-one','outbox:two','outbox:three']);
+  native.push({id:'tool-two',kind:'tool',text:'result'},{id:'native-three',kind:'user',clientId:'three',text:'继续'});
+  assert.deepEqual(order(),['previous','outbox:one','tool-one','outbox:two','tool-two','outbox:three']);
+  assert.ok(entries.every(entry=>entry.state==='delivered'));
+});
+
 test('uncertain acceptance holds later input until an exact native receipt releases the queue',async()=>{
   const sent=[];
   const outbox=createCollaborationOutbox({post:async r=>{sent.push(r.id);if(r.id==='one')throw Error('offline');return receipt(r.id);},lookup:missing});

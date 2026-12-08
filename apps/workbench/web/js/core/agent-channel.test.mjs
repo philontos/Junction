@@ -103,6 +103,41 @@ test("late native inputs settle consecutive unknown sends by ID without replay o
   assert.equal(f.channel.state.error, '');
   assert.equal(f.writes.filter(write => write.type === 'command').length, 3);
 });
+test("consecutive inputs stay ordered while native echoes and streaming output arrive one at a time", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item('previous')], cursor: null }); await turn();
+  const ids = ['A', 'B', 'C'].map(text => f.channel.command('submit', { text, images: [] }));
+  const locals = f.channel.state.rows.slice(1), order = () => f.channel.state.rows.map(row => row.id);
+  const echo = index => f.channel.receive({ type: 'item', item: { ...item('native-' + index, ['A', 'B', 'C'][index]), kind: 'user', clientId: ids[index] } });
+  echo(0);
+  assert.deepEqual(order(), ['previous', 'native-0', locals[1].id, locals[2].id]);
+  f.channel.receive({ type: 'delta', id: 'reply-A', turnId: 'turn', kind: 'assistant', field: 'text', text: 'responding to A', length: 15 });
+  assert.deepEqual(order(), ['previous', 'native-0', 'reply-A', locals[1].id, locals[2].id]);
+  assert.equal(f.channel.state.rows.at(-1), locals[2], 'pending rows keep their identity and feedback animation');
+  echo(1);
+  assert.deepEqual(order(), ['previous', 'native-0', 'reply-A', 'native-1', locals[2].id]);
+  f.channel.receive({ type: 'item', item: { ...item('tool-B'), kind: 'tool' } });
+  echo(2); echo(0);
+  assert.deepEqual(order(), ['previous', 'native-0', 'reply-A', 'native-1', 'tool-B', 'native-2'], 'native output stays in provider order, including repeated canonical updates');
+  assert.equal(f.writes.filter(write => write.type === 'command').length, 3);
+});
+test("partial reconnect history and live echoes retain native order ahead of remaining local inputs", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item('previous')], cursor: null }); await turn();
+  const ids = [0, 1, 2].map(() => f.channel.command('submit', { text: 'same input', images: [] }));
+  const native = index => ({ ...item('native-' + index, 'same input'), kind: 'user', clientId: ids[index] });
+  const order = () => f.channel.state.rows.map(row => row.id);
+  f.channel.close(); f.channel.open(raw => f.writes.push(JSON.parse(raw))); f.ready();
+  f.reply({ items: [item('previous'), native(0), item('tool-A')], cursor: null }); await turn();
+  assert.deepEqual(order(), ['previous', 'native-0', 'tool-A', 'local:' + ids[1], 'local:' + ids[2]]);
+  f.channel.receive({ type: 'item', item: native(1) });
+  assert.deepEqual(order(), ['previous', 'native-0', 'tool-A', 'native-1', 'local:' + ids[2]]);
+  const refresh = f.channel.history(false, { background: true });
+  f.channel.receive({ type: 'item', item: item('live-B') });
+  f.reply({ items: [native(0), item('tool-A'), native(1)], cursor: null }); await refresh;
+  assert.deepEqual(order(), ['previous', 'native-0', 'tool-A', 'native-1', 'live-B', 'local:' + ids[2]]);
+  f.channel.receive({ type: 'item', item: native(2) });
+  assert.deepEqual(order(), ['previous', 'native-0', 'tool-A', 'native-1', 'live-B', 'native-2']);
+  assert.equal(f.writes.filter(write => write.type === 'command').length, 3, 'reconnect and reconciliation do not replay any input');
+});
 test("reconnect history can confirm a delayed input after the old host lost its receipt", async t => {
   const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
   const id = f.channel.command('submit', { text: 'delayed', images: [] });

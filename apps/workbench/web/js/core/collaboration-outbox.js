@@ -99,14 +99,12 @@ export function createCollaborationOutbox({post, lookup, retry, change = () => {
       if (echo) { entry.echo = echo.id; claimed.add(echo.id); }
     }
     const linked = new Map(outgoing.filter(e => e.echo).map(e => [e.echo, e.row]));
-    const after = new Map(), result = [];
+    const result = native.map(row => linked.get(row.id) || row);
+    // Keep unmatched inputs in send order after native events. Reusing their
+    // original history anchor would put B/C above A when only A has echoed.
     for (const entry of outgoing) if (!entry.echo && (entry.local || entry.state !== 'delivered')) {
-      const anchor = entry.anchor && positions.has(entry.anchor)?entry.anchor:entry.historyKnown && entry.anchor===null?undefined:native.at(-1)?.id;
-      if (!after.has(anchor)) after.set(anchor, []);
-      after.get(anchor).push(entry.row);
+      result.push(entry.row);
     }
-    result.push(...(after.get(undefined) || []));
-    for (const row of native) { result.push(linked.get(row.id) || row, ...(after.get(row.id) || [])); }
     return result;
   }
   return {entries, enqueue, ingest, rows, check,
