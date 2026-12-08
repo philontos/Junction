@@ -43,7 +43,8 @@ body.agent-unified .ti-row { padding-left: 0; }
 .ag-interaction-status { flex: 0 0 80px; }
 .ag-feedback { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; line-height: 1.5; white-space: nowrap; }
 .ag-message-delivery { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.ag-message-delivery .rd-delivery { margin-bottom: 0; }
+.ag-message-delivery .rd-delivery { margin-bottom: 0; align-items: baseline; }
+.ag-message-delivery .ag-feedback-icon { align-self: center; }
 .ag-message-retry { min-height: 24px; padding: 2px 5px; margin: 0; border: 0; border-radius: 4px;
   background: transparent; color: var(--muted); font-size: 11px; font-weight: normal; }
 .ag-message-retry:enabled:hover { color: var(--text); background: var(--surface-3); }
