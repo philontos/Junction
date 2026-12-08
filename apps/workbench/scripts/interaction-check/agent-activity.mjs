@@ -23,11 +23,18 @@ try {
   assert.ok(!await cdp.evaluate(`${activity}.textContent.includes('tokens')`), 'legacy progress has no guessed tokens');
   state('thinking', { estimatedThinkingTokens: 1234 }); await wait(`${activity}?.textContent.includes('1,234 tokens')`);
   const node = await cdp.evaluate(`window.activityNode=${activity};true`); assert.equal(node, true);
+  await wait(`${activity}?.querySelector('.ag-activity-icon').getAnimations()[0]?.startTime != null`);
+  await cdp.evaluate(`window.activitySpin=${activity}.querySelector('.ag-activity-icon').getAnimations()[0];window.activitySpinStart=activitySpin.startTime;true`);
   state('tool', { tool: 'Bash' }); await wait(`${activity}?.dataset.phase === 'tool'`);
   assert.ok(await cdp.evaluate(`${activity} === window.activityNode`), 'state changes reuse one compact row');
   state('retrying', { retryAttempt: 2 }); await wait(`${activity}?.textContent.includes('第 2 次')`);
   state('compacting'); await wait(`${activity}?.dataset.phase === 'compacting'`);
   state('responding', { outputTokens: 31 }); await wait(`${activity}?.textContent.includes('已报告输出 31 tokens')`);
+  test.agent.item(48, { id: 'streaming-reply', turnId: 'latest', kind: 'assistant', nativeType: 'assistant', status: 'inProgress', text: '正在分析' });
+  await wait(`document.querySelector('[data-item=streaming-reply]')`);
+  test.agent.delta(48, 'streaming-reply', '，继续处理。');
+  await wait(`document.querySelector('[data-item=streaming-reply]')?.textContent.includes('继续处理')`);
+  assert.ok(await cdp.evaluate(`${activity}.querySelector('.ag-activity-icon').getAnimations()[0]===activitySpin && activitySpin.startTime===activitySpinStart`), 'progress labels and streaming rows do not restart the activity spinner');
   test.agent.interaction(48, { id: 'approval', kind: 'approval', title: '允许执行？', detail: '', choices: [{ id: 'accept', label: '允许' }] });
   await wait(`${activity}?.dataset.phase === 'approval'`);
   test.agent.resolveInteraction(48, 'approval'); await wait(`${activity}?.dataset.phase === 'responding'`);

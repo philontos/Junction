@@ -46,12 +46,11 @@ function create(id, target, parent = null, sideId = null) {
       void s.channel.retrySubmit(commandId);
       if (!s.channel.state.connected) { disconnect(s); connect(s); }
     },
-    interactionNodes: new Map(), ws: null, timer: null, timeout: null, warmTimer: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
+    interactionNodes: new Map(), deliveryNodes: new Map(), ws: null, timer: null, timeout: null, warmTimer: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
   s.channel = createAgentChannel({ change: (_state, kind) => {
     if (kind === "content" || kind === "receipt" || kind === "prepend" || kind === "history" || kind === "ready") s.contentDirty = true;
     schedule(s);
   }, receipt: receipt => {
-    const echo = s.channel.state.rows.find(row => row.commandId === receipt.id); if (echo) echo.version++;
     hooks.receipt?.(s.id, receipt);
     if (!parent && receipt.operation === "side" && receipt.state === "delivered" && receipt.result?.sideId) openSide(s, receipt.result.sideId, receipt.id);
   } });
@@ -108,6 +107,12 @@ function paint(s) {
   if (s.contentDirty || activityVisible !== s.activityVisible) {
     s.contentDirty = false; s.activityVisible = activityVisible;
     s.view.update([...state.rows.filter(hasAgentContent), ...(activityVisible ? [s.activity.row] : [])]);
+  }
+  // Receipt polling updates the small status in place. Rebuilding the message
+  // would reset its CSS animation every time the same pending receipt arrives.
+  for (const [row, delivery] of s.deliveryNodes) {
+    if (delivery.node.isConnected) delivery.update();
+    else s.deliveryNodes.delete(row);
   }
   s.view.history({ loaded: state.loaded, hasMore: !!state.cursor, loading: state.olderRequested || state.loading && state.loadingOlder && !state.backgroundLoading, error: state.historyError });
   const unconfirmedInput = state.rows.some(row => row.local && s.channel.commands.get(row.commandId)?.state !== "delivered");
