@@ -21,6 +21,7 @@ const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'junction-collaboration-v
 const attachments=new CollaborationAttachments(temporary),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64');
 const file=path.join(temporary,'image.png');await fs.writeFile(file,png);
 let failUpload=false,taskReads=0,failHistory=false,historyState='idle',pagedHistory=false,failOlder=false;
+let historyActivity=null;
 const olderReads=[];
 const tools=[{id:'codex',name:'Codex'},{id:'claude',name:'Claude Code'},{id:'pi',name:'Pi'},{id:'kimi',name:'Kimi'}];
 let upgraded=false;
@@ -46,7 +47,7 @@ nodeApp.get('/api/collaboration-runtime/history/:id',(req,res)=>{
   if(req.query.cursor===''){res.status(409).json({error:'invalid cursor: '});return;}
   const all=histories.get(Number(req.params.id)) || [],end=req.query.cursor===undefined?all.length:Number(req.query.cursor),start=pagedHistory?Math.max(0,end-12):0;
   if(pagedHistory && req.query.cursor!==undefined){olderReads.push(req.query.cursor);if(failOlder){failOlder=false;res.status(502).json({error:'Older page failed'});return;}}
-  res.json({items:all.slice(start,end),cursor:start?String(start):null,snapshot:{state:{status:historyState},interactions:[],models:[]}});
+  res.json({items:all.slice(start,end),cursor:start?String(start):null,snapshot:{state:{status:historyState,activity:historyActivity},interactions:[],models:[]}});
 });
 nodeApp.post('/api/collaboration-runtime/operation',(req,res)=>{operations.push(req.body);res.json(req.body.operation==='status'?{status:historyState}:{id:req.body.args.commandId,state:'delivered'});});
 nodeApp.get('/api/tasks/:id/agent-image',(req,res)=>{imageReads.push(Number(req.params.id));res.type('png').send(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5s8AAAAASUVORK5CYII=','base64'));});
@@ -162,8 +163,13 @@ try {
   assert.equal(nativeCalls[1].actor.id,first,'unmentioned continuation stays with current actor');
   await field('');historyState='active';
   await wait("document.querySelector('#ti-send').textContent.includes('停止')");
+  await wait("document.querySelector('.co-space:not([hidden]) .ag-activity')?.dataset.phase==='waiting'");
+  historyActivity={phase:'thinking',estimatedThinkingTokens:2400,startedAt:Date.now(),updatedAt:Date.now()};
+  await wait("document.querySelector('.co-space:not([hidden]) .ag-activity')?.textContent.includes('2,400 tokens')");
+  historyActivity=null;
   failHistory=true;historyState='idle';
   await wait("document.querySelector('.co-notice').textContent.includes('Agent 当前空闲')");
+  assert.ok(!await cdp.evaluate("document.querySelector('.co-space:not([hidden]) .ag-activity')"),'finished turns remove progress');
   assert.ok(!await cdp.evaluate("document.querySelector('#ti-send').textContent.includes('停止')"),'a failed history read cannot leave stale running status on screen');
   assert.equal(nativeCalls.length,2,'status recovery never resends a message or restarts execution');
   failHistory=false;
@@ -175,6 +181,7 @@ try {
   assert.ok(abortedHistory>0 && abortedStatus>0,'both a stalled history read and its fallback status read have bounded lifetimes');
   assert.ok(await cdp.evaluate("document.querySelector('.co-notice').textContent.includes('无法确认 Agent 当前状态')"),'an unreachable runtime is not reported as idle or still running');
   assert.ok(!await cdp.evaluate("document.querySelector('#ti-send').textContent.includes('停止')"),'a stalled browser request cannot keep stale execution status forever');
+  await wait("document.querySelector('.co-space:not([hidden]) .ag-activity')?.dataset.phase==='reconnecting'");
   stalledHistory=false;stalledStatus=false;historyState='idle';
   histories.get(nativeCalls[0].actor.task || 100).push({id:'after-stalled-read',kind:'assistant',text:'历史连接恢复，执行结果仍在。'});
   await wait("document.querySelector('.co-space').textContent.includes('历史连接恢复，执行结果仍在。')");

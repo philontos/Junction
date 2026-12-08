@@ -4,6 +4,7 @@ import { element, button, renderAgentRow, hasAgentContent, interactionForm, crea
 import { createTranscriptView } from './transcript-view.js';
 import {openRuntimeReference} from './runtime-references.js';
 import { statusContent } from './agent-status.js';
+import { createAgentActivity } from './agent-activity.js';
 import { openTaskSurface } from './terminal.js';
 import { state } from '../core/state.js';
 import {createCollaborationOutbox} from '../core/collaboration-outbox.js';
@@ -72,6 +73,7 @@ function openSpace(id) {
 function create(id) {
   const root=element('section','co-space'),header=element('div','co-header'),notice=element('div','co-notice'),forms=element('div','ag-forms'),viewport=element('div','read-session ag-scroll');
   const s={id,root,header,notice,forms,viewport,data:null,target:null,viewing:undefined,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:''};
+  s.activity=createAgentActivity();s.historyConnected=true;
   s.deliveryNodes=new Set();
   s.historyErrors=new Map();s.loadingOlder=new Set();s.olderRequested=new Set();
   s.outbox=createCollaborationOutbox({
@@ -83,6 +85,7 @@ function create(id) {
   const scroll=element('div','ag-scroll-wrap'),jump=button('↓',()=>s.view.latest(),'ag-jump');jump.title='回到最新';jump.hidden=true;
   scroll.append(viewport,jump);root.append(header,notice,scroll,forms);root.hidden=true;mount.append(root);
   s.view=createTranscriptView(viewport,row=>{
+    if(row===s.activity.row)return s.activity.node;
     if(row.shared) return sharedRow(s,row);
     if(row.delivery) return deliveryRow(s,row.delivery);
     const actor=actorFor(s,s.viewing),node=renderAgentRow({id:actor?.task,target:{agent:identity(actor)},
@@ -111,6 +114,7 @@ function deliveryRow(s,entry) {
 }
 function viewActor(s,id) {
   if(s.viewing===id)return;
+  s.activity.pause();s.historyConnected=true;
   s.viewing=id;s.runtime=null;s.snapshot=null;s.error='';s.forms.replaceChildren();s.formNodes.clear();
   s.view.update([],true);s.view.latest();
 }
@@ -174,11 +178,15 @@ function paint(s) {
   s.view.history({loaded:s.viewing?s.cursors.has(s.viewing):s.sharedCursor!==undefined,
     hasMore:!!(s.viewing?s.cursors.get(s.viewing):s.sharedCursor),
     loading:s.loadingOlder.has(historyKey) || s.olderRequested.has(historyKey),error:s.historyErrors.get(historyKey)});
-  const rows=s.viewing?s.outbox.rows(s.viewing,[...(s.native.get(s.viewing)?.values() || [])].filter(hasAgentContent)):(s.data?.requests || []).map(r=>{
+  const native=[...(s.native.get(s.viewing)?.values() || [])];
+  const rows=s.viewing?s.outbox.rows(s.viewing,native.filter(hasAgentContent)):(s.data?.requests || []).map(r=>{
     const old=s.rows.get(r.id),version=JSON.stringify([r.state,r.error,r.snapshots,r.reply_to,r.reply_kind,r.result,r.read_at]);if(old?.version===version)return old;
     const row={id:r.id,shared:true,request:r,version};s.rows.set(r.id,row);return row;
   });
   if(!s.viewing)for(const entry of s.outbox.entries.values())if(!s.records.has(entry.id))rows.push(entry.row);
+  const activityVisible=s.activity.update({scope:s.viewing,runtime:s.viewing && !readOnly(s)?s.runtime:null,
+    connected:s.historyConnected,rows:native,waitingForInput:!!s.snapshot?.interactions?.length});
+  if(activityVisible)rows.push(s.activity.row);
   s.view.update(rows);for(const item of s.deliveryNodes)if(item.node.isConnected)item.update();else s.deliveryNodes.delete(item);refreshTaskSurface();
 }
 async function refresh(s,older=false) {
@@ -238,7 +246,7 @@ async function loadHistory(s,older=false) {
     }
     if(older || !s.cursors.has(viewing))s.cursors.set(viewing,page.cursor);
     if(s.viewing===viewing) {
-      s.runtime=page.snapshot?.state;s.snapshot=page.snapshot;s.error='';
+      s.runtime=page.snapshot?.state;s.snapshot=page.snapshot;s.error='';s.historyConnected=true;
       const live=new Set((page.snapshot?.interactions || []).map(i=>i.id));
       for(const [id,form]of s.formNodes)if(!live.has(id)){form.node.remove();s.formNodes.delete(id);}
       for(const interaction of page.snapshot?.interactions || [])if(!s.formNodes.has(interaction.id)) {
@@ -254,7 +262,8 @@ async function loadHistory(s,older=false) {
     let status;
     if(!older && actor.task)try{status=await readOperation(s,'status',{},viewing);}catch{}
     if(s.viewing!==viewing)return;
-    if(!older)s.runtime=status?.status?status:null;
+    if(status?.status)s.runtime=status;
+    s.historyConnected=!!status?.status;
     const starting=[...s.outbox.entries.values()].some(entry=>entry.request.target===viewing && ['sending','ready','dispatching'].includes(entry.state));
     if(!starting || s.native.get(viewing)?.size)s.error=status?.status?`对话记录暂时未能加载；${status.status==='idle'?'Agent 当前空闲':status.status==='active'?'Agent 仍在执行':'已读取 Agent 当前状态'}。正在重试。`:
       `${e.name==='TimeoutError'?'对话记录读取超时。':e.message} 暂时无法确认 Agent 当前状态，正在重试。`;
@@ -451,8 +460,8 @@ export function initCollaboration(options={}) {
   registerTaskSurface({
     owns:id=>typeof id==='string' && id.startsWith('space:'),
     show(id){const key=id.slice(6);if(!sessions.has(key))sessions.set(key,create(key));const s=active=sessions.get(key);s.root.hidden=false;document.body.classList.add('collaboration-open');s.view.show();paint(s);void refresh(s).then(()=>loadHistory(s));},
-    hide(){if(active){active.root.hidden=true;active=null;}picker.hidden=true;contextDraft.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
-    state:()=>({connected:!!active?.data,running:active?.target===active?.viewing && active?.runtime?.status==='active',stopping:[...(active?.commands.values() || [])].some(c=>c.actor===active?.target && c.operation==='interrupt' && c.state==='pending'),error:active?.error}),
+    hide(){if(active){active.root.hidden=true;active.activity.pause();active=null;}picker.hidden=true;contextDraft.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
+    state:()=>({connected:!!active?.data,running:active?.historyConnected && active?.target===active?.viewing && active?.runtime?.status==='active',stopping:[...(active?.commands.values() || [])].some(c=>c.actor===active?.target && c.operation==='interrupt' && c.state==='pending'),error:active?.error}),
     upload:uploadImage,submit:(text,images)=>submit(active,text,images),stop:()=>command(active,'interrupt'),
     draft(text){const before=text.slice(0,$('ti-field').selectionStart),mention=draftMention();if(mention)chooseRecipient(active,mention);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
     key(event){

@@ -4,6 +4,7 @@ import { createTranscriptView } from "./transcript-view.js";
 import { createAgentMenu } from "./agent-menu.js";
 import { button, element, interactionForm, renderAgentRow, hasAgentContent, runLabel } from "./agent-content.js";
 import { statusContent } from "./agent-status.js";
+import { createAgentActivity } from "./agent-activity.js";
 
 const sessions = new Map();
 let active = null, mount, menu, field, hooks = {};
@@ -54,7 +55,13 @@ function create(id, target, parent = null, sideId = null) {
     hooks.receipt?.(s.id, receipt);
     if (!parent && receipt.operation === "side" && receipt.state === "delivered" && receipt.result?.sideId) openSide(s, receipt.result.sideId, receipt.id);
   } });
-  s.view = createTranscriptView(viewport, row => renderAgentRow(s, row), following => { jump.hidden = following; }, () => {
+  s.activity = createAgentActivity(async () => {
+    const previous = s.channel.state.runtime;
+    await s.channel.request("status");
+    if (previous?.status === "active" && s.channel.state.runtime?.status === "idle")
+      await s.channel.history(false, { background: true });
+  });
+  s.view = createTranscriptView(viewport, row => row === s.activity.row ? s.activity.node : renderAgentRow(s, row), following => { jump.hidden = following; }, () => {
     const state = s.channel.state;
     if (!s.shown || !state.loaded || !state.cursor) return false;
     if (!state.connected) { disconnect(s); connect(s); return false; }
@@ -63,7 +70,7 @@ function create(id, target, parent = null, sideId = null) {
   return s;
 }
 function selectSession(s) {
-  if (active && active !== s) { active.root.hidden = true; active.shown = false; }
+  if (active && active !== s) { active.root.hidden = true; active.shown = false; active.activity.pause(); }
   active = s;
   (s.parent || s).showSide = !!s.parent;
   s.shown = true; s.lastUsed = Date.now(); s.root.hidden = false;
@@ -96,10 +103,15 @@ function schedule(s) {
 }
 function paint(s) {
   const state = s.channel.state;
-  if (s.contentDirty) { s.contentDirty = false; s.view.update(state.rows.filter(hasAgentContent)); }
+  const activityVisible = s.activity.update({ scope: state.runtime?.threadId, runtime: state.runtime, connected: state.connected,
+    rows: state.rows, waitingForInput: s.channel.interactions.size > 0 });
+  if (s.contentDirty || activityVisible !== s.activityVisible) {
+    s.contentDirty = false; s.activityVisible = activityVisible;
+    s.view.update([...state.rows.filter(hasAgentContent), ...(activityVisible ? [s.activity.row] : [])]);
+  }
   s.view.history({ loaded: state.loaded, hasMore: !!state.cursor, loading: state.olderRequested || state.loading && state.loadingOlder && !state.backgroundLoading, error: state.historyError });
   const unconfirmedInput = state.rows.some(row => row.local && s.channel.commands.get(row.commandId)?.state !== "delivered");
-  s.note.textContent = unconfirmedInput && !state.connected ? "" : state.error || (!state.connected ? (state.loaded ? "正在恢复连接，已有内容仍可阅读…" : "正在连接会话…") : !state.loaded ? "正在读取最近对话…" : !state.rows.length ? "会话已连接，可以开始输入。" : "");
+  s.note.textContent = (unconfirmedInput || activityVisible) && !state.connected ? "" : state.error || (!state.connected ? (state.loaded ? "正在恢复连接，已有内容仍可阅读…" : "正在连接会话…") : !state.loaded ? "正在读取最近对话…" : !state.rows.length && !activityVisible ? "会话已连接，可以开始输入。" : "");
   s.notice.hidden = !s.note.textContent; s.retry.hidden = !state.error;
   for (const [id, form] of s.interactionNodes) if (!s.channel.interactions.has(id)) { form.node.remove(); s.interactionNodes.delete(id); }
   for (const [id, interaction] of s.channel.interactions) {
@@ -164,7 +176,7 @@ export function closeAgentView() {
   menu?.hide(); document.body.classList.remove("agent-unified");
   // Navigation keeps accepted/in-flight sends alive. Only page departure,
   // disposal or the six-view cache limit closes the connection.
-  if (active) { active.root.hidden = true; active.shown = false; active = null; }
+  if (active) { active.root.hidden = true; active.shown = false; active.activity.pause(); active = null; }
 }
 export function disposeAgentView(id) {
   const s = sessions.get(id); if (!s) return;
@@ -173,7 +185,7 @@ export function disposeAgentView(id) {
   destroy(s); sessions.delete(id);
 }
 function destroy(s) {
-  s.disposed = true; disconnect(s); s.view.dispose(); s.root.remove();
+  s.disposed = true; s.activity.pause(); disconnect(s); s.view.dispose(); s.root.remove();
   if (s.frame !== null) cancelAnimationFrame(s.frame);
 }
 export function agentState(id) {

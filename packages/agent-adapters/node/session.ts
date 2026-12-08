@@ -29,6 +29,12 @@ export interface AgentInteraction {
 }
 export interface AgentState {
   threadId: string; model: string; effort: string | null; status: string; turnId: string | null;
+  activity?: AgentActivity | null;
+}
+export interface AgentActivity {
+  phase: 'waiting' | 'thinking' | 'responding' | 'tool-input' | 'tool' | 'compacting' | 'retrying' | 'working';
+  startedAt: number; updatedAt: number;
+  tool?: string; estimatedThinkingTokens?: number; outputTokens?: number; retryAttempt?: number;
 }
 export type AgentEvent =
   | { type: "item"; item: AgentItem }

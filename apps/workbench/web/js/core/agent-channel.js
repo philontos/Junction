@@ -5,7 +5,7 @@ export const AGENT_PROTOCOL = "junction-agent/1";
 const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
 const messageOperation = operation => operation === "submit" || operation === "side";
 export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid = uid } = {}) {
-  let write = null, generation = 0, sequence = 0, timer = null;
+  let write = null, generation = 0, sequence = 0, runtimeVersion = 0, timer = null;
   const requests = new Map(), commands = new Map(), items = new Map(), interactions = new Map(), checks = new Map();
   const state = { connected: false, error: "", rows: [], models: [], modelsLoading: false, modelsError: "", commands: [], selection: null, runtime: null,
     cursor: null, loading: false, loaded: false, recentPending: false, backgroundLoading: false, loadingOlder: false, olderRequested: false, historyError: "" };
@@ -45,8 +45,8 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
   function request(operation, args = {}) {
     if (!state.connected) return Promise.reject(new Error(state.error || "正在连接会话。"));
     return new Promise((resolve, reject) => {
-      const id = uuid(), timeout = setTimeout(() => { requests.delete(id); reject(new Error("读取超时，请重试。")); }, operation === "history" ? 15000 : 30000);
-      requests.set(id, { resolve, reject, timeout });
+      const id = uuid(), timeout = setTimeout(() => { requests.delete(id); reject(new Error("读取超时，请重试。")); }, operation === "status" ? 8000 : operation === "history" ? 15000 : 30000);
+      requests.set(id, { resolve, reject, timeout, operation, runtimeVersion });
       try { send({ type: "request", id, operation, args }); }
       catch (error) { clearTimeout(timeout); requests.delete(id); reject(error); }
     });
@@ -132,7 +132,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     try { frame = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { state.error = "此节点尚未支持统一会话，请升级节点。"; notify("error"); return; }
     if (frame.type === "ready") {
       if (state.runtime && state.runtime.threadId !== frame.state.threadId) { items.clear(); state.rows = []; state.cursor = null; state.loaded = false; }
-      state.connected = true; state.error = ""; state.runtime = frame.state;
+      state.connected = true; state.error = ""; state.runtime = frame.state; runtimeVersion++;
       state.models = frame.models; state.modelsLoading = !!frame.modelsLoading; state.modelsError = frame.modelsError || "";
       state.commands = frame.commands; state.capabilities = frame.capabilities || {}; state.selection = frame.selection;
       interactions.clear(); for (const interaction of frame.interactions || []) interactions.set(interaction.id, interaction);
@@ -143,6 +143,14 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     } else if (frame.type === "response") {
       const pending = requests.get(frame.id); if (!pending) return;
       requests.delete(frame.id); clearTimeout(pending.timeout);
+      // A quiet-session probe may recover a missed terminal state, but a
+      // delayed response must never roll back newer streaming/submit state.
+      const result = frame.result;
+      if (!frame.error && pending.operation === "status" && pending.runtimeVersion === runtimeVersion
+        && result?.threadId === state.runtime?.threadId && result?.status) {
+        const { threadId, model, effort, status, turnId, activity } = result;
+        state.runtime = { threadId, model, effort, status, turnId, activity }; runtimeVersion++; notify("state");
+      }
       frame.error ? pending.reject(new Error(frame.error)) : pending.resolve(frame.result);
     } else if (frame.type === "receipt") {
       const command = commands.get(frame.id); if (!command) return;
@@ -158,7 +166,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       const item = items.get(frame.id); item[frame.field] = (item[frame.field] || "") + frame.text;
       item.context = updateContextFields(item.context, item.text, item.detail || "");
       item[frame.field + "Length"] = frame.length; item.sequence = ++sequence; item.version++; notify("content");
-    } else if (frame.type === "state") { state.runtime = frame.state; notify("state"); }
+    } else if (frame.type === "state") { state.runtime = frame.state; runtimeVersion++; notify("state"); }
     else if (frame.type === "selection") {
       state.selection = frame.selection; state.models = frame.models; state.modelsLoading = !!frame.modelsLoading; state.modelsError = frame.modelsError || ""; notify("selection");
     }
@@ -176,6 +184,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     const value = { id: uuid(), operation, args, state: "pending", at: Date.now() };
     commands.set(value.id, value); receipt(value);
     if (messageOperation(operation)) {
+      runtimeVersion++;
       if (reuseRow) { reuseRow.commandId = value.id; reuseRow.version++; }
       else state.rows.push({ id: "local:" + value.id, kind: "user", text: operation === "side" ? "/btw " + args.text : args.text, local: true, version: 0, commandId: value.id });
     }

@@ -174,3 +174,31 @@ test("requesting older history during a recent refresh queues one page instead o
   assert.equal(f.channel.state.olderRequested, false);
   assert.deepEqual(f.channel.state.rows.map(r => r.id), ['first', 'recent']);
 });
+
+test('a quiet status probe recovers idle but cannot roll back a new turn or streamed state', async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  f.channel.receive({ type: 'state', state: { threadId: 'one', turnId: 'old', status: 'active' } });
+  const read = f.channel.request('status');
+  f.reply({ threadId: 'one', status: 'idle', turnId: null }); await read;
+  assert.equal(f.channel.state.runtime.status, 'idle');
+  const stale = f.channel.request('status');
+  f.channel.receive({ type: 'state', state: { threadId: 'one', turnId: 'new', status: 'active' } });
+  f.reply({ threadId: 'one', status: 'idle' }); await stale;
+  assert.equal(f.channel.state.runtime.turnId, 'new');
+  const beforeSubmit = f.channel.request('status');
+  f.channel.command('submit', { text: 'next', images: [] });
+  f.reply({ threadId: 'one', status: 'idle' }); await beforeSubmit;
+  assert.equal(f.channel.state.runtime.status, 'active');
+  const wrongThread = f.channel.request('status');
+  f.reply({ threadId: 'other', status: 'idle' }); await wrongThread;
+  assert.equal(f.channel.state.runtime.threadId, 'one');
+});
+
+test('status probes time out without changing delivery state or resending input', async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const read = f.channel.request('status'), failed = assert.rejects(read, /读取超时/);
+  t.mock.timers.tick(8001); await failed;
+  assert.equal(f.writes.filter(write => write.type === 'command').length, 0);
+  assert.equal(f.channel.state.error, '');
+});
