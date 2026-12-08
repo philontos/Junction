@@ -57,7 +57,13 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     if (old) { const open = old.open; Object.assign(old, item, { open, version: old.version + 1, sequence: ++sequence }); }
     else {
       const row = { ...item, version: 0, sequence: ++sequence, open: false };
-      items.set(row.id, row); if (live) state.rows.push(row);
+      items.set(row.id, row);
+      if (live) {
+        // Native events keep their provider order. Unmatched local inputs stay
+        // at the tail until their own echo arrives, so A cannot move below B/C.
+        const pending = state.rows.findIndex(row => row.local);
+        state.rows.splice(pending < 0 ? state.rows.length : pending, 0, row);
+      }
     }
     if (item.kind === "user" && item.clientId) {
       state.rows = state.rows.filter(row => !(row.local && row.commandId === item.clientId));
