@@ -20,6 +20,24 @@ function feedbackContent(node, state, label = interactionStatus(state)) {
   node.replaceChildren(icon, element("span", "", label));
 }
 
+// Every conversation keeps delivery feedback and its one recovery action with
+// the message. Transport checks stay behind this action, never in the composer.
+export function createMessageDelivery(onRetry) {
+  const node = element("div", "ag-message-delivery"), feedback = element("span", "rd-delivery ag-feedback");
+  feedback.setAttribute("role", "status"); feedback.setAttribute("aria-live", "polite");
+  const action = button("重试", () => onRetry?.(), "ag-message-retry");
+  action.setAttribute("aria-label", "重试这条消息"); node.append(feedback, action);
+  return { node, action, update({ state = "pending", error = "", retrying = false, busy = false, canRetry = ["failed", "unknown"].includes(state) }) {
+    const tone = retrying || ["queued", "sending", "retrying", "ready", "dispatching"].includes(state) ? "pending"
+      : ["rejected", "canceled"].includes(state) ? "failed" : state === "auth-required" ? "unknown" : state;
+    const label = retrying ? "重试中" : ({ queued: "等待发送", sending: "发送中", retrying: "重试中", ready: "等待送达", dispatching: "发送中",
+      unknown: "等待送达确认", failed: "发送失败", "auth-required": "等待授权", rejected: "已拒绝", canceled: "已取消" }[state] || interactionStatus(state));
+    if (feedback.dataset.state !== tone || feedback.textContent !== label) feedbackContent(feedback, tone, label);
+    feedback.title = error; node.dataset.state = state;
+    action.hidden = !onRetry || !canRetry; action.disabled = busy || retrying;
+  } };
+}
+
 function textBlock(text, code = false, tablePositions = null) {
   if (code) return element('pre', 'rd-out rd-blkbody', text);
   const node = markdown(text, tablePositions); node.classList.add('rd-text', 'ag-text'); return node;
@@ -123,8 +141,8 @@ export function renderAgentRow(s, row) {
   if (row.local) {
     const command = s.channel.commands.get(row.commandId);
     if (command?.args.images?.length) node.append(element("div", "rd-delivery", `${command.args.images.length} 张图片`));
-    const feedback = element("div", "rd-delivery ag-feedback");
-    feedbackContent(feedback, command?.state); node.append(feedback);
+    const delivery = createMessageDelivery(s.retrySubmit && (() => s.retrySubmit(row.commandId)));
+    delivery.update(command || {}); node.append(delivery.node);
   }
   return node;
 }

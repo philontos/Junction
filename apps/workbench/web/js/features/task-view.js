@@ -31,7 +31,7 @@ const images = createImageDrafts({ upload: (id, file, signal) => custom(id) ? su
   if (id === active && field) { paintImages(); grow(); paintStatus(); }
 } });
 const get = id => {
-  if (!tasks.has(id)) tasks.set(id, { draft: "", start: 0, end: 0, mode: "live", readable: false, recovery: new Map(), keys: new Map(), sent: new Map() });
+  if (!tasks.has(id)) tasks.set(id, { draft: "", start: 0, end: 0, mode: "live", readable: false, recovery: new Map(), keys: new Map() });
   return tasks.get(id);
 };
 const recoveryEntry = state => [...state.recovery].find(([, item]) => (item.scope || "") === (state.scope || ""));
@@ -93,11 +93,11 @@ function paintStatus() {
   const state = get(active), transport = interactionState(active);
   if (custom(active)) { status.textContent = surface.state().error || ""; recovery.hidden = true; return; }
   if (state.unified) {
-    const current = agentState(active), issue = recoveryEntry(state)?.[1];
-    const label = current.error || (issue ? I18N.t("interaction." + issue.state) : !current.connected ? "连接中…" : current.pending ? "处理中…" : current.running ? "执行中" : "");
+    const current = agentState(active);
+    const label = !current.connected ? "连接中…" : current.running ? "执行中" : "";
     if (status.textContent !== label) status.textContent = label;
-    status.title = status.textContent; status.dataset.state = current.error || issue ? "failed" : "";
-    paintRecovery(issue); return;
+    status.title = status.textContent; status.dataset.state = "";
+    recovery.hidden = true; return;
   }
   const issue = recoveryEntry(state)?.[1];
   const code = issue?.state || transport.error || (!transport.connected ? "connecting" : transport.pending ? "pending" : "");
@@ -181,7 +181,6 @@ function submit(kind = "submit") {
     if (tokens.some(token => !token)) { status.textContent = "图片上传尚未完成，请重新添加图片。"; return; }
     const result = submitAgent(id, state.draft, tokens);
     if (!result) return;
-    if (result.id) state.sent.set(result.id, { text: state.draft, images: saved, scope: state.scope || "" });
     state.draft = ""; state.start = state.end = 0; images.clear(id); field.value = ""; grow();
     field.focus({ preventScroll: true }); return;
   }
@@ -242,10 +241,9 @@ export function initTaskView() {
       if (id === active) { field.value = text; grow(); field.focus({ preventScroll: true }); }
     },
     receipt(id, result) {
-      const state = get(id), sent = state.sent.get(result.id);
+      const state = get(id);
       if (result.operation === "submit" || result.operation === "side") {
-        if (result.state === "delivered") { state.sent.delete(result.id); state.recovery.delete(result.id); }
-        else if (sent && ["failed", "unknown"].includes(result.state)) state.recovery.set(result.id, { ...sent, state: result.state });
+        state.recovery.delete(result.id);
       }
       if (id === active) paintStatus();
     },
@@ -345,7 +343,7 @@ export function initTaskView() {
     if (!item) return;
     if (item[1].images?.length && !images.restore(active, item[1].images)) { status.textContent = I18N.t("image.limit"); return; }
     field.value = field.value ? field.value + "\n" + item[1].text : item[1].text;
-    state.recovery.delete(item[0]); state.sent.delete(item[0]); capture(); grow(); paintStatus(); field.focus({ preventScroll: true });
+    state.recovery.delete(item[0]); capture(); grow(); paintStatus(); field.focus({ preventScroll: true });
   });
   keyButtons.forEach(button => {
     button.addEventListener("pointerdown", event => { event.preventDefault(); sendKey(button.dataset.k); });

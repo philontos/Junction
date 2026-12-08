@@ -19,7 +19,7 @@ export function createCollaborationOutbox({post, lookup, retry, change = () => {
   }
   function add(request, native = [], local = true, historyKnown = true) {
     const payload=Object.freeze({...request, ...Object.fromEntries(['images','references','contexts'].map(key=>[key,Object.freeze([...(request[key] || [])])]))});
-    const entry = {request: payload, id: request.id, state: 'queued', error: '', accepted: false, busy: false,
+    const entry = {request: payload, id: request.id, at: Date.now(), state: 'queued', error: '', accepted: false, busy: false,
       local, anchor: native.at(-1)?.id || null, historyKnown, echo: null};
     entry.row = {id: 'outbox:' + entry.id, delivery: entry, version: 0};
     entries.set(entry.id, entry); return entry;

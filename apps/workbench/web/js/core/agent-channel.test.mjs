@@ -113,3 +113,64 @@ test("reconnect history can confirm a delayed input after the old host lost its 
   assert.equal(f.channel.state.error, '');
   assert.equal(f.writes.filter(write => write.type === 'command').length, 1);
 });
+
+for (const operation of ['submit', 'side']) test(`${operation}: failed message retry keeps one bubble and the original attachments`, async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  const args = { text: 'original request', images: ['paste-fixture.png'] }, id = f.channel.command(operation, args);
+  const row = f.channel.state.rows[0];
+  f.channel.receive({ type: 'receipt', id, state: 'failed', error: 'not sent' });
+  assert.equal(f.channel.state.error, '', 'send errors belong to their message');
+  await Promise.all([f.channel.retrySubmit(id), f.channel.retrySubmit(id)]);
+  const sent = f.writes.filter(w => w.type === 'command');
+  assert.equal(sent.length, 2); assert.notEqual(sent[1].id, id); assert.deepEqual(sent[1].args, args);
+  assert.equal(sent[1].operation, operation);
+  assert.deepEqual(f.channel.state.rows, [row]); assert.equal(row.commandId, sent[1].id);
+  f.channel.receive({ type: 'item', item: { ...item('retry-echo', args.text), kind: 'user', clientId: sent[1].id } });
+  assert.equal(f.channel.state.rows.length, 1); assert.equal(f.channel.state.rows[0].id, 'retry-echo');
+});
+
+test("retry of an unknown message checks receipts and history without repeating execution", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  const id = f.channel.command('submit', { text: 'unknown input', images: [] });
+  f.channel.receive({ type: 'receipt', id, state: 'unknown', error: 'timeout' });
+  const retry = f.channel.retrySubmit(id); await f.channel.retrySubmit(id);
+  assert.deepEqual(f.writes.find(w => w.type === 'status').ids, [id]);
+  f.channel.receive({ type: 'receipt', id, state: 'unknown' });
+  f.reply({ items: [{ ...item('native'), kind: 'user', clientId: id }], cursor: null }); await retry;
+  assert.equal(f.channel.commands.get(id).state, 'delivered');
+  assert.equal(f.writes.filter(w => w.type === 'command').length, 1);
+  assert.equal(f.channel.state.error, '');
+});
+
+test("offline sends remain as failed messages; only an explicit retry sends after reconnect", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn(); f.channel.close();
+  const id = f.channel.command('submit', { text: 'kept offline', images: [] });
+  assert.equal(f.channel.commands.get(id).state, 'failed'); assert.equal(f.channel.state.rows.length, 1);
+  f.channel.open(raw => f.writes.push(JSON.parse(raw))); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  assert.equal(f.writes.filter(w => w.type === 'command').length, 0);
+  f.channel.close(); await f.channel.retrySubmit(id);
+  f.channel.open(raw => f.writes.push(JSON.parse(raw))); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  assert.equal(f.writes.filter(w => w.type === 'command').length, 1);
+  assert.equal(f.channel.state.rows.length, 1);
+});
+
+test("older history failures keep the cursor and stay out of the conversation error banner", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item('recent')], cursor: 'older' }); await turn();
+  const failed = f.channel.history(true);
+  f.channel.receive({ type: 'response', id: f.writes.at(-1).id, error: 'page unavailable' }); await failed;
+  assert.equal(f.channel.state.historyError, 'page unavailable'); assert.equal(f.channel.state.error, '');
+  assert.equal(f.channel.state.cursor, 'older'); assert.equal(f.channel.state.rows[0].id, 'recent');
+  const retry = f.channel.history(true); f.reply({ items: [item('first')], cursor: null }); await retry;
+  assert.equal(f.channel.state.historyError, ''); assert.deepEqual(f.channel.state.rows.map(r => r.id), ['first', 'recent']);
+});
+
+test("requesting older history during a recent refresh queues one page instead of losing the gesture", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item('recent')], cursor: 'older' }); await turn();
+  const current = f.channel.history(); await f.channel.history(true); await f.channel.history(true);
+  assert.equal(f.channel.state.olderRequested, true);
+  f.reply({ items: [item('recent')], cursor: 'older' }); await current;
+  assert.equal(f.writes.at(-1).args.cursor, 'older');
+  f.reply({ items: [item('first')], cursor: null }); await turn();
+  assert.equal(f.channel.state.olderRequested, false);
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ['first', 'recent']);
+});

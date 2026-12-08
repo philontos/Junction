@@ -3,20 +3,31 @@ import { projectContext, updateContextFields } from "../../../../../packages/age
 // never replayed; rendering and local editing do not depend on their receipts.
 export const AGENT_PROTOCOL = "junction-agent/1";
 const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+const messageOperation = operation => operation === "submit" || operation === "side";
 export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid = uid } = {}) {
   let write = null, generation = 0, sequence = 0, timer = null;
-  const requests = new Map(), commands = new Map(), items = new Map(), interactions = new Map();
+  const requests = new Map(), commands = new Map(), items = new Map(), interactions = new Map(), checks = new Map();
   const state = { connected: false, error: "", rows: [], models: [], modelsLoading: false, modelsError: "", commands: [], selection: null, runtime: null,
-    cursor: null, loading: false, loaded: false, recentPending: false, backgroundLoading: false };
+    cursor: null, loading: false, loaded: false, recentPending: false, backgroundLoading: false, loadingOlder: false, olderRequested: false, historyError: "" };
   const notify = kind => change(state, kind);
   const send = frame => { if (!write) throw new Error("连接已断开，操作未发送。"); write(JSON.stringify(frame)); };
   const queryReceipts = ids => { for (let i = 0; i < ids.length; i += 64) send({ type: "status", ids: ids.slice(i, i + 64) }); };
+  function checkReceipt(id) {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => { checks.delete(id); reject(new Error("暂未收到响应。")); }, 8000);
+      checks.set(id, { resolve, reject, timeout });
+      try { queryReceipts([id]); }
+      catch (error) { clearTimeout(timeout); checks.delete(id); reject(error); }
+    });
+  }
   function mark(command, value) {
     if (value.state === "delivered") {
       if (command.error && state.error === command.error) state.error = "";
-      value = { ...value, error: "" };
+      value = { ...value, error: "", retryOnConnect: false };
     }
     Object.assign(command, value); receipt(command);
+    const check = checks.get(command.id);
+    if (check) { clearTimeout(check.timeout); checks.delete(command.id); check.resolve(); }
   }
   function poll() {
     clearTimeout(timer);
@@ -34,7 +45,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
   function request(operation, args = {}) {
     if (!state.connected) return Promise.reject(new Error(state.error || "正在连接会话。"));
     return new Promise((resolve, reject) => {
-      const id = uuid(), timeout = setTimeout(() => { requests.delete(id); reject(new Error("读取超时，请重试。")); }, 30000);
+      const id = uuid(), timeout = setTimeout(() => { requests.delete(id); reject(new Error("读取超时，请重试。")); }, operation === "history" ? 15000 : 30000);
       requests.set(id, { resolve, reject, timeout });
       try { send({ type: "request", id, operation, args }); }
       catch (error) { clearTimeout(timeout); requests.delete(id); reject(error); }
@@ -49,7 +60,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       items.set(row.id, row); if (live) state.rows.push(row);
     }
     if (item.kind === "user" && item.clientId) {
-      state.rows = state.rows.filter(row => row.id !== "local:" + item.clientId);
+      state.rows = state.rows.filter(row => !(row.local && row.commandId === item.clientId));
       // The provider's exact input ID is delivery evidence even if its RPC
       // acknowledgement timed out. Never infer delivery from text or output.
       const command = commands.get(item.clientId);
@@ -59,22 +70,29 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     }
   }
   async function history(older = false, { limit = state.loaded ? 48 : 12, background = false } = {}) {
-    if (state.loading || !state.connected || (older && !state.cursor)) return;
+    if (!state.connected || (older && !state.cursor)) return;
+    if (state.loading) { if (older && !background && !state.loadingOlder) { state.olderRequested = true; notify("loading"); } return; }
     const epoch = generation, checkpoint = sequence;
     const initial = !state.loaded;
     if (older) state.recentPending = false;
-    state.loading = true; state.backgroundLoading = background; notify("loading");
+    state.loading = true; state.loadingOlder = older; state.backgroundLoading = background;
+    if (older) state.historyError = "";
+    notify("loading");
     try {
       let page = await request("history", { cursor: older ? state.cursor : null, limit });
+      if (!Array.isArray(page?.items)) throw new Error("历史记录响应不完整。");
       const collected = [...page.items], known = new Set(items.keys()), previousCursor = state.cursor;
       // Catch up a disconnected interval all the way to a known item, rather
       // than silently leaving a hole when more than one page arrived offline.
       while (!older && state.loaded && known.size && page.cursor && !page.items.some(item => known.has(item.id))) {
-        page = await request("history", { cursor: page.cursor });
+        const previous = page.cursor;
+        page = await request("history", { cursor: previous });
+        if (!Array.isArray(page?.items) || page.cursor === previous) throw new Error("历史记录分页未推进，请重试。");
         if (epoch !== generation) return;
         collected.unshift(...page.items);
       }
       if (epoch !== generation) return;
+      if (older && page.cursor && page.cursor === state.cursor) throw new Error("历史记录分页未推进，请重试。");
       const incoming = [];
       for (const item of collected) {
         const old = items.get(item.id);
@@ -93,14 +111,21 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
         const live = state.rows.filter(row => !row.local), local = state.rows.filter(row => row.local);
         state.rows = live.concat(incoming, local);
       }
-      state.cursor = older || !state.loaded ? page.cursor : previousCursor; state.loaded = true; state.failedHistoryOlder = false;
+      state.cursor = older || !state.loaded ? page.cursor : previousCursor; state.loaded = true;
       // Only warm the remainder of one recent page after its first paint.
       // Older hosts may ignore the hint and return 48; never trim their page or
       // manufacture a cursor, and do not drain an entire transcript in idle time.
       if (initial) state.recentPending = !!page.cursor && collected.length <= 12;
       notify(older ? "prepend" : "history");
-    } catch (error) { if (epoch === generation && !background) { state.error = error.message; state.failedHistoryOlder = older; notify("error"); } }
-    finally { if (epoch === generation) { state.loading = false; state.backgroundLoading = false; notify("loading"); } }
+    } catch (error) { if (epoch === generation) {
+      if (older) state.historyError = error.message;
+      else if (!background) state.error = error.message;
+      notify("error");
+    } }
+    finally { if (epoch === generation) {
+      state.loading = false; state.loadingOlder = false; state.backgroundLoading = false; notify("loading");
+      if (state.olderRequested) { state.olderRequested = false; void history(true); }
+    } }
   }
   function receive(raw) {
     let frame;
@@ -114,6 +139,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       const ids = [...commands.values()].filter(c => ["pending", "unknown"].includes(c.state)).map(c => c.id);
       if (ids.length) { try { queryReceipts(ids); } catch { close(); return; } }
       notify("ready"); void history(); poll();
+      for (const c of commands.values()) if (c.retryOnConnect) void retrySubmit(c.id);
     } else if (frame.type === "response") {
       const pending = requests.get(frame.id); if (!pending) return;
       requests.delete(frame.id); clearTimeout(pending.timeout);
@@ -124,7 +150,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       mark(command, frame);
       // Native answers own their feedback and retry action in the prompt card.
       // The general notice retries history/connection, not a permission answer.
-      if (frame.error && command.operation !== "answer") state.error = frame.error;
+      if (frame.error && command.operation !== "answer" && !messageOperation(command.operation)) state.error = frame.error;
       notify("receipt"); poll();
     } else if (frame.type === "item") { upsert(frame.item); notify("content"); }
     else if (frame.type === "delta") {
@@ -143,29 +169,46 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       state.error = frame.message; notify("error");
     }
   }
-  function command(operation, args) {
-    if (!state.connected) { state.error = "连接尚未就绪，内容仍保留在输入框。"; notify("error"); return null; }
+  function command(operation, args, reuseRow = null) {
+    if (!state.connected && !messageOperation(operation)) { state.error = "连接尚未就绪，内容仍保留在输入框。"; notify("error"); return null; }
     if ([...commands.values()].filter(c => c.state === "pending").length >= 32) return null;
-    for (const [id, c] of commands) if (commands.size >= 128 && c.state !== "pending") commands.delete(id);
+    for (const [id, c] of commands) if (commands.size >= 128 && c.state !== "pending" && !state.rows.some(row => row.local && row.commandId === id)) commands.delete(id);
     const value = { id: uuid(), operation, args, state: "pending", at: Date.now() };
     commands.set(value.id, value); receipt(value);
-    if (operation === "submit") {
-      const row = { id: "local:" + value.id, kind: "user", text: args.text, local: true, version: 0, commandId: value.id };
-      state.rows.push(row);
+    if (messageOperation(operation)) {
+      if (reuseRow) { reuseRow.commandId = value.id; reuseRow.version++; }
+      else state.rows.push({ id: "local:" + value.id, kind: "user", text: operation === "side" ? "/btw " + args.text : args.text, local: true, version: 0, commandId: value.id });
     }
     state.error = ""; notify("receipt");
+    if (!state.connected) { mark(value, { state: "failed", error: "连接暂不可用，消息尚未发送。" }); notify("receipt"); return value.id; }
     try { send({ type: "command", id: value.id, operation, args }); }
     catch (error) { mark(value, { state: "unknown", error: error.message }); }
     poll(); return value.id;
   }
+  async function retrySubmit(id) {
+    const value = commands.get(id), row = state.rows.find(row => row.local && row.commandId === id);
+    if (!row || !messageOperation(value?.operation) || value.retrying || !["failed", "unknown"].includes(value.state)) return;
+    if (!state.connected) { value.retryOnConnect = true; return; }
+    value.retryOnConnect = false;
+    value.retrying = true; receipt(value); notify("receipt");
+    try {
+      // Uncertain sends only refresh evidence. A confirmed failure may create
+      // a fresh native command, keeping the same message and attachments.
+      if (value.state !== "failed") await Promise.all([checkReceipt(id), history(false, { background: true })]);
+      if (value.state === "failed" && state.connected && state.rows.includes(row)) command(value.operation, value.args, row);
+    } catch (error) { value.error = error.message; }
+    finally { value.retrying = false; receipt(value); notify("receipt"); }
+  }
   function close() {
-    generation++; write = null; state.connected = false; state.loading = false; state.backgroundLoading = false; clearTimeout(timer);
+    generation++; write = null; state.connected = false; state.loading = false; state.loadingOlder = false; state.olderRequested = false; state.backgroundLoading = false; clearTimeout(timer);
     for (const pending of requests.values()) { clearTimeout(pending.timeout); pending.reject(new Error("连接已断开。")); }
     requests.clear();
+    for (const check of checks.values()) { clearTimeout(check.timeout); check.reject(new Error("连接已断开。")); }
+    checks.clear();
     for (const c of commands.values()) if (c.state === "pending") mark(c, { state: "unknown", error: "连接中断，结果尚未确认。" });
     notify("offline");
   }
-  return { state, commands, interactions, receive, command, request, history, close,
+  return { state, commands, interactions, receive, command, retrySubmit, request, history, close,
     prefetch() {
       if (state.recentPending && state.connected && !state.loading && !state.error) return history(true, { limit: 36, background: true });
     },
