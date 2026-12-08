@@ -120,6 +120,15 @@ test("consecutive inputs stay ordered while native echoes and streaming output a
   assert.deepEqual(order(), ['previous', 'native-0', 'reply-A', 'native-1', 'tool-B', 'native-2'], 'native output stays in provider order, including repeated canonical updates');
   assert.equal(f.writes.filter(write => write.type === 'command').length, 3);
 });
+test("a delivered side conversation marker does not hold later main conversation output ahead of it", async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item('previous')], cursor: null }); await turn();
+  const id = f.channel.command('side', { text: 'side question', images: [] });
+  f.channel.receive({ type: 'receipt', id, state: 'delivered', result: { sideId: 'side-thread' } });
+  f.channel.receive({ type: 'item', item: item('main-output') });
+  const next = f.channel.command('submit', { text: 'main input', images: [] });
+  f.channel.receive({ type: 'item', item: { ...item('native-main', 'main input'), kind: 'user', clientId: next } });
+  assert.deepEqual(f.channel.state.rows.map(row => row.id), ['previous', 'local:' + id, 'main-output', 'native-main']);
+});
 test("partial reconnect history and live echoes retain native order ahead of remaining local inputs", async t => {
   const f = fixture(t); f.ready(); f.reply({ items: [item('previous')], cursor: null }); await turn();
   const ids = [0, 1, 2].map(() => f.channel.command('submit', { text: 'same input', images: [] }));

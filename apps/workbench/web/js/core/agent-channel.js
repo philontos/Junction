@@ -59,9 +59,9 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       const row = { ...item, version: 0, sequence: ++sequence, open: false };
       items.set(row.id, row);
       if (live) {
-        // Native events keep their provider order. Unmatched local inputs stay
-        // at the tail until their own echo arrives, so A cannot move below B/C.
-        const pending = state.rows.findIndex(row => row.local);
+        // Main inputs wait at the tail for their own native echo, so A cannot
+        // move below B/C. Side markers have no echo in the main conversation.
+        const pending = state.rows.findIndex(row => row.local && commands.get(row.commandId)?.operation === "submit");
         state.rows.splice(pending < 0 ? state.rows.length : pending, 0, row);
       }
     }
