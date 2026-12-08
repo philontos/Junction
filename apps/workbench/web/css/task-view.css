@@ -102,7 +102,7 @@ pre.rd-code { background: var(--surface); border: 1px solid var(--border); borde
   padding: 11px 13px; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 9px 0; }
 pre.rd-code code { display: block; font-family: Menlo, monospace; font-size: 12.5px; line-height: 1.55;
   color: var(--text); white-space: pre; }
-.rd-blk { min-width: 0; max-width: 100%; overflow: hidden; margin: 3px 0;
+.rd-blk { box-sizing: border-box; min-width: 0; max-width: 100%; overflow: hidden; margin: 3px 0;
   border: 1px solid color-mix(in srgb, var(--text) 11%, transparent); border-radius: 6px;
   background: color-mix(in srgb, var(--surface) 55%, var(--bg));
   box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 3%, transparent); }
@@ -114,6 +114,7 @@ pre.rd-code code { display: block; font-family: Menlo, monospace; font-size: 12.
   height: 44px; box-sizing: border-box; line-height: 18px; border-bottom: 1px solid transparent; overflow: hidden; }
 .rd-caret { display: block; width: 14px; height: 14px; color: var(--faint); background: currentColor; mask: var(--icon-chevron-right) center / contain no-repeat; -webkit-mask: var(--icon-chevron-right) center / contain no-repeat; transition: transform var(--duration-fast) var(--ease-out); flex: none; }
 .rd-blk[open] .rd-caret { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .rd-caret { transition: none; } }
 .rd-tname, .rd-targ, .rd-tstatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rd-tname { font-weight: 500; color: var(--text); }
 .rd-targ { font-family: Menlo, monospace; font-size: 12px; color: var(--muted); }

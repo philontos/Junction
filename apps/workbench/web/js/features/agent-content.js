@@ -3,7 +3,7 @@ import { markdown } from "./context-markdown.js";
 import { nodePath } from "../core/dom.js";
 import { interactionStatus, interactionTone } from "../core/interaction-state.js";
 import { toast } from "../core/feedback.js";
-import { transcriptSummary, transcriptBody } from "./transcript-card.js";
+import { transcriptSummary, transcriptBody, animateTranscriptDisclosure } from "./transcript-card.js";
 
 export const element = (tag, className = "", text = "") => {
   const node = document.createElement(tag); node.className = className; node.textContent = text; return node;
@@ -123,11 +123,8 @@ export function renderAgentRow(s, row) {
       if (row.detail || row.detailLength) body.append(contentField(s, row, "detail", true));
       details.append(body);
     };
-    // Populate while still closed, before the native click/keyboard activation
-    // opens it. A delayed toggle event otherwise exposes an empty expanded frame.
-    summary.addEventListener("click", () => { if (!details.open) fill(); });
     if (details.open) fill();
-    details.addEventListener("toggle", () => { row.open = details.open; if (details.open) fill(); }); node.append(details);
+    animateTranscriptDisclosure(details, row, fill); node.append(details);
   }
   for (let i = 0; i < (row.images?.length || 0); i++) {
     const query = new URLSearchParams({ item: row.id, turn: row.turnId, index: String(i) });

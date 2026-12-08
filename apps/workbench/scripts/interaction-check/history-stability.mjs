@@ -16,6 +16,9 @@ async function check(mobile) {
   await wait("typeof connect==='function' && document.querySelectorAll('.task').length>0");
   await cdp.evaluate('closeOnboardingModal();connect(48);true');
   await wait("document.querySelector('.ag-scroll')?.textContent.includes('Message 4999')");
+  // Start after the initial 12 + 36-row warm-up. A prepend during the trace
+  // changes numeric scrollTop even when the same visible row stays anchored.
+  await wait("document.querySelector('[data-item=item-4999]')?.dataset.row === '47'");
   await pause(200);
   const box = await cdp.evaluate(`(() => {
     const v = document.querySelector('.ag-scroll');

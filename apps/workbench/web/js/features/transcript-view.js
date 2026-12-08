@@ -100,6 +100,20 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
   function schedule() {
     if (!disposed && scheduled === null) scheduled = requestAnimationFrame(() => { scheduled = null; paint(); });
   }
+  const disclosureAnimations = () => disclosureAnchor?.details.getAnimations()
+    .filter(animation => animation.id === 'transcript-disclosure' && animation.playState === 'running') || [];
+  function finishDisclosure(userGesture = false) {
+    const animations = disclosureAnimations();
+    if (animations.length && userGesture) {
+      // Passive wheel/touch events can reach JS after the compositor has
+      // already scrolled. Finish at the reader's new position, not the offset
+      // captured at the click, or the correction would undo their gesture.
+      const node = mounted.get(rows.indexOf(disclosureAnchor.row))?.node;
+      if (node) disclosureAnchor.inset = node.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    }
+    for (const animation of animations) animation.finish();
+    if (animations.length) paint();
+  }
   function paint() {
     if (disposed || !viewport.clientHeight || elastic()) return;
     // A native gesture can move the viewport before its scroll event runs.
@@ -110,6 +124,7 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
     if (selecting()) return;
     const viewportTop = viewport.getBoundingClientRect().top;
     const style = getComputedStyle(viewport), padding = parseFloat(style.paddingTop) || 0;
+    const animating = disclosureAnchor?.details.isConnected && disclosureAnimations().length > 0;
     let anchor = null;
     if (disclosureAnchor) {
       const i = rows.indexOf(disclosureAnchor.row);
@@ -152,13 +167,15 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
       // Collapsing the last item can remove more content than fits below the
       // clicked heading. Retain only the space needed to avoid native end-clamp;
       // it shrinks as the reader scrolls up or more content arrives. Latest clears it.
-      if (room) keepRoom(viewport.scrollTop + delta + viewport.clientHeight
+      // Reserve the full closing space until the effect ends. Releasing it on
+      // each intermediate height would let native end-clamping drag the page.
+      if (room && !animating) keepRoom(viewport.scrollTop + delta + viewport.clientHeight
         - index.total - padding - (parseFloat(style.paddingBottom) || 0));
       if (Math.abs(delta) > 0.5) viewport.scrollTop += delta;
     }
     lastScrollTop = scrollPosition();
     paintHistory();
-    disclosureAnchor = null;
+    if (!animating) disclosureAnchor = null;
     // Very tall/short new rows can change the required range. Reconcile once
     // more without leaving measured heights pending in ResizeObserver.
     const visibleOffset = following ? Math.max(0, index.total - viewport.clientHeight) : viewport.scrollTop;
@@ -186,11 +203,16 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
   };
   const onScrollEnd = () => { scrolling = false; clearTimeout(settleTimer); flushDeferred(); };
   const onScroll = () => { scrolling = true; readScroll(); settling(); schedule(); };
-  const onWheel = event => { if (event.deltaY < 0 && !event.ctrlKey && !event.metaKey) browseUp(); };
+  const onWheel = event => {
+    if (event.ctrlKey || event.metaKey) return;
+    finishDisclosure(true);
+    if (event.deltaY < 0) browseUp();
+  };
   const onKey = event => {
+    if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) finishDisclosure(true);
     if (event.target === viewport && ["ArrowUp", "PageUp", "Home"].includes(event.key)) browseUp();
   };
-  const onTouchStart = event => { touchY = event.touches.length === 1 ? event.touches[0].clientY : null; };
+  const onTouchStart = event => { finishDisclosure(true); touchY = event.touches.length === 1 ? event.touches[0].clientY : null; };
   const onTouchMove = event => {
     if (touchY === null || event.touches.length !== 1) return;
     const next = event.touches[0].clientY;
@@ -208,12 +230,14 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
     // conversation's end, through the native details layout and height update.
     follow(false);
     const inset = node.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-    disclosureAnchor = { row: item.row, inset, top: node.getBoundingClientRect().top };
+    disclosureAnchor = { row: item.row, details: summary.parentElement, inset, top: node.getBoundingClientRect().top };
     if (summary.parentElement.open) keepRoom(room + node.getBoundingClientRect().height);
     schedule();
   };
+  // Capture before a card starts its local effect or prevents the native toggle.
+  viewport.addEventListener('click', onDisclosure, { capture: true, passive: true });
   const listeners = { scroll: onScroll, wheel: onWheel, keydown: onKey, touchstart: onTouchStart,
-    touchmove: onTouchMove, touchend: onTouchEnd, touchcancel: onTouchEnd, scrollend: onScrollEnd, click: onDisclosure };
+    touchmove: onTouchMove, touchend: onTouchEnd, touchcancel: onTouchEnd, scrollend: onScrollEnd, disclosureend: schedule };
   for (const [event, listener] of Object.entries(listeners)) viewport.addEventListener(event, listener, { passive: true });
   const selectionChanged = () => {
     if (selecting()) return;
@@ -254,12 +278,13 @@ export function createTranscriptView(viewport, renderRow, followChanged, reachSt
       if (!historyState) viewport.after(historyStatus);
       historyState = value; paintHistory();
     },
-    latest() { follow(true); scrolling = false; flushDeferred(); lastScrollTop = scrollPosition(); schedule(); },
+    latest() { finishDisclosure(); disclosureAnchor = null; follow(true); scrolling = false; flushDeferred(); lastScrollTop = scrollPosition(); schedule(); },
     dispose() {
       disposed = true; if (scheduled !== null) cancelAnimationFrame(scheduled);
       clearTimeout(settleTimer);
       historyStatus.remove();
       observer.disconnect(); resize.disconnect(); document.removeEventListener("selectionchange", selectionChanged);
+      viewport.removeEventListener('click', onDisclosure, true);
       for (const [event, listener] of Object.entries(listeners)) viewport.removeEventListener(event, listener);
     },
   };
