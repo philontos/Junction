@@ -213,11 +213,11 @@ async function readOperation(s,operation,args={},actor=s.target) {
   return call('/actors/'+p.id+'/operation',{operation,args},'POST',
     ['status','receipts'].includes(operation)?{signal:AbortSignal.timeout(8000)}:{});
 }
-async function command(s,operation,args={}) {
-  const id=crypto.randomUUID(),entry={id,state:'pending',args,actor:s.target};s.commands.set(id,entry);
+async function command(s,operation,args={},actor=s.target) {
+  const id=crypto.randomUUID(),entry={id,state:'pending',args,actor};s.commands.set(id,entry);
   entry.operation=operation;paint(s);
-  try{Object.assign(entry,await readOperation(s,operation,{...args,commandId:id}));}
-  catch(e){entry.state='failed';entry.error=e.message;s.error=e.message;}
+  try{Object.assign(entry,await readOperation(s,operation,{...args,commandId:id},actor));}
+  catch(e){entry.state='failed';entry.error=e.message;if(operation!=='model')s.error=e.message;}
   paint(s);return id;
 }
 async function pollReceipts(s) {
@@ -327,9 +327,14 @@ function chooseRecipient(s,mention=null) {
   else if(picker.childElementCount===1)picker.append(element('p','hint','没有匹配的实例。'));
 }
 function chooseCommand(query) {
+  const s=active;
   picker.replaceChildren();picker.hidden=false;
   for(const [command,label]of [['/status','会话状态'],['/model','选择模型'],['/stop','停止当前接收方'],['/help','指令说明']])if(command.startsWith(query)) {
-    picker.append(button(`${command} · ${label}`,()=>{const field=$('ti-field');field.value=command;field.dispatchEvent(new Event('input'));picker.hidden=true;field.focus({preventScroll:true});},'co-choice'));
+    picker.append(button(`${command} · ${label}`,()=>{
+      picker.hidden=true;const field=$('ti-field');
+      if(/^\/\w*$/.test(field.value)){field.value='';field.dispatchEvent(new Event('input'));}
+      void runSlashCommand(s,command).catch(e=>{s.error=e.message;paint(s);});
+    },'co-choice'));
   }
   if(!picker.childElementCount)picker.hidden=true;
 }
@@ -411,21 +416,66 @@ function manage(s) {
     const invitation=element('div','co-invitation');invitation.append(element('p','hint','邀请其他账号查看此任务'),button('生成邀请码',()=>{d.close();inviteToTask({call,dialog,room:s.data.room});}));d.box.append(invitation);
   }
 }
+async function showModels(s) {
+  const actor=s.target,p=actorFor(s,actor);
+  if(!p?.task)throw new Error('请先选择一个已启动的 Agent 会话。');
+  const d=dialog('选择模型'),note=element('p','hint','正在读取模型…'),choices=element('div');
+  note.setAttribute('role','status');d.box.append(note,choices);
+  let busy=false;
+  const disabled=value=>{for(const button of choices.querySelectorAll('button'))button.disabled=value;};
+  async function apply(model,effort) {
+    if(busy)return;busy=true;disabled(true);note.textContent='正在设置…';
+    const id=await command(s,'model',{model:model.id,effort},actor),deadline=Date.now()+30000;
+    function settled() {
+      if(!d.box.isConnected)return;
+      const receipt=s.commands.get(id);
+      if(receipt?.state==='pending' && Date.now()<deadline){setTimeout(settled,500);return;}
+      if(receipt?.state==='delivered') {
+        toast(`下一轮使用：${model.name || model.id}${effort?' · '+effort:''}`);d.close();return;
+      }
+      note.textContent=receipt?.error || '设置结果暂未确认，可通过 /status 查看下一轮模型。';busy=false;disabled(false);
+    }
+    settled();
+  }
+  async function load() {
+    note.textContent='正在读取模型…';choices.replaceChildren();
+    try {
+      const page=await read('/actors/'+actor+'/history');if(!d.box.isConnected)return;
+      const snapshot=page.snapshot,models=snapshot?.models || [];
+      if(!models.length)throw new Error(snapshot?.modelsError || (snapshot?.modelsLoading?'正在获取模型列表，请稍后重新读取。':'此会话暂未提供可选模型。'));
+      const current=snapshot.state?.model,selected=snapshot.selection;
+      const guidance=`${current?'当前：'+current+(snapshot.state.effort?' · '+snapshot.state.effort:'')+'。':''}${selected?'下一轮：'+selected.model+(selected.effort?' · '+selected.effort:'')+'。':''}选择将在下一轮开始时生效。`;
+      function list() {
+        note.textContent=guidance;choices.replaceChildren();
+        for(const model of models) {
+          const option=button(model.name || model.id,()=>{
+            if(model.efforts?.length>1) {
+              note.textContent=`${model.name || model.id} · 选择推理强度，下一轮生效。`;choices.replaceChildren();
+              for(const effort of model.efforts)choices.append(button(effort,()=>apply(model,effort),'co-choice'));
+              choices.append(button('返回模型列表',list));
+            }else void apply(model,model.defaultEffort || null);
+          },'co-choice');
+          option.setAttribute('aria-pressed',String(model.id===(selected?.model || current)));choices.append(option);
+        }
+      }
+      list();
+    }catch(e){if(d.box.isConnected){note.textContent=e.message;choices.replaceChildren(button('重新读取',load));}}
+  }
+  void load();
+}
+async function runSlashCommand(s,text) {
+  if(readOnly(s))throw new Error('此任务为只读，暂不支持参与执行。');
+  picker.hidden=true;
+  if(text==='/help'){const d=dialog('指令');d.box.append(element('p','','开头 @ 选择接收方，正文 @ 引用其他实例的 Context；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
+  if(text==='/stop'){await command(s,'interrupt');return true;}
+  if(text==='/status'){const d=dialog('会话状态');d.box.append(statusContent(await readOperation(s,'status')));return true;}
+  if(text==='/model'){await showModels(s);return true;}
+  throw new Error('此指令尚未在协作空间接入，输入 /help 查看可用指令。');
+}
 async function submit(s,text,attachments=[]) {
   if(readOnly(s))throw new Error('此任务为只读，暂不支持参与执行。');
   picker.hidden=true;
-  if(text.startsWith('/') && !attachments.length) {
-    if(text.trim()==='/help'){const d=dialog('指令');d.box.append(element('p','','开头 @ 选择接收方，正文 @ 引用其他实例的 Context；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
-    if(text.trim()==='/stop'){await command(s,'interrupt');return true;}
-    if(text.trim()==='/status'){const d=dialog('会话状态');d.box.append(statusContent(await readOperation(s,'status')));return true;}
-    if(text.trim()==='/model') {
-      const page=await read('/actors/'+s.target+'/history'),d=dialog('模型');
-      const models=page.snapshot?.models || [];
-      if(!models.length)d.box.append(element('p','hint',page.snapshot?.modelsError || '模型列表尚未就绪，请稍后重试。'));
-      for(const m of models)d.box.append(button(m.name || m.id,async()=>{await command(s,'model',{model:m.id});d.close();}));return true;
-    }
-    throw new Error('此指令尚未在协作空间接入，输入 /help 查看可用指令。');
-  }
+  if(text.startsWith('/') && !attachments.length)return runSlashCommand(s,text.trim());
   if(!s.target){chooseRecipient(s);throw new Error('先 @ 选择一个 Agent。');}
   if(attachments.some(image=>!image || image.actor!==s.target))throw new Error('图片接收方已变更，请等待重新上传完成。');
   text=text.trim();if(text.length>64000)throw new Error('消息过长，请拆分后发送。');
@@ -468,10 +518,11 @@ export function initCollaboration(options={}) {
       if(picker.hidden)return false;
       if(event.key==='Escape'){picker.hidden=true;event.preventDefault();return true;}
       const options=[...picker.querySelectorAll('button:not(:disabled)')];
-      if(['ArrowDown','ArrowUp','Enter'].includes(event.key)) {
+      const select=['Enter','Tab'].includes(event.key) && !event.shiftKey;
+      if(['ArrowDown','ArrowUp'].includes(event.key) || select) {
         event.preventDefault();if(!options.length)return true;
         const selected=options.findIndex(b=>b.classList.contains('selected'));
-        if(event.key==='Enter')options[Math.max(0,selected)].click();
+        if(select)options[Math.max(0,selected)].click();
         else {const next=(selected+(event.key==='ArrowDown'?1:-1)+options.length)%options.length;options.forEach((b,i)=>b.classList.toggle('selected',i===next));options[next].scrollIntoView({block:'nearest'});}
         return true;
       }return false;
