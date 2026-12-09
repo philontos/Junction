@@ -81,7 +81,7 @@ export class AgentHostClient implements AgentSession {
   interrupt(): Promise<void> { return this.request('interrupt', {}, true); }
   compact(): Promise<void> { return this.request('compact', {}, true); }
   review(): Promise<void> { return this.request('review', {}, true); }
-  status(): Promise<Record<string, unknown>> { return this.request('status', {}); }
+  status(options?: { quota?: boolean }): Promise<Record<string, unknown>> { return this.request('status', { quota: options?.quota === true }); }
   answer(id: string, answer: unknown): Promise<void> { return this.request('answer', { id, answer }, true); }
   close() { this.closed = true; this.connection?.destroy(); this.disconnected(); }
 }

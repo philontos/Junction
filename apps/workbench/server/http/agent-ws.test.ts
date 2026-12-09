@@ -9,6 +9,16 @@ class Socket extends EventEmitter {
   close(code: number) { this.code = code; this.readyState = 3; this.emit("close"); }
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+test('account quota reads are explicit; background status does not fetch them', async () => {
+  const ws = new Socket(), options: any[] = [];
+  attachAgentSocket(ws as any, {} as any, async () => ({ snapshot: () => ({}), listen: () => () => {},
+    status(value: any) { options.push(value); return {}; } }) as any, () => true);
+  await tick();
+  for (const args of [{}, { quota: true }, { quota: 'true' }]) {
+    ws.emit('message', Buffer.from(JSON.stringify({ type: 'request', id: 'status', operation: 'status', args }))); await tick();
+  }
+  assert.deepEqual(options, [{ quota: false }, { quota: true }, { quota: false }]);
+});
 test("an unavailable task is rejected before any native session is opened", () => {
   const ws = new Socket(); let opened = false;
   attachAgentSocket(ws as any, {} as any, async () => { opened = true; return {} as any; }, () => false);

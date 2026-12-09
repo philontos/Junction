@@ -3,7 +3,7 @@ import { toast } from '../core/feedback.js';
 import { element, button, renderAgentRow, hasAgentContent, interactionForm, createMessageDelivery } from './agent-content.js';
 import { createTranscriptView } from './transcript-view.js';
 import {openRuntimeReference} from './runtime-references.js';
-import { statusContent } from './agent-status.js';
+import { showStatusPanel } from './agent-status.js';
 import { createAgentActivity } from './agent-activity.js';
 import { createAgentMenu } from './agent-menu.js';
 import { openTaskSurface } from './terminal.js';
@@ -21,7 +21,7 @@ const call=(route,body,method='POST',options={})=>api(url+route,{...(body===unde
 // timeout only retries reads; accepted input must never be sent again here.
 const read=route=>call(route,undefined,'GET',{signal:AbortSignal.timeout(15000)});
 const sessions=new Map();
-let directory={rooms:[],devices:[]}, active=null, mount,picker,modelMenu,contextDraft,timer,onDirectory=()=>{},onSelection=()=>{};
+let directory={rooms:[],devices:[]}, active=null, mount,picker,commandMenu,contextDraft,timer,onDirectory=()=>{},onSelection=()=>{};
 export const collaborationAvailable=()=>!!document.querySelector('meta[name="switchyard-cloud-origin"]');
 const labels={codex:'Codex',claude:'Claude Code',kimi:'Kimi',pi:'Pi',shell:'Shell'};
 const deviceIdentity=p=>p?`${p.deviceName || directory.devices.find(d=>d.id===p.device)?.name || p.device.slice(0,8)} · ${labels[p.agent] || p.agent}`:'Agent';
@@ -73,7 +73,8 @@ function openSpace(id) {
 }
 function create(id) {
   const root=element('section','co-space'),header=element('div','co-header'),notice=element('div','co-notice'),forms=element('div','ag-forms'),viewport=element('div','read-session ag-scroll');
-  const s={id,root,header,notice,forms,viewport,data:null,target:null,viewing:undefined,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:''};
+  const panel=element('div','ag-panel');panel.hidden=true;
+  const s={id,root,header,notice,forms,viewport,panel,data:null,target:null,viewing:undefined,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:''};
   s.activity=createAgentActivity();s.historyConnected=true;
   s.deliveryNodes=new Set();
   s.historyErrors=new Map();s.loadingOlder=new Set();s.olderRequested=new Set();
@@ -84,7 +85,7 @@ function create(id) {
     change:()=>paint(s),
   });
   const scroll=element('div','ag-scroll-wrap'),jump=button('↓',()=>s.view.latest(),'ag-jump');jump.title='回到最新';jump.hidden=true;
-  scroll.append(viewport,jump);root.append(header,notice,scroll,forms);root.hidden=true;mount.append(root);
+  scroll.append(viewport,jump);root.append(header,notice,scroll,panel,forms);root.hidden=true;mount.append(root);
   s.view=createTranscriptView(viewport,row=>{
     if(row===s.activity.row)return s.activity.node;
     if(row.shared) return sharedRow(s,row);
@@ -115,7 +116,7 @@ function deliveryRow(s,entry) {
 }
 function viewActor(s,id) {
   if(s.viewing===id)return;
-  s.activity.pause();s.historyConnected=true;
+  s.activity.pause();s.historyConnected=true;s.panel.hidden=true;
   s.viewing=id;s.runtime=null;s.snapshot=null;s.error='';s.forms.replaceChildren();s.formNodes.clear();
   s.view.update([],true);s.view.latest();
 }
@@ -171,6 +172,7 @@ function paintHeader(s) {
 
 function paint(s) {
   if(active!==s)return;
+  if(readOnly(s)){s.panel.hidden=true;commandMenu.hide();picker.hidden=true;}
   s.root.setAttribute('aria-busy',String(!s.data && !s.error));
   document.body.classList.toggle('collaboration-readonly',readOnly(s));
   paintHeader(s);
@@ -307,7 +309,7 @@ function choose(s,p,mention=null) {
     if(!s.contexts.includes(p.id))s.contexts.push(p.id);
     if(!s.references.includes(p.id))s.references.push(p.id);
   } else {
-    if(s.target!==p.id){s.contexts=[];s.references=[];}
+    if(s.target!==p.id){s.contexts=[];s.references=[];s.panel.hidden=true;}
     s.target=p.id;setTaskSurfaceScope('space:'+s.id,p.id);viewActor(s,p.owner===directory.owner?p.id:null);
   }
   if(mention)field.setRangeText(reference?`@${identity(p)} `:'',mention.start,mention.end,'end');
@@ -316,7 +318,7 @@ function choose(s,p,mention=null) {
 }
 function chooseRecipient(s,mention=null) {
   if(readOnly(s))return;
-  modelMenu.hide();
+  commandMenu.hide();
   const reference=mention?.mode==='context',query=mention?.query || '';
   picker.replaceChildren();picker.hidden=false;
   picker.append(element('div','co-picker-title',reference?`引用 Context · ${s.target?'继续发给 '+identity(actorFor(s)):'请先从顶部选择接收方'}`:'选择接收方'));
@@ -330,16 +332,14 @@ function chooseRecipient(s,mention=null) {
 }
 function chooseCommand(query) {
   const s=active;
-  modelMenu.hide();
-  picker.replaceChildren();picker.hidden=false;
-  for(const [command,label]of [['/status','会话状态'],['/model','选择模型'],['/stop','停止当前接收方'],['/help','指令说明']])if(command.startsWith(query)) {
-    picker.append(button(`${command} · ${label}`,()=>{
-      picker.hidden=true;const field=$('ti-field');
+  picker.hidden=true;
+  const options=[['/status','剩余额度与会话状态'],['/model','选择下一轮模型'],['/stop','停止当前接收方'],['/help','指令说明']]
+    .filter(([command])=>command.startsWith(query)).map(([label,description])=>({label,description}));
+  commandMenu.show('会话指令 · 开头 @ 选择接收方，正文 @ 引用 Context',options,option=>{
+      const field=$('ti-field');
       if(/^\/\w*$/.test(field.value)){field.value='';field.dispatchEvent(new Event('input'));}
-      void runSlashCommand(s,command).catch(e=>{s.error=e.message;paint(s);});
-    },'co-choice'));
-  }
-  if(!picker.childElementCount)picker.hidden=true;
+      void runSlashCommand(s,option.label).catch(e=>{s.error=e.message;paint(s);});
+    },'commands','没有匹配的指令');
 }
 async function addActor(s,mention) {
   picker.hidden=true;const d=dialog('新建 Agent 实例'),name=element('input'),catalog=element('div'),description=element('input'),note=element('p','hint');
@@ -423,8 +423,8 @@ async function showModels(s) {
   const actor=s.target,p=actorFor(s,actor);
   if(!p?.task)throw new Error('请先选择一个已启动的 Agent 会话。');
   const mode='models:'+crypto.randomUUID();
-  const isOpen=()=>active===s && s.target===actor && modelMenu.mode===mode;
-  const show=(title,options,choose,empty='')=>modelMenu.show(title,options,choose,mode,empty);
+  const isOpen=()=>active===s && s.target===actor && commandMenu.mode===mode;
+  const show=(title,options,choose,empty='')=>commandMenu.show(title,options,choose,mode,empty);
   $('ti-field').focus({preventScroll:true});
   async function apply(model,effort,retry) {
     show('正在设置…',[],()=>{});
@@ -434,7 +434,7 @@ async function showModels(s) {
       const receipt=s.commands.get(id);
       if(receipt?.state==='pending' && Date.now()<deadline){setTimeout(settled,500);return;}
       if(receipt?.state==='delivered') {
-        toast(`下一轮使用：${model.name || model.id}${effort?' · '+effort:''}`);modelMenu.hide();return;
+        toast(`下一轮使用：${model.name || model.id}${effort?' · '+effort:''}`);commandMenu.hide();return;
       }
       retry(receipt?.error || '设置结果暂未确认，可通过 /status 查看下一轮模型。');
     }
@@ -467,16 +467,20 @@ async function showModels(s) {
 }
 async function runSlashCommand(s,text) {
   if(readOnly(s))throw new Error('此任务为只读，暂不支持参与执行。');
-  picker.hidden=true;modelMenu.hide();
-  if(text==='/help'){const d=dialog('指令');d.box.append(element('p','','开头 @ 选择接收方，正文 @ 引用其他实例的 Context；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
+  picker.hidden=true;commandMenu.hide();s.panel.hidden=true;
+  if(text==='/help'){chooseCommand('');return true;}
   if(text==='/stop'){await command(s,'interrupt');return true;}
-  if(text==='/status'){const d=dialog('会话状态');d.box.append(statusContent(await readOperation(s,'status')));return true;}
+  if(text==='/status'){
+    const actor=s.target,p=actorFor(s,actor);
+    if(!p?.task)throw new Error('请先选择一个已启动的 Agent 会话。');
+    showStatusPanel(s.panel,()=>readOperation(s,'status',{quota:true},actor),'会话状态 · '+identity(p));return true;
+  }
   if(text==='/model'){await showModels(s);return true;}
   throw new Error('此指令尚未在协作空间接入，输入 /help 查看可用指令。');
 }
 async function submit(s,text,attachments=[]) {
   if(readOnly(s))throw new Error('此任务为只读，暂不支持参与执行。');
-  picker.hidden=true;modelMenu.hide();
+  picker.hidden=true;commandMenu.hide();
   if(text.startsWith('/') && !attachments.length)return runSlashCommand(s,text.trim());
   if(!s.target){chooseRecipient(s);throw new Error('先 @ 选择一个 Agent。');}
   if(attachments.some(image=>!image || image.actor!==s.target))throw new Error('图片接收方已变更，请等待重新上传完成。');
@@ -508,18 +512,21 @@ export function initCollaboration(options={}) {
   document.addEventListener('click',event=>{for(const menu of document.querySelectorAll('.mh-task-menu[open]'))if(!menu.contains(event.target))menu.open=false;});
   document.addEventListener('keydown',event=>{if(event.key==='Escape')for(const menu of document.querySelectorAll('.mh-task-menu[open]')){menu.open=false;menu.querySelector('summary').focus();}});
   mount=element('div','co-mount');$('term').before(mount);picker=element('div','co-picker');picker.hidden=true;$('term-input').append(picker);
-  modelMenu=createAgentMenu($('term-input'),$('ti-field'));
+  commandMenu=createAgentMenu($('term-input'),$('ti-field'));
   contextDraft=element('div','co-context-draft');contextDraft.hidden=true;$('ti-images').before(contextDraft);
   registerTaskSurface({
     owns:id=>typeof id==='string' && id.startsWith('space:'),
     show(id){const key=id.slice(6);if(!sessions.has(key))sessions.set(key,create(key));const s=active=sessions.get(key);s.root.hidden=false;document.body.classList.add('collaboration-open');s.view.show();paint(s);void refresh(s).then(()=>loadHistory(s));},
-    hide(){if(active){active.root.hidden=true;active.activity.pause();active=null;}picker.hidden=true;modelMenu.hide();contextDraft.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
+    hide(){if(active){active.root.hidden=true;active.panel.hidden=true;active.activity.pause();active=null;}picker.hidden=true;commandMenu.hide();contextDraft.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
     state:()=>({connected:!!active?.data,running:active?.historyConnected && active?.target===active?.viewing && active?.runtime?.status==='active',stopping:[...(active?.commands.values() || [])].some(c=>c.actor===active?.target && c.operation==='interrupt' && c.state==='pending'),error:active?.error}),
     upload:uploadImage,submit:(text,images)=>submit(active,text,images),stop:()=>command(active,'interrupt'),
-    draft(text){modelMenu.hide();const before=text.slice(0,$('ti-field').selectionStart),mention=draftMention();if(mention)chooseRecipient(active,mention);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
+    draft(text){commandMenu.hide();const before=text.slice(0,$('ti-field').selectionStart),mention=draftMention();if(mention)chooseRecipient(active,mention);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
     key(event){
-      if(modelMenu.key(event))return true;
-      if(picker.hidden)return false;
+      if(commandMenu.key(event))return true;
+      if(picker.hidden){
+        if(event.key==='Escape' && !active.panel.hidden){active.panel.hidden=true;event.preventDefault();return true;}
+        return false;
+      }
       if(event.key==='Escape'){picker.hidden=true;event.preventDefault();return true;}
       const options=[...picker.querySelectorAll('button:not(:disabled)')];
       const select=['Enter','Tab'].includes(event.key) && !event.shiftKey;
@@ -534,7 +541,7 @@ export function initCollaboration(options={}) {
   });
   document.addEventListener('pointerdown',e=>{
     if(!picker.contains(e.target) && e.target!==$('ti-field'))picker.hidden=true;
-    if(modelMenu.visible && !modelMenu.contains(e.target) && e.target!==$('ti-field'))modelMenu.hide();
+    if(commandMenu.visible && !commandMenu.contains(e.target) && e.target!==$('ti-field'))commandMenu.hide();
   });
   void refreshDirectory().catch(()=>{});
   timer=setInterval(()=>{if(document.hidden)return;if(active){const s=active;void refresh(s);void loadHistory(s);void s.outbox.poll();void pollReceipts(s);void refreshDirectory().catch(()=>{});}else void refreshDirectory().catch(()=>{});},1500);

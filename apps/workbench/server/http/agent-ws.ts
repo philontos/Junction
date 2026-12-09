@@ -47,7 +47,7 @@ export function attachAgentSocket(ws: WebSocket, task: Task,
         let result: unknown;
         if (frame.operation === "history" && (frame.args?.cursor == null || validText(frame.args.cursor))) result = await session.history(frame.args?.cursor, frame.args?.limit);
         else if (frame.operation === "models") result = { models: await session.models(), selection: session.selection };
-        else if (frame.operation === "status") result = await session.status();
+        else if (frame.operation === "status") result = await session.status({ quota: frame.args?.quota === true });
         else if (frame.operation === "detail" && validText(frame.args?.id, 256) && validText(frame.args?.turnId, 256)
           && ["text", "detail"].includes(frame.args?.field) && Number.isSafeInteger(frame.args?.offset) && frame.args.offset >= 0) {
           result = await session.detail(frame.args.id, frame.args.turnId, frame.args.field, frame.args.offset);

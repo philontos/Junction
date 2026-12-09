@@ -56,7 +56,7 @@ export interface AgentSession {
   submit(id: string, text: string, images: string[], selection?: { model: string; effort?: string | null }): Promise<void>;
   interrupt(): Promise<void>;
   compact(): Promise<void>;
-  status(): Promise<Record<string, unknown>>;
+  status(options?: { quota?: boolean }): Promise<Record<string, unknown>>;
   review(): Promise<void>;
   answer(id: string, answer: unknown): Promise<void>;
   forkSide?(emit: (event: AgentEvent) => void): Promise<AgentSession>;

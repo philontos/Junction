@@ -134,7 +134,7 @@ export class AgentTaskSession {
     const item = await this.item(id, turnId), text = item[field] || "";
     return { text: text.slice(offset, offset + 64000), total: text.length, offset };
   }
-  async status() { return { ...await this.adapter.status(), nextModel: this.selection }; }
+  async status(options?: { quota?: boolean }) { return { ...await this.adapter.status(options), nextModel: this.selection }; }
   receipt(id: string): Receipt {
     const existing = this.records.get(id)?.receipt;
     if (existing) return existing;

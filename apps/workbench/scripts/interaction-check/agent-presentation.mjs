@@ -25,6 +25,11 @@ try {
   for (let i = 0; i < 12; i++) item('empty-summary-' + i, i % 2 ? ' \n ' : '');
   item('public-summary', '公开摘要：正在核对测试结果。');
   test.agent.usage(48, usage);
+  test.agent.quota(48, { state: 'available', windows: [
+    { id: 'short', label: '5 小时', usedPercent: 21.5, resetsAt: '2026-12-10T10:00:00Z' },
+    { id: 'long', label: '7 天', usedPercent: 100, resetsAt: '2026-12-16T10:00:00Z' },
+    { id: 'unknown', label: '15 分钟', usedPercent: null, resetsAt: null },
+  ] });
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('switchyard:onboarding-seen:demo-home-studio','1')" });
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await cdp.send('Page.navigate', { url: test.url });
@@ -81,13 +86,17 @@ try {
     const root=document.querySelector('.ag-status');
     return { rows:[...root.querySelectorAll('tbody tr')].map(row=>[...row.children].map(cell=>cell.textContent)),
       percent:root.querySelector('.ag-status-context-line strong').textContent,
-      meter:root.querySelector('progress').value, maximum:root.querySelector('progress').max,
+      meter:root.querySelector('.ag-status-context progress').value, maximum:root.querySelector('.ag-status-context progress').max,
+      quota:[...root.querySelectorAll('.ag-quota-line strong')].map(n=>n.textContent), first:root.firstElementChild.className,
       rawOpen:root.querySelectorAll('details[open]').length, raw:JSON.parse(root.querySelector('pre').textContent) };
   })()`);
   assert.deepEqual(values.rows[0], ['总量', '244,301', '13,436,797']);
   assert.deepEqual(values.rows[3], ['缓存写入', '—', '0'], 'unknown and zero are distinct');
   assert.equal(values.percent, '94.5%'); assert.equal(values.meter, 244301); assert.equal(values.maximum, 258400);
   assert.equal(values.rawOpen, 0); assert.deepEqual(values.raw.usage, usage, 'raw data stays available in a collapsed section');
+  assert.deepEqual(values.quota, ['78.5%', '0%', '—'], 'quota remaining distinguishes zero, percentages and missing data');
+  assert.equal(values.first, 'ag-status-quota', 'subscription quota has priority over context and token details');
+  assert.ok(test.agent.statusRequests.some(r => r.args?.quota === true));
   for (const width of [320, 390, 1440]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width <= 760 });
     await pause(150);
@@ -102,16 +111,23 @@ try {
     assert.ok(layout.transcriptHeight > 100 && layout.panelHeight <= layout.sessionHeight * 0.48 + 1, 'status stays in a bounded panel');
     if (width !== 320) {
       await shot(`status-${width}`);
+      await cdp.evaluate("document.querySelector('.ag-session:not([hidden]) .ag-status-usage').parentElement.open=true;true");
       await cdp.evaluate("document.querySelector('.ag-session:not([hidden]) .ag-usage-table').scrollIntoView({block:'end'});true");
       await shot(`status-usage-${width}`);
+      await cdp.evaluate("document.querySelector('.ag-session:not([hidden]) .ag-status-usage').parentElement.open=false;true");
       await cdp.evaluate("document.querySelector('.ag-session:not([hidden]) .ag-panel').scrollTop=0;true");
     }
   }
   test.agent.usage(48, null);
+  test.agent.quota(48, { state: 'error', windows: [] });
   await cdp.evaluate("document.querySelector('.ag-session:not([hidden]) .ag-panel-header button').click();true");
   await wait("document.querySelector('.ag-session:not([hidden]) .ag-status').textContent.includes('尚无用量统计')");
   assert.equal(await cdp.evaluate("document.querySelector('.ag-session:not([hidden]) .ag-status progress')"), null, 'missing usage is not represented as zero percent');
   assert.equal(await cdp.evaluate("document.querySelector('.ag-session:not([hidden]) .ag-status table')"), null);
+  assert.equal(await cdp.evaluate("document.querySelector('.ag-status-quota').textContent.includes('额度暂时读取失败')"),true,'failed refresh never retains stale percentages');
+  test.agent.quota(48, null);
+  await cdp.evaluate("document.querySelector('.ag-session:not([hidden]) .ag-panel-header button').click();true");
+  await wait("document.querySelector('.ag-status-quota').textContent.includes('当前节点尚未提供额度信息')");
   assert.deepEqual(browser.errors, []);
   console.log('status: structured counters, context ratio, missing values, refresh, collapsed raw data and 320/390/1440px layout passed');
 } catch (error) { await shot('agent-presentation-failure'); throw error; }

@@ -3,7 +3,7 @@ import { createAgentChannel, AGENT_PROTOCOL } from "../core/agent-channel.js";
 import { createTranscriptView } from "./transcript-view.js";
 import { createAgentMenu } from "./agent-menu.js";
 import { button, element, interactionForm, renderAgentRow, hasAgentContent, runLabel } from "./agent-content.js";
-import { statusContent } from "./agent-status.js";
+import { showStatusPanel } from "./agent-status.js";
 import { createAgentActivity } from "./agent-activity.js";
 
 const sessions = new Map();
@@ -229,23 +229,13 @@ function showModels(s) {
   }, "models");
 }
 function runCommand(s, command) {
-  menu.hide();
+  menu.hide(); s.panel.hidden = true;
   if (command.kind === "model") { showModels(s); return true; }
   if (command.kind === "help") { showCommands(s, ""); return true; }
   if (command.kind === "side") return !!s.channel.command("side", { text: "", images: [] });
   if (command.kind === "interrupt") return !!stopAgent(s.id);
   if (command.kind === "status") {
-    s.panel.hidden = false;
-    const body = element("div", "", "读取状态中…"), close = button("", () => { s.panel.hidden = true; }); close.setAttribute("aria-label", "关闭状态"); close.innerHTML = '<span class="j-icon" data-icon="close" aria-hidden="true"></span>';
-    const header = element("div", "ag-panel-header"), refresh = button("刷新", () => void read());
-    header.append(element("strong", "", "会话状态"), refresh, close); s.panel.replaceChildren(header, body);
-    const read = async () => {
-      refresh.disabled = true; body.setAttribute("aria-busy", "true");
-      try { body.replaceChildren(statusContent(await s.channel.request("status"))); }
-      catch (error) { body.replaceChildren(element("span", "", error.message), button("重试", () => void read())); }
-      finally { refresh.disabled = false; body.removeAttribute("aria-busy"); }
-    };
-    void read(); return true;
+    showStatusPanel(s.panel, () => s.channel.request("status", { quota: true })); return true;
   }
   return !!s.channel.command(command.kind, {});
 }
@@ -258,6 +248,7 @@ export function agentDraftChanged(text) {
 export function agentKey(event) {
   if (!active) return false;
   if (menu.key(event)) return true;
+  if (event.key === "Escape" && !active.panel.hidden) { active.panel.hidden = true; event.preventDefault(); return true; }
   if (event.ctrlKey && event.key.toLowerCase() === "c" && field.selectionStart === field.selectionEnd) {
     event.preventDefault(); stopAgent(active.id); return true;
   }

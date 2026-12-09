@@ -198,7 +198,7 @@ export function registerCollaborationRoutes(app:Express) {
     try {
       const task=owned(Number(req.body.task)),{operation,args}=req.body;
       const session=await ownedAgentSession(task);
-      if(operation==='status') {res.json(await session.status());return;}
+      if(operation==='status') {res.json(await session.status({quota:args?.quota===true}));return;}
       if(operation==='receipts') {
         if(!Array.isArray(args?.ids) || args.ids.length>32 || args.ids.some((id:unknown)=>typeof id!=='string' || !/^[\w-]{1,80}$/.test(id)))throw new Error('回执编号无效。');
         res.json(args.ids.map((id:string)=>session.receipt(id)));return;

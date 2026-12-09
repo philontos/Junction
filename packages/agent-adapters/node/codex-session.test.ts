@@ -10,11 +10,12 @@ async function fixture(t: any, cwdOverride?: string) {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "junction-codex-adapter-"));
   t.after(() => fs.rm(cwd, { recursive: true, force: true }));
   const calls: Array<{ method: string; params: any }> = [], sent: any[] = [], events: any[] = [];
-  let receive: (message: any) => void = () => {}, turns: any[] = [];
+  let receive: (message: any) => void = () => {}, turns: any[] = [], limits: any = {};
   const session = new CodexSession("owned", cwd, event => events.push(event), onReceive => {
     receive = onReceive;
     return { close() {}, send(message) { sent.push(message); }, async request(method, params: any) {
       calls.push({ method, params });
+      if (method === 'account/rateLimits/read') { if (limits instanceof Error) throw limits; return limits; }
       if (method === "thread/read") return { thread: { id: "owned", cwd: cwdOverride || cwd, status: { type: "idle" } } };
       if (method === "thread/resume") return { model: "a", reasoningEffort: "low", thread: { status: { type: "idle" } } };
       if (method === "thread/turns/list") return { data: turns };
@@ -27,8 +28,21 @@ async function fixture(t: any, cwdOverride?: string) {
     } };
   });
   t.after(() => session.close());
-  return { session, calls, sent, events, receive, setTurns(value: any[]) { turns = value; } };
+  return { session, calls, sent, events, receive, setTurns(value: any[]) { turns = value; }, setLimits(value: any) { limits = value; } };
 }
+test('quota reads are opt-in; failure leaves session status usable and never starts a turn', async t => {
+  const f = await fixture(t); await f.session.open();
+  await f.session.status();
+  assert.ok(!f.calls.some(c => c.method === 'account/rateLimits/read'));
+  f.setLimits({ rateLimits: { primary: { usedPercent: 20, windowDurationMins: 300 }, secondary: { usedPercent: 45, windowDurationMins: 10080 } } });
+  const status = await f.session.status({ quota: true });
+  assert.deepEqual(status.quota?.windows.map(w => w.usedPercent), [20, 45]);
+  assert.equal(f.calls.filter(c => c.method === 'account/rateLimits/read').length, 1);
+  f.setLimits(new Error('unsupported for this account'));
+  const failed = await f.session.status({ quota: true });
+  assert.equal(failed.model, 'a'); assert.equal(failed.quota?.state, 'error');
+  assert.ok(!f.calls.some(c => c.method.startsWith('turn/')));
+});
 test("joins the exact existing thread without configuration overrides, history preserves cursor", async t => {
   const f = await fixture(t); await f.session.open();
   assert.deepEqual(f.calls.find(c => c.method === "thread/resume")?.params, { threadId: "owned", excludeTurns: true });

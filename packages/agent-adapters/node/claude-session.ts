@@ -7,6 +7,7 @@ import { ClaudeContent } from './claude-content.js';
 import { claudeActivity } from './claude-activity.js';
 import { ClaudeHistory } from './claude-history.js';
 import { contextItem, eventMessage } from './content.js';
+import { claudeQuota, readQuota } from './quota.js';
 
 export type ClaudeSessionOptions = {
   threadId: string; cwd: string; binary: string; projection: string; resume?: boolean;
@@ -24,7 +25,7 @@ export class ClaudeSession implements AgentSession {
   capabilities = { history: true, send: true, interrupt: true, models: true, approvals: true, compact: false, fork: false, review: false };
   commands = [
     { name: 'model', description: '选择下一轮使用的模型', kind: 'model' },
-    { name: 'status', description: '查看会话和用量', kind: 'status' },
+    { name: 'status', description: '查看剩余额度和会话状态', kind: 'status' },
     { name: 'stop', description: '停止当前执行', kind: 'interrupt' },
     { name: 'help', description: '查看可用指令', kind: 'help' },
   ];
@@ -229,7 +230,14 @@ export class ClaudeSession implements AgentSession {
     await this.submit('compact:' + randomUUID(), '/compact', []);
   }
   async review() { throw Error('此 Agent 没有接入独立审查指令。'); }
-  async status() {
+  async status(options?: { quota?: boolean }) {
+    const quota = options?.quota ? await readQuota(async () => {
+      const read = this.q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+      if (!read) return { state: 'unavailable', windows: [] };
+      // Only the subscription windows are needed; do not scan private logs for
+      // the native /usage behavior analysis or send a prompt to the model.
+      return claudeQuota(await read.call(this.q, { skipBehaviors: true }));
+    }) : undefined;
     const normalize = (v: any) => {
       const input = Number(v.input_tokens || 0) + Number(v.cache_read_input_tokens || 0) + Number(v.cache_creation_input_tokens || 0);
       return { inputTokens: input, cachedInputTokens: v.cache_read_input_tokens, cacheWrittenInputTokens: v.cache_creation_input_tokens,
@@ -240,7 +248,7 @@ export class ClaudeSession implements AgentSession {
     for (const value of values) for (const [key, count] of Object.entries(value)) if (typeof count === 'number') total[key] = (total[key] || 0) + count;
     return { ...this.state, agent: 'Claude Code', cwd: this.options.cwd,
       usage: values.length ? { last: values.at(-1), total, modelContextWindow: this.contextWindow } : null,
-      nativeUsage: this.nativeUsage, usageScope: 'observed_messages', capabilities: this.capabilities };
+      nativeUsage: this.nativeUsage, usageScope: 'observed_messages', capabilities: this.capabilities, ...(quota ? { quota } : {}) };
   }
   private ask(id: string, interaction: AgentInteraction, signal: AbortSignal, parse: (answer: any) => any, decline: any) {
     if (this.answers.has(id)) return this.answers.get(id)!.promise;
