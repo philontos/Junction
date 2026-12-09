@@ -5,6 +5,7 @@ import { createTranscriptView } from './transcript-view.js';
 import {openRuntimeReference} from './runtime-references.js';
 import { statusContent } from './agent-status.js';
 import { createAgentActivity } from './agent-activity.js';
+import { createAgentMenu } from './agent-menu.js';
 import { openTaskSurface } from './terminal.js';
 import { state } from '../core/state.js';
 import {createCollaborationOutbox} from '../core/collaboration-outbox.js';
@@ -20,7 +21,7 @@ const call=(route,body,method='POST',options={})=>api(url+route,{...(body===unde
 // timeout only retries reads; accepted input must never be sent again here.
 const read=route=>call(route,undefined,'GET',{signal:AbortSignal.timeout(15000)});
 const sessions=new Map();
-let directory={rooms:[],devices:[]}, active=null, mount,picker,contextDraft,timer,onDirectory=()=>{},onSelection=()=>{};
+let directory={rooms:[],devices:[]}, active=null, mount,picker,modelMenu,contextDraft,timer,onDirectory=()=>{},onSelection=()=>{};
 export const collaborationAvailable=()=>!!document.querySelector('meta[name="switchyard-cloud-origin"]');
 const labels={codex:'Codex',claude:'Claude Code',kimi:'Kimi',pi:'Pi',shell:'Shell'};
 const deviceIdentity=p=>p?`${p.deviceName || directory.devices.find(d=>d.id===p.device)?.name || p.device.slice(0,8)} · ${labels[p.agent] || p.agent}`:'Agent';
@@ -315,6 +316,7 @@ function choose(s,p,mention=null) {
 }
 function chooseRecipient(s,mention=null) {
   if(readOnly(s))return;
+  modelMenu.hide();
   const reference=mention?.mode==='context',query=mention?.query || '';
   picker.replaceChildren();picker.hidden=false;
   picker.append(element('div','co-picker-title',reference?`引用 Context · ${s.target?'继续发给 '+identity(actorFor(s)):'请先从顶部选择接收方'}`:'选择接收方'));
@@ -328,6 +330,7 @@ function chooseRecipient(s,mention=null) {
 }
 function chooseCommand(query) {
   const s=active;
+  modelMenu.hide();
   picker.replaceChildren();picker.hidden=false;
   for(const [command,label]of [['/status','会话状态'],['/model','选择模型'],['/stop','停止当前接收方'],['/help','指令说明']])if(command.startsWith(query)) {
     picker.append(button(`${command} · ${label}`,()=>{
@@ -419,53 +422,52 @@ function manage(s) {
 async function showModels(s) {
   const actor=s.target,p=actorFor(s,actor);
   if(!p?.task)throw new Error('请先选择一个已启动的 Agent 会话。');
-  const d=dialog('选择模型'),note=element('p','hint','正在读取模型…'),choices=element('div');
-  note.setAttribute('role','status');d.box.append(note,choices);
-  let busy=false;
-  const disabled=value=>{for(const button of choices.querySelectorAll('button'))button.disabled=value;};
-  async function apply(model,effort) {
-    if(busy)return;busy=true;disabled(true);note.textContent='正在设置…';
+  const mode='models:'+crypto.randomUUID();
+  const isOpen=()=>active===s && s.target===actor && modelMenu.mode===mode;
+  const show=(title,options,choose,empty='')=>modelMenu.show(title,options,choose,mode,empty);
+  $('ti-field').focus({preventScroll:true});
+  async function apply(model,effort,retry) {
+    show('正在设置…',[],()=>{});
     const id=await command(s,'model',{model:model.id,effort},actor),deadline=Date.now()+30000;
     function settled() {
-      if(!d.box.isConnected)return;
+      if(!isOpen())return;
       const receipt=s.commands.get(id);
       if(receipt?.state==='pending' && Date.now()<deadline){setTimeout(settled,500);return;}
       if(receipt?.state==='delivered') {
-        toast(`下一轮使用：${model.name || model.id}${effort?' · '+effort:''}`);d.close();return;
+        toast(`下一轮使用：${model.name || model.id}${effort?' · '+effort:''}`);modelMenu.hide();return;
       }
-      note.textContent=receipt?.error || '设置结果暂未确认，可通过 /status 查看下一轮模型。';busy=false;disabled(false);
+      retry(receipt?.error || '设置结果暂未确认，可通过 /status 查看下一轮模型。');
     }
     settled();
   }
   async function load() {
-    note.textContent='正在读取模型…';choices.replaceChildren();
+    show('正在读取模型…',[],()=>{});
     try {
-      const page=await read('/actors/'+actor+'/history');if(!d.box.isConnected)return;
+      const page=await read('/actors/'+actor+'/history');if(!isOpen())return;
       const snapshot=page.snapshot,models=snapshot?.models || [];
       if(!models.length)throw new Error(snapshot?.modelsError || (snapshot?.modelsLoading?'正在获取模型列表，请稍后重新读取。':'此会话暂未提供可选模型。'));
-      const current=snapshot.state?.model,selected=snapshot.selection;
-      const guidance=`${current?'当前：'+current+(snapshot.state.effort?' · '+snapshot.state.effort:'')+'。':''}${selected?'下一轮：'+selected.model+(selected.effort?' · '+selected.effort:'')+'。':''}选择将在下一轮开始时生效。`;
-      function list() {
-        note.textContent=guidance;choices.replaceChildren();
-        for(const model of models) {
-          const option=button(model.name || model.id,()=>{
-            if(model.efforts?.length>1) {
-              note.textContent=`${model.name || model.id} · 选择推理强度，下一轮生效。`;choices.replaceChildren();
-              for(const effort of model.efforts)choices.append(button(effort,()=>apply(model,effort),'co-choice'));
-              choices.append(button('返回模型列表',list));
-            }else void apply(model,model.defaultEffort || null);
-          },'co-choice');
-          option.setAttribute('aria-pressed',String(model.id===(selected?.model || current)));choices.append(option);
-        }
+      const currentModel=snapshot.state?.model,selected=snapshot.selection;
+      const guidance=`${currentModel?'当前：'+currentModel+(snapshot.state.effort?' · '+snapshot.state.effort:'')+'。':''}${selected?'下一轮：'+selected.model+(selected.effort?' · '+selected.effort:'')+'。':''}选择将在下一轮开始时生效。`;
+      function list(error='') {
+        show(error || guidance,models.map(model=>({...model,label:model.name || model.id,
+          description:model.id===selected?.model?'下一轮使用':model.id===currentModel?'当前模型':''})),model=>{
+          function efforts(error='') {
+            show(error || `${model.name || model.id} · 推理强度，下一轮生效`,[
+              ...model.efforts.map(effort=>({label:effort,value:effort,description:effort===model.defaultEffort?'默认':''})),
+              {label:'返回模型列表',back:true},
+            ],option=>option.back?list():void apply(model,option.value,efforts));
+          }
+          if(model.efforts?.length>1)efforts();else void apply(model,model.defaultEffort || null,list);
+        });
       }
       list();
-    }catch(e){if(d.box.isConnected){note.textContent=e.message;choices.replaceChildren(button('重新读取',load));}}
+    }catch(e){if(isOpen())show('模型列表暂时不可用',[{label:'重新读取',description:e.message}],load);}
   }
   void load();
 }
 async function runSlashCommand(s,text) {
   if(readOnly(s))throw new Error('此任务为只读，暂不支持参与执行。');
-  picker.hidden=true;
+  picker.hidden=true;modelMenu.hide();
   if(text==='/help'){const d=dialog('指令');d.box.append(element('p','','开头 @ 选择接收方，正文 @ 引用其他实例的 Context；/status 查看状态；/model 选择模型；/stop 停止当前会话。'));return true;}
   if(text==='/stop'){await command(s,'interrupt');return true;}
   if(text==='/status'){const d=dialog('会话状态');d.box.append(statusContent(await readOperation(s,'status')));return true;}
@@ -474,7 +476,7 @@ async function runSlashCommand(s,text) {
 }
 async function submit(s,text,attachments=[]) {
   if(readOnly(s))throw new Error('此任务为只读，暂不支持参与执行。');
-  picker.hidden=true;
+  picker.hidden=true;modelMenu.hide();
   if(text.startsWith('/') && !attachments.length)return runSlashCommand(s,text.trim());
   if(!s.target){chooseRecipient(s);throw new Error('先 @ 选择一个 Agent。');}
   if(attachments.some(image=>!image || image.actor!==s.target))throw new Error('图片接收方已变更，请等待重新上传完成。');
@@ -506,15 +508,17 @@ export function initCollaboration(options={}) {
   document.addEventListener('click',event=>{for(const menu of document.querySelectorAll('.mh-task-menu[open]'))if(!menu.contains(event.target))menu.open=false;});
   document.addEventListener('keydown',event=>{if(event.key==='Escape')for(const menu of document.querySelectorAll('.mh-task-menu[open]')){menu.open=false;menu.querySelector('summary').focus();}});
   mount=element('div','co-mount');$('term').before(mount);picker=element('div','co-picker');picker.hidden=true;$('term-input').append(picker);
+  modelMenu=createAgentMenu($('term-input'),$('ti-field'));
   contextDraft=element('div','co-context-draft');contextDraft.hidden=true;$('ti-images').before(contextDraft);
   registerTaskSurface({
     owns:id=>typeof id==='string' && id.startsWith('space:'),
     show(id){const key=id.slice(6);if(!sessions.has(key))sessions.set(key,create(key));const s=active=sessions.get(key);s.root.hidden=false;document.body.classList.add('collaboration-open');s.view.show();paint(s);void refresh(s).then(()=>loadHistory(s));},
-    hide(){if(active){active.root.hidden=true;active.activity.pause();active=null;}picker.hidden=true;contextDraft.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
+    hide(){if(active){active.root.hidden=true;active.activity.pause();active=null;}picker.hidden=true;modelMenu.hide();contextDraft.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
     state:()=>({connected:!!active?.data,running:active?.historyConnected && active?.target===active?.viewing && active?.runtime?.status==='active',stopping:[...(active?.commands.values() || [])].some(c=>c.actor===active?.target && c.operation==='interrupt' && c.state==='pending'),error:active?.error}),
     upload:uploadImage,submit:(text,images)=>submit(active,text,images),stop:()=>command(active,'interrupt'),
-    draft(text){const before=text.slice(0,$('ti-field').selectionStart),mention=draftMention();if(mention)chooseRecipient(active,mention);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
+    draft(text){modelMenu.hide();const before=text.slice(0,$('ti-field').selectionStart),mention=draftMention();if(mention)chooseRecipient(active,mention);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
     key(event){
+      if(modelMenu.key(event))return true;
       if(picker.hidden)return false;
       if(event.key==='Escape'){picker.hidden=true;event.preventDefault();return true;}
       const options=[...picker.querySelectorAll('button:not(:disabled)')];
@@ -528,7 +532,10 @@ export function initCollaboration(options={}) {
       }return false;
     },
   });
-  document.addEventListener('pointerdown',e=>{if(!picker.contains(e.target) && e.target!==$('ti-field'))picker.hidden=true;});
+  document.addEventListener('pointerdown',e=>{
+    if(!picker.contains(e.target) && e.target!==$('ti-field'))picker.hidden=true;
+    if(modelMenu.visible && !modelMenu.contains(e.target) && e.target!==$('ti-field'))modelMenu.hide();
+  });
   void refreshDirectory().catch(()=>{});
   timer=setInterval(()=>{if(document.hidden)return;if(active){const s=active;void refresh(s);void loadHistory(s);void s.outbox.poll();void pollReceipts(s);void refreshDirectory().catch(()=>{});}else void refreshDirectory().catch(()=>{});},1500);
 }

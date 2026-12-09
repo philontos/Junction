@@ -23,7 +23,7 @@ export function createAgentMenu(host, field) {
     if (!options.length) node.append(element("div", "ag-menu-title", empty));
     node.hidden = false; field.setAttribute("aria-expanded", "true"); highlight();
   }
-  return { show, hide, get mode() { return mode; }, get visible() { return !node.hidden; },
+  return { show, hide, contains: target => node.contains(target), get mode() { return mode; }, get visible() { return !node.hidden; },
     key(event) {
       if (node.hidden) return false;
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); hide(); return true; }
