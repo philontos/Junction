@@ -57,9 +57,10 @@ export function createAgentFixture(tasks, latency, writes) {
             } else if (frame.operation === "models") {
               setTimeout(() => send({ type: "response", id: frame.id, result: { models, selection: s.selection } }), Math.max(0, connection.opened + modelsDelay - Date.now())).unref(); return;
             } else if (frame.operation === "status") {
-              statusRequests.push({ id, at: Date.now() });
+              statusRequests.push({ id, at: Date.now(), args: frame.args });
               if (failStatus) { failStatus = false; send({ type: 'response', id: frame.id, error: 'Fixture status unavailable' }); return; }
-              result = { ...s.state, agent: "Codex", cwd: "/fixture/task-" + id, nextModel: s.selection, usage: s.usage || null };
+              result = { ...s.state, agent: "Codex", cwd: "/fixture/task-" + id, nextModel: s.selection, usage: s.usage || null,
+                ...(frame.args?.quota && s.quota ? { quota: s.quota } : {}) };
             }
             else if (frame.operation === "detail") {
               const item = s.items.find(item => item.id === frame.args.id), text = item?.[frame.args.field] || "";
@@ -106,6 +107,7 @@ export function createAgentFixture(tasks, latency, writes) {
     interaction(id, interaction) { session(id).interactions.set(interaction.id, interaction); broadcast(id, { type: "interaction", interaction }); },
     active(id) { const s = session(id); s.state.status = "active"; s.state.turnId = "latest"; broadcast(id, { type: "state", state: s.state }); },
     usage(id, usage) { session(id).usage = usage; },
+    quota(id, quota) { session(id).quota = quota; },
     side(id) { return session(id).side?.key; },
     drop() { drop = true; },
   };

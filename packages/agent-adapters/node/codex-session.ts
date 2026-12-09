@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { CodexRpc } from "./codex-rpc.js";
 import { codexItem } from "./codex-items.js";
 import { initializeCodex } from "./codex-binding.js";
+import { codexQuota, readQuota } from './quota.js';
 import type { AgentEvent, AgentInteraction, AgentItem, AgentModel, AgentSession, AgentState } from "./session.js";
 import { historyPageSize } from "./session.js";
 
@@ -34,7 +35,7 @@ export class CodexSession implements AgentSession {
   readonly capabilities = { history: true, send: true, interrupt: true, models: true, approvals: true, compact: true, fork: true, review: true };
   readonly commands = [
     { name: "model", description: "选择下一轮的模型和推理强度", kind: "model" },
-    { name: "status", description: "查看会话、模型和运行状态", kind: "status" },
+    { name: "status", description: "查看剩余额度、模型和运行状态", kind: "status" },
     { name: "btw", description: "开启临时旁支对话，主任务继续运行", kind: "side" },
     { name: "compact", description: "压缩当前会话上下文", kind: "compact" },
     { name: "review", description: "审查工作区的未提交修改", kind: "review" },
@@ -145,11 +146,14 @@ export class CodexSession implements AgentSession {
     if (this.state.status === "active") throw new Error("请等待当前执行结束后再压缩上下文。");
     await this.rpc.request("thread/compact/start", { threadId: this.threadId });
   }
-  async status() {
-    const result = await this.rpc.request("thread/read", { threadId: this.threadId });
+  async status(options?: { quota?: boolean }) {
+    const [result, quota] = await Promise.all([
+      this.rpc.request("thread/read", { threadId: this.threadId }),
+      options?.quota ? readQuota(async () => codexQuota(await this.rpc.request('account/rateLimits/read'))) : undefined,
+    ]);
     return { agent: "Codex", threadId: this.threadId, cwd: result.thread.cwd, status: result.thread.status?.type,
       model: result.thread.model || this.state.model, effort: result.thread.reasoningEffort || this.state.effort,
-      usage: this.usage, historyMode: result.thread.historyMode };
+      usage: this.usage, historyMode: result.thread.historyMode, ...(quota ? { quota } : {}) };
   }
   async review() {
     if (this.state.status === "active") throw new Error("请等待当前执行结束后再开始审查。");

@@ -67,6 +67,14 @@ test("model choices are validated and persisted for this thread, without changin
   const saved = JSON.parse(await fs.readFile(path.join(f.directory, "tasks/1/agent-selection.json"), "utf8"));
   assert.equal(saved.threadId, "thread");
 });
+test('status forwards the explicit quota request without dropping the next model selection', async t => {
+  const f = await fixture(t), options: any[] = [];
+  f.adapter.status = async value => { options.push(value); return { quota: { state: 'unavailable', windows: [] } }; };
+  f.session.selection = { model: 'a', effort: 'high' };
+  const result = await f.session.status({ quota: true });
+  assert.deepEqual(options, [{ quota: true }]); assert.deepEqual(result.nextModel, f.session.selection);
+  assert.deepEqual((result as Record<string, unknown>).quota, { state: 'unavailable', windows: [] });
+});
 test("closed browser cancels queued sends; stop bypasses a waiting submission", async t => {
   const f = await fixture(t); let release!: () => void, alive = true;
   f.adapter.submit = async () => new Promise<void>(resolve => { release = resolve; });

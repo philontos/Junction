@@ -13,6 +13,25 @@ async function fixture(t: any) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'junction-claude-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true })); return root;
 }
+test('Claude quota reads use native usage without scanning transcripts or sending input', async t => {
+  const root = await fixture(t), calls: any[] = []; let end!: () => void, fail = false;
+  const native: any = { initializationResult: async () => ({}), supportedModels: async () => [], supportedCommands: async () => [],
+    async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(options: any) {
+      calls.push(options); if (fail) throw Error('usage unavailable');
+      return { rate_limits_available: true, rate_limits: { five_hour: { utilization: 30, resets_at: null } } };
+    },
+    async *[Symbol.asyncIterator]() { await new Promise<void>(resolve => { end = resolve; }); }, close() { end(); } };
+  const session = new ClaudeSession({ threadId: 'fixture', cwd: root, binary: '/fixture/claude', projection: path.join(root, 'history') }, () => {}, (() => native) as any);
+  await session.open(); t.after(() => session.close());
+  await session.status(); assert.equal(calls.length, 0, 'background status never queries account quotas');
+  const status = await session.status({ quota: true });
+  assert.deepEqual(calls, [{ skipBehaviors: true }]);
+  assert.equal(status.quota?.windows[0].usedPercent, 30); assert.equal(session.state.status, 'idle');
+  fail = true;
+  assert.equal((await session.status({ quota: true })).quota?.state, 'error');
+  delete native.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+  assert.equal((await session.status({ quota: true })).quota?.state, 'unavailable');
+});
 test('history pages immutable native IDs and only recovers incomplete derived tails', async t => {
   const root = await fixture(t), file = path.join(root,'projection'), store = new ClaudeHistory(file); await store.open();
   for (let i = 0; i < 80; i++) await store.put(codexItem({ id: String(i), type: 'agentMessage', text: '中文' + i }, 'turn'));
