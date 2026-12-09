@@ -197,6 +197,24 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
     const cursor=typeof req.query.cursor==='string'?req.query.cursor:'';
     return node(actor.device,owner,`/api/collaboration-runtime/history/${actor.task}${cursor?'?cursor='+encodeURIComponent(cursor):''}`);
   }));
+  handler.get('/actors/:id/connection',route(async(req,owner)=>{
+    const actor=store.actor(req.params.id);
+    if(!actor || actor.owner!==owner)throw new CloudError(404,'只能读取自己的原生会话。');
+    if(!actor.task)return {path:null};
+    // Older nodes already expose this exact native binding and the unified
+    // socket. Resolve it once per connection, without requiring a node restart
+    // or trusting a browser-supplied task/session pairing.
+    const tasks=await node(actor.device,owner,'/api/tasks',undefined,10000);
+    const task=Array.isArray(tasks)?tasks.find(t=>t.id===actor.task):null;
+    if(!task || task.agent!==actor.agent || task.interaction!=='junction-agent/1'
+      || !/^(tdsp|task)-([a-z0-9]+-)?\d+(-[a-z0-9-]+)?$/.test(task.session)
+      || ['archived','stopped','cleaned','creating','error'].includes(task.status))return {path:null};
+    if(!accounts.device(actor.device,owner))throw new CloudError(404,'执行设备已解绑。');
+    const query=new URLSearchParams({session:task.session,protocol:'junction-agent/1'});
+    // The existing gateway socket rechecks account, origin and device access,
+    // and the node rechecks the task binding. This is not a new access grant.
+    return {path:`/nodes/${actor.device}/pty?${query}`};
+  }));
   const attachmentProxy=async(req:Request,res:express.Response)=>{
     try {
       const actor=store.actor(req.params.id),owner=res.locals.owner;

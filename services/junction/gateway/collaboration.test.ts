@@ -8,6 +8,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { createGateway } from './gateway.js';
 import http from 'node:http';
+import net from 'node:net';
 import { startNodeTunnel } from '../../../apps/workbench/server/cloud/node.js';
 import { CollaborationStore } from './collaboration-store.js';
 import { installA2A,COLLABORATION_EXTENSION } from './collaboration-a2a.js';
@@ -210,10 +211,11 @@ test('real gateway enforces account, origin and device boundaries before opening
   assert.equal((await request('/rooms/'+room.id+'/actors',viewer,{device:device.device_id,agent:'codex'})).status,403);
   assert.equal((await request('/messages',viewer,{id:'viewer-send',room:room.id,target:actor.actor.id,text:'Run',contexts:[actor.actor.id]})).status,403);
   assert.equal((await request('/actors/'+actor.actor.id+'/history',viewer)).status,404);
+  assert.equal((await request('/actors/'+actor.actor.id+'/connection',viewer)).status,404);
   assert.equal((await request('/actors/'+actor.actor.id+'/operation',viewer,{operation:'interrupt'})).status,404);
   assert.equal(opens,0,'viewing membership never opens a device or starts preflight execution');
   assert.equal((await request('/rooms/'+room.id,bob)).status,200,'membership permits shared records');
-  for(const suffix of ['/history','/image?item=x&turn=t&index=0','/attachments/paste-00000000-0000-4000-8000-000000000000.png'])assert.equal((await request('/actors/'+actor.actor.id+suffix,bob)).status,404);
+  for(const suffix of ['/history','/connection','/image?item=x&turn=t&index=0','/attachments/paste-00000000-0000-4000-8000-000000000000.png'])assert.equal((await request('/actors/'+actor.actor.id+suffix,bob)).status,404);
   assert.equal((await request('/actors/'+actor.actor.id+'/operation',bob,{operation:'interrupt'})).status,404);
   assert.equal((await request('/rooms/'+room.id+'/actors',bob,{device:device.device_id,agent:'codex'})).status,404);
   assert.equal((await request('/rooms',alice,{environment:{device:device.device_id}},'https://foreign.example')).status,403);
@@ -227,6 +229,34 @@ test('real gateway enforces account, origin and device boundaries before opening
   assert.equal((await fetch(base+'/hub/collaboration',{headers:{Authorization:'Bearer '+actor.token}})).status,401,'actor credentials cannot impersonate an owner');
   gateway.store.revoke(device.device_id,'alice');
   assert.equal((await fetch(base+'/a2a/participants',{headers:{Authorization:'Bearer '+actor.token}})).status,401,'device revocation invalidates its actor credential');
+});
+test('stream descriptors resolve the owned native binding on existing nodes without executing anything',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'junction-collaboration-connection-'));
+  const gateway=createGateway({root:path.resolve('apps/workbench'),data:dir,origin:'http://localhost',junctionPort:1});
+  gateway.server.listen(0,'127.0.0.1');await once(gateway.server,'listening');
+  const file=path.join(dir,'fixture.token');fs.writeFileSync(file,'fixture');
+  const login=gateway.store.activate(gateway.store.activation('alice',file),'fixture-password-123');
+  const device=gateway.store.enroll(gateway.store.pair('alice'),'streamdevice','Mac');
+  const store=new CollaborationStore(gateway.store.db),room=store.create('alice','Stream','',{});
+  const actor=store.add('alice',room.id,device.device_id,'codex','',{}).actor;
+  store.db.prepare('UPDATE collaboration_actors SET task=42 WHERE id=?').run(actor.id);
+  let task:any={id:42,agent:'codex',session:'task-42-native',status:'running',interaction:'junction-agent/1'};
+  const calls:string[]=[],backend=http.createServer((req,res)=>{calls.push(req.method+' '+req.url);res.setHeader('content-type','application/json');res.end(JSON.stringify([task,{...task,id:99,session:'task-99-other'}]));});
+  backend.listen(0,'127.0.0.1');await once(backend,'listening');
+  gateway.broker.open=async()=>net.connect((backend.address() as any).port,'127.0.0.1');
+  t.after(()=>{gateway.close();backend.closeAllConnections();backend.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+(gateway.server.address() as any).port;
+  const read=()=>fetch(base+'/hub/collaboration/actors/'+actor.id+'/connection?task=99&session=task-99-other',
+    {headers:{Cookie:'sw_session='+login.token}}).then(r=>r.json()) as Promise<any>;
+  const connection=await read(),target=new URL(connection.path,base);
+  assert.equal(target.pathname,'/nodes/'+device.device_id+'/pty');assert.equal(target.searchParams.get('session'),'task-42-native');
+  assert.equal(target.searchParams.get('protocol'),'junction-agent/1');
+  task.status='stopped';assert.deepEqual(await read(),{path:null});
+  task.status='running';delete task.interaction;assert.deepEqual(await read(),{path:null});
+  task.interaction='junction-agent/1';task.agent='claude';assert.deepEqual(await read(),{path:null});
+  assert.ok(calls.every(call=>call==='GET /api/tasks'),'discovery never starts, resumes, or sends a model input');
+  gateway.store.revoke(device.device_id,'alice');
+  const count=calls.length;assert.ok((await read()).error);assert.equal(calls.length,count);
 });
 test('real relay Duplex carries catalog and approved delivery without socket-only APIs',async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'junction-collaboration-relay-'));

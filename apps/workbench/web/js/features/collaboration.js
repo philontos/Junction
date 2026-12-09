@@ -9,6 +9,7 @@ import { createAgentMenu } from './agent-menu.js';
 import { openTaskSurface } from './terminal.js';
 import { state } from '../core/state.js';
 import {createCollaborationOutbox} from '../core/collaboration-outbox.js';
+import {createCollaborationStream} from '../core/collaboration-stream.js';
 import {joinTask,inviteToTask} from './collaboration-invitations.js';
 import { registerTaskSurface, refreshTaskSurface, setTaskSurfaceScope } from './task-view.js';
 
@@ -27,6 +28,14 @@ const labels={codex:'Codex',claude:'Claude Code',kimi:'Kimi',pi:'Pi',shell:'Shel
 const deviceIdentity=p=>p?`${p.deviceName || directory.devices.find(d=>d.id===p.device)?.name || p.device.slice(0,8)} · ${labels[p.agent] || p.agent}`:'Agent';
 const identity=p=>p?`${p.name || p.description || '未命名实例'} · ${labels[p.agent] || p.agent}`:'Agent';
 const actorFor=(s,id=s.target)=>s.data?.participants.find(p=>p.id===id);
+const streamFor=(s,id=s.viewing)=>s.streams.get(id)?.stream;
+const liveState=(s,id=s.viewing)=>streamFor(s,id)?.started?streamFor(s,id).channel.state:null;
+function nativeRows(s,id=s.viewing) {
+  const live=liveState(s,id),fallback=s.native.get(id) || new Map();
+  if(!live)return [...fallback.values()];
+  if(live.loaded)return live.rows;
+  return [...new Map([...fallback,...live.rows.map(row=>[row.id,row])]).values()];
+}
 const readOnly=s=>(s.data?.room || directory.rooms.find(room=>room.id===s.id))?.access==='view';
 const stateLabel=state=>({'auth-required':'等待审批',ready:'等待送达',dispatching:'正在送达',delivered:'已送达',rejected:'已拒绝',unknown:'等待送达确认',failed:'发送失败',canceled:'已取消'}[state] || state);
 function error(message) { if(active){active.error=message;refreshTaskSurface();}else toast(message,'error'); }
@@ -75,7 +84,7 @@ function create(id) {
   const root=element('section','co-space'),header=element('div','co-header'),notice=element('div','co-notice'),forms=element('div','ag-forms'),viewport=element('div','read-session ag-scroll');
   const panel=element('div','ag-panel');panel.hidden=true;
   const s={id,root,header,notice,forms,viewport,panel,data:null,target:null,viewing:undefined,references:[],contexts:[],rows:new Map(),records:new Map(),native:new Map(),cursors:new Map(),loading:new Set(),commands:new Map(),formNodes:new Map(),error:''};
-  s.activity=createAgentActivity();s.historyConnected=true;
+  s.activity=createAgentActivity();s.historyConnected=true;s.streams=new Map();s.frame=null;
   s.deliveryNodes=new Set();
   s.historyErrors=new Map();s.loadingOlder=new Set();s.olderRequested=new Set();
   s.outbox=createCollaborationOutbox({
@@ -93,10 +102,13 @@ function create(id) {
     const actor=actorFor(s,s.viewing),node=renderAgentRow({id:actor?.task,target:{agent:identity(actor)},
       imageUrl:query=>nodePath(`${url}/actors/${actor.id}/image?${query}`),
       channel:{commands:s.commands,request:(op,args)=>readOperation(s,op,args,actor.id)},appendDraft:text=>{$('ti-field').value+=text;$('ti-field').dispatchEvent(new Event('input'));}},row);
+    if(row.kind==='assistant')node.querySelector('.rd-role').textContent=identity(actor);
     node.dataset.agent=actor?.agent;return node;
   },following=>{jump.hidden=following;},()=>{
     if(!s.viewing){if(!s.sharedCursor)return false;void refresh(s,true);return true;}
-    if(!s.cursors.get(s.viewing))return false;void loadHistory(s,true);return true;
+    const live=liveState(s);
+    if(live?!live.connected || !live.loaded || !live.cursor:!s.cursors.get(s.viewing))return false;
+    void loadHistory(s,true);return true;
   });
   return s;
 }
@@ -116,9 +128,38 @@ function deliveryRow(s,entry) {
 }
 function viewActor(s,id) {
   if(s.viewing===id)return;
+  streamFor(s)?.stop();
   s.activity.pause();s.historyConnected=true;s.panel.hidden=true;
   s.viewing=id;s.runtime=null;s.snapshot=null;s.error='';s.forms.replaceChildren();s.formNodes.clear();
   s.view.update([],true);s.view.latest();
+}
+function schedulePaint(s) {
+  if(active!==s || document.hidden || s.frame!==null)return;
+  s.frame=requestAnimationFrame(()=>{s.frame=null;paint(s);});
+}
+function ensureStream(s) {
+  const actor=actorFor(s,s.viewing);
+  if(active!==s || readOnly(s) || url!=='/hub/collaboration' || !actor?.task
+    || actor.owner!==directory.owner || !['codex','claude'].includes(actor.agent))return;
+  let entry=s.streams.get(actor.id);
+  if(entry && entry.task!==actor.task){entry.stream.stop();s.streams.delete(actor.id);entry=null;}
+  if(!entry){
+    const stream=createCollaborationStream({resolve:()=>read('/actors/'+actor.id+'/connection'),change:kind=>{
+      if(kind==='ready' && s.viewing===actor.id)s.error='';
+      if(s.viewing===actor.id)schedulePaint(s);
+    }});
+    entry={task:actor.task,stream};s.streams.set(actor.id,entry);
+  }
+  entry.stream.start();return entry.stream;
+}
+function paintInteractions(s,interactions,viewing=s.viewing) {
+  const live=new Set(interactions.map(i=>i.id));
+  for(const [id,form]of s.formNodes)if(!live.has(id)){form.node.remove();s.formNodes.delete(id);}
+  for(const interaction of interactions)if(!s.formNodes.has(interaction.id)) {
+    const form=interactionForm({channel:{commands:s.commands,command:(op,args)=>{const id=crypto.randomUUID();const entry={id,args,state:'pending',actor:viewing};s.commands.set(id,entry);void readOperation(s,op,{...args,commandId:id},viewing).then(r=>Object.assign(entry,r)).catch(e=>Object.assign(entry,{state:'unknown',error:e.message}));return id;}}},interaction);
+    s.formNodes.set(interaction.id,form);s.forms.append(form.node);
+  }
+  for(const form of s.formNodes.values())form.update();
 }
 function sharedRow(s,row) {
   const r=row.request,target=actorFor(s,r.target),source=r.source?actorFor(s,r.source):null;
@@ -166,22 +207,29 @@ function paintHeader(s) {
   }
   const actor=actorFor(s,s.viewing);
   const hasOutgoing=[...s.outbox.entries.values()].some(e=>e.request.target===s.viewing);
-  s.notice.textContent=s.error || (!s.data?'正在加载任务空间…':!s.data.participants.length?'任务空间已就绪。输入 @ 选择设备上的 Agent 后开始；不带 @ 会继续当前会话。':s.viewing?actor?.task || hasOutgoing?'':'发送第一条消息后开始工作。':'指令、交接与授权记录；返回对话可继续与当前 Agent 工作。');
+  s.notice.textContent=s.error || liveState(s)?.error || (!s.data?'正在加载任务空间…':!s.data.participants.length?'任务空间已就绪。输入 @ 选择设备上的 Agent 后开始；不带 @ 会继续当前会话。':s.viewing?actor?.task || hasOutgoing?'':'发送第一条消息后开始工作。':'指令、交接与授权记录；返回对话可继续与当前 Agent 工作。');
   s.notice.hidden=!s.notice.textContent;
 }
 
 function paint(s) {
   if(active!==s)return;
-  if(readOnly(s)){s.panel.hidden=true;commandMenu.hide();picker.hidden=true;}
+  if(readOnly(s)){streamFor(s)?.stop();s.panel.hidden=true;commandMenu.hide();picker.hidden=true;}
+  const live=liveState(s);
+  if(live){
+    s.runtime=live.runtime;s.historyConnected=live.connected;
+    s.snapshot={interactions:[...streamFor(s).channel.interactions.values()]};
+    paintInteractions(s,s.snapshot.interactions);
+  }
   s.root.setAttribute('aria-busy',String(!s.data && !s.error));
   document.body.classList.toggle('collaboration-readonly',readOnly(s));
   paintHeader(s);
   paintContextDraft(s);
   const historyKey=s.viewing || null;
-  s.view.history({loaded:s.viewing?s.cursors.has(s.viewing):s.sharedCursor!==undefined,
+  s.view.history(live?{loaded:live.loaded || s.cursors.has(s.viewing),hasMore:!!live.cursor,
+    loading:live.olderRequested || live.loadingOlder && !live.backgroundLoading,error:live.historyError}:{loaded:s.viewing?s.cursors.has(s.viewing):s.sharedCursor!==undefined,
     hasMore:!!(s.viewing?s.cursors.get(s.viewing):s.sharedCursor),
     loading:s.loadingOlder.has(historyKey) || s.olderRequested.has(historyKey),error:s.historyErrors.get(historyKey)});
-  const native=[...(s.native.get(s.viewing)?.values() || [])];
+  const native=nativeRows(s);
   const rows=s.viewing?s.outbox.rows(s.viewing,native.filter(hasAgentContent)):(s.data?.requests || []).map(r=>{
     const old=s.rows.get(r.id),version=JSON.stringify([r.state,r.error,r.snapshots,r.reply_to,r.reply_kind,r.result,r.read_at]);if(old?.version===version)return old;
     const row={id:r.id,shared:true,request:r,version};s.rows.set(r.id,row);return row;
@@ -232,11 +280,17 @@ async function pollReceipts(s) {
 }
 async function loadHistory(s,older=false) {
   const actor=actorFor(s,s.viewing);if(!actor || actor.owner!==directory.owner)return;
+  const stream=ensureStream(s);
+  if(stream?.started){
+    if(older && stream.channel.state.connected)void stream.channel.history(true);
+    return;
+  }
   if(s.loading.has(s.viewing)){if(older && !s.loadingOlder.has(s.viewing)){s.olderRequested.add(s.viewing);paint(s);}return;}
   const viewing=s.viewing;s.loading.add(viewing);
   if(older){s.loadingOlder.add(viewing);s.historyErrors.delete(viewing);paint(s);}
   try {
     const page=await read('/actors/'+actor.id+'/history'+(older?'?cursor='+encodeURIComponent(s.cursors.get(viewing)):''));
+    if(liveState(s,viewing)?.loaded)return; // A delayed poll must not replace newer streamed content/state.
     if(page.terminal?typeof page.text!=='string':!Array.isArray(page.items))throw new Error('对话记录响应不完整。');
     if(older && page.cursor && page.cursor===s.cursors.get(viewing))throw new Error('历史记录分页未推进，请重试。');
     let rows=s.native.get(viewing);if(!rows){rows=new Map();s.native.set(viewing,rows);}
@@ -248,23 +302,17 @@ async function loadHistory(s,older=false) {
       rows.set(item.id,{...item,title:item.kind==='assistant'?identity(actor):item.title,open:old?.open || item.open,_fingerprint:fingerprint,version:(old?.version || 0)+1});
     }
     if(older || !s.cursors.has(viewing))s.cursors.set(viewing,page.cursor);
-    if(s.viewing===viewing) {
+    if(s.viewing===viewing && !streamFor(s,viewing)?.started) {
       s.runtime=page.snapshot?.state;s.snapshot=page.snapshot;s.error='';s.historyConnected=true;
-      const live=new Set((page.snapshot?.interactions || []).map(i=>i.id));
-      for(const [id,form]of s.formNodes)if(!live.has(id)){form.node.remove();s.formNodes.delete(id);}
-      for(const interaction of page.snapshot?.interactions || [])if(!s.formNodes.has(interaction.id)) {
-        const form=interactionForm({channel:{commands:s.commands,command:(op,args)=>{const id=crypto.randomUUID();const entry={id,args,state:'pending',actor:viewing};s.commands.set(id,entry);void readOperation(s,op,{...args,commandId:id},viewing).then(r=>Object.assign(entry,r)).catch(e=>Object.assign(entry,{state:'unknown',error:e.message}));return id;}}},interaction);
-        s.formNodes.set(interaction.id,form);s.forms.append(form.node);
-      }
-      for(const form of s.formNodes.values())form.update();
+      paintInteractions(s,page.snapshot?.interactions || [],viewing);
       paint(s);
     }
-  }catch(e){if(older){s.historyErrors.set(viewing,e.message);return;}if(s.viewing===viewing){
+  }catch(e){if(streamFor(s,viewing)?.started)return;if(older){s.historyErrors.set(viewing,e.message);return;}if(s.viewing===viewing){
     // A history response can fail while the native Agent is healthy. Do not
     // keep presenting an old active state as evidence of a stuck task.
     let status;
     if(!older && actor.task)try{status=await readOperation(s,'status',{},viewing);}catch{}
-    if(s.viewing!==viewing)return;
+    if(s.viewing!==viewing || streamFor(s,viewing)?.started)return;
     if(status?.status)s.runtime=status;
     s.historyConnected=!!status?.status;
     const starting=[...s.outbox.entries.values()].some(entry=>entry.request.target===viewing && ['sending','ready','dispatching'].includes(entry.state));
@@ -488,7 +536,7 @@ async function submit(s,text,attachments=[]) {
   const images=attachments.map(image=>image.name);
   s.error='';viewActor(s,actorFor(s)?.owner===directory.owner?s.target:null);
   const request={id:crypto.randomUUID(),room:s.id,target:s.target,text,images,action:'execute',references:[...new Set(s.references)],contexts:s.contexts.slice()};
-  s.outbox.enqueue(request,[...(s.native.get(s.target)?.values() || [])],!actorFor(s)?.task || s.cursors.has(s.target));
+  s.outbox.enqueue(request,nativeRows(s,s.target),!actorFor(s)?.task || liveState(s,s.target)?.loaded || s.cursors.has(s.target));
   s.references=[];s.contexts=[];paint(s);s.view.latest();return true;
 }
 async function uploadImage(id,file,signal) {
@@ -517,7 +565,7 @@ export function initCollaboration(options={}) {
   registerTaskSurface({
     owns:id=>typeof id==='string' && id.startsWith('space:'),
     show(id){const key=id.slice(6);if(!sessions.has(key))sessions.set(key,create(key));const s=active=sessions.get(key);s.root.hidden=false;document.body.classList.add('collaboration-open');s.view.show();paint(s);void refresh(s).then(()=>loadHistory(s));},
-    hide(){if(active){active.root.hidden=true;active.panel.hidden=true;active.activity.pause();active=null;}picker.hidden=true;commandMenu.hide();contextDraft.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
+    hide(){if(active){streamFor(active)?.stop();active.root.hidden=true;active.panel.hidden=true;active.activity.pause();active=null;}picker.hidden=true;commandMenu.hide();contextDraft.hidden=true;document.body.classList.remove('collaboration-open','collaboration-readonly');},
     state:()=>({connected:!!active?.data,running:active?.historyConnected && active?.target===active?.viewing && active?.runtime?.status==='active',stopping:[...(active?.commands.values() || [])].some(c=>c.actor===active?.target && c.operation==='interrupt' && c.state==='pending'),error:active?.error}),
     upload:uploadImage,submit:(text,images)=>submit(active,text,images),stop:()=>command(active,'interrupt'),
     draft(text){commandMenu.hide();const before=text.slice(0,$('ti-field').selectionStart),mention=draftMention();if(mention)chooseRecipient(active,mention);else if(/^\/\w*$/.test(before))chooseCommand(before);else picker.hidden=true;},
@@ -544,5 +592,8 @@ export function initCollaboration(options={}) {
     if(commandMenu.visible && !commandMenu.contains(e.target) && e.target!==$('ti-field'))commandMenu.hide();
   });
   void refreshDirectory().catch(()=>{});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden && active){ensureStream(active)?.resume();schedulePaint(active);}});
+  window.addEventListener('pagehide',()=>{for(const s of sessions.values())for(const {stream} of s.streams.values())stream.stop();});
+  window.addEventListener('pageshow',()=>{if(active){ensureStream(active)?.resume();schedulePaint(active);}});
   timer=setInterval(()=>{if(document.hidden)return;if(active){const s=active;void refresh(s);void loadHistory(s);void s.outbox.poll();void pollReceipts(s);void refreshDirectory().catch(()=>{});}else void refreshDirectory().catch(()=>{});},1500);
 }
