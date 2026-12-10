@@ -11,6 +11,17 @@ Names are optional on creation, default to the first text message excerpt, and
 can be changed by the owner without rebinding or restarting the native session.
 New instances and Context references are currently scoped to the panel's device.
 
+Creating an instance may explicitly set `context_source` to an owned, started
+Agent in that panel and device. The source is persisted in the instance's
+environment; omission still creates a blank conversation. The first executing
+request captures a private fixed snapshot through the existing Context runtime
+and supplies reading instructions before the new work. Creation itself does not
+capture or execute. Queued follow-ups do not capture again after startup, while
+an explicitly referenced source in a later message can provide a newer snapshot.
+Starting-history provenance participates in permission checks, and retries retain
+the source without changing the caller's message. A failed capture must not start
+a blank session. This does not copy a native conversation or join its workspace.
+
 ## A2A boundary
 
 The gateway uses the official `@a2a-js/sdk` 1.3.0 implementation of A2A 1.0 JSON-RPC.

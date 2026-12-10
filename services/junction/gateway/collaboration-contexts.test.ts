@@ -23,6 +23,55 @@ test('named instances of the same tool are independent; retry and rename retain 
   assert.throws(()=>store.rename('alice',a.id,'x'.repeat(81)));
   assert.equal(store.actor(b.id)?.name,'数据');db.close();
 });
+test('starting Context is explicit, persisted and bound to one independent instance',()=>{
+  const {db,store,room,a,b}=fixture(),id=crypto.randomUUID(),environment={device:'mac',repo_id:1,context_source:a.id};
+  const child=store.add('alice',room.id,'mac','claude','',environment,id,'接续方案').actor;
+  assert.equal(child.task,null);assert.equal(JSON.parse(child.environment).context_source,a.id);
+  assert.deepEqual(store.workspace(id),{workspace:id,state:'approved'},'history does not join the source workspace');
+  assert.equal(store.add('alice',room.id,'mac','claude','',environment,id).actor.id,id);
+  assert.throws(()=>store.add('alice',room.id,'mac','claude','',{...environment,context_source:b.id},id),/起始 Context/);
+  const reopened=new CollaborationStore(db);
+  assert.equal(reopened.participants('alice',room.id).find(p=>p.id===id)?.environment.context_source,a.id);
+  assert.equal(reopened.actor(a.id)?.task,10);assert.equal(reopened.snapshot('alice',room.id).requests.length,0);
+  const invalid=(source:unknown,device='mac',agent='claude',extra={})=>()=>store.add('alice',room.id,device,agent,'',{context_source:source,...extra},crypto.randomUUID());
+  const unstarted=store.add('alice',room.id,'mac','codex','',{},crypto.randomUUID()).actor;
+  const shell=store.add('alice',room.id,'mac','shell','',{},crypto.randomUUID()).actor;
+  db.prepare('UPDATE collaboration_actors SET task=14 WHERE id=?').run(shell.id);
+  const otherRoom=store.create('alice','Other','',{device:'mac'});
+  const foreign=store.add('alice',otherRoom.id,'mac','codex','',{},crypto.randomUUID()).actor;
+  db.prepare('UPDATE collaboration_actors SET task=15 WHERE id=?').run(foreign.id);
+  for(const source of [null,42,'missing',unstarted.id,shell.id,foreign.id])assert.throws(invalid(source));
+  assert.throws(invalid(a.id,'pc'));assert.throws(invalid(a.id,'mac','shell'));
+  assert.throws(invalid(a.id,'mac','claude',{task_id:42}));
+  assert.throws(()=>store.add('alice',room.id,'mac','claude','',environment),/新建/);
+  db.close();
+});
+test('starting Context survives pending inputs and retries without changing the user message',()=>{
+  const {db,store,room,a,b}=fixture(),child=store.add('alice',room.id,'mac','claude','',{context_source:a.id},crypto.randomUUID()).actor;
+  const input={id:'start',room:room.id,target:child.id,text:'继续完成剩余工作',contexts:[b.id]};
+  const first=store.submit({owner:'alice'},input),second=store.submit({owner:'alice'},{...input,id:'queued',contexts:[]});
+  assert.equal(first.initial_context,a.id);assert.equal(second.initial_context,a.id);
+  assert.equal(first.contexts,JSON.stringify([b.id]));assert.equal(first.text,input.text);
+  assert.equal(store.submit({owner:'alice'},{...input,id:'material',action:'receive',contexts:[]}).initial_context,null);
+  store.db.prepare('UPDATE collaboration_actors SET task=42 WHERE id=?').run(child.id);
+  assert.equal(store.submit({owner:'alice'},input).initial_context,a.id,'the original request remains idempotent after startup');
+  assert.throws(()=>store.submit({owner:'alice'},{...input,contexts:[a.id]}),/已被/);
+  const later=store.submit({owner:'alice'},{...input,id:'later',contexts:[],initial_context:b.id});
+  assert.equal(later.initial_context,null,'later messages do not reload initial history or accept client-forged startup metadata');
+  store.snapshots(first.id,[{actor:a.id,revision_id:'frozen'}]);
+  assert.equal(JSON.parse(store.snapshot('alice',room.id).requests[0].snapshots)[0].revision_id,'frozen');
+  db.close();
+});
+test('starting history preserves foreign provenance even without explicit message references',()=>{
+  const {db,store,room,a}=fixture();db.prepare('INSERT INTO collaboration_members VALUES (?,?)').run(room.id,'bob');
+  const other=store.add('bob',room.id,'other','kimi','',{}).actor;
+  store.submit({owner:'bob',actor:other.id},{id:'incoming',room:room.id,target:a.id,action:'receive',text:'external material'});
+  store.decide('alice','incoming',true);store.claim('incoming');store.finish('incoming','delivered');
+  const child=store.add('alice',room.id,'mac','claude','',{context_source:a.id},crypto.randomUUID()).actor;
+  const request=store.submit({owner:'alice',actor:a.id},{id:'start-from-history',room:room.id,target:child.id,text:'continue'});
+  assert.equal(request.state,'auth-required');assert.deepEqual(JSON.parse(request.origins).sort(),['alice','bob']);
+  db.close();
+});
 test('multi-context references are explicit, same panel and device, immutable and independent of publication',()=>{
   const {db,store,room,create,a,b,c}=fixture();
   const input={id:'multi',room:room.id,target:c.id,text:'结合两份资料',contexts:[a.id,b.id]};

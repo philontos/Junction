@@ -336,14 +336,18 @@ function contextUnavailable(s,p,checkLimit=true) {
   if(p.device!==target.device)return '仅支持同一设备的 Context';
   if(!p.task)return '尚未开始对话';
   if(p.agent==='shell')return 'Shell 暂无可引用的 Context';
-  if(checkLimit && !s.contexts.includes(p.id) && s.contexts.length>=8)return '一次最多引用 8 个 Context';
+  if(checkLimit && new Set([...s.contexts,p.id,...(startingContext(s)?[startingContext(s)]:[])]).size>8)return '一次最多引用 8 个 Context（含起始 Context）';
   return '';
 }
+const startingContext=s=>{const target=actorFor(s);return !target?.task?target?.environment?.context_source:null;};
 function paintContextDraft(s) {
-  contextDraft.hidden=readOnly(s) || !s.contexts.length;
-  const key=JSON.stringify([s.id,s.contexts.map(id=>[id,identity(actorFor(s,id))])]);
+  const initial=startingContext(s),source=initial?actorFor(s,initial):null;
+  contextDraft.hidden=readOnly(s) || (!s.contexts.length && !initial);
+  const key=JSON.stringify([s.id,initial,source?.name,s.contexts.map(id=>[id,identity(actorFor(s,id))])]);
   if(contextDraft.dataset.key===key)return;
-  contextDraft.dataset.key=key;contextDraft.replaceChildren(element('span','co-context-label','引用 Context'));
+  contextDraft.dataset.key=key;contextDraft.replaceChildren();
+  if(initial)contextDraft.append(element('span','co-context-label co-starting-context',`起始 Context：${source?identity(source):initial} · 首次发送时固定历史`));
+  if(s.contexts.length)contextDraft.append(element('span','co-context-label','引用 Context'));
   for(const id of s.contexts) {
     const actor=actorFor(s,id),label=identity(actor),chip=button('',()=>{s.contexts=s.contexts.filter(value=>value!==id);s.references=s.references.filter(value=>value!==id);paint(s);},'co-context-chip');
     chip.dataset.agent=actor?.agent || '';chip.title=label;chip.setAttribute('aria-label','移除引用：'+label);
@@ -394,14 +398,29 @@ async function addActor(s,mention) {
   name.placeholder='实例名称（可选，默认取首条消息）';name.maxLength=80;name.setAttribute('aria-label','实例名称');
   description.placeholder='负责什么（可选）';description.maxLength=200;
   const device=s.data.room.environment.device,instance=crypto.randomUUID();
-  d.box.append(element('p','hint',directory.devices.find(d=>d.id===device)?.name || device),name,description,note,catalog);
+  const source=element('select'),sourceLabel=element('label','co-start-context'),sourceNote=element('p','hint','首次发送时保存来源的完整历史快照，供新 Agent 按需读取。支持跨工具，使用独立工作区。');
+  source.setAttribute('aria-label','起始 Context');source.disabled=true;
+  const blank=element('option','','不继承历史 · 新建空白对话');blank.value='';source.append(blank);
+  for(const p of s.data.participants.filter(p=>p.owner===directory.owner && p.device===device && p.task && p.agent!=='shell')) {
+    const option=element('option','',`${identity(p)} · #${p.task}`);option.value=p.id;source.append(option);
+  }
+  sourceLabel.append(element('span','','起始 Context（可选）'),source);
+  d.box.append(element('p','hint',directory.devices.find(d=>d.id===device)?.name || device),name,description,sourceLabel,sourceNote,note,catalog);
+  const syncTools=()=>{for(const b of catalog.querySelectorAll('button[data-tool]'))b.disabled=!!source.value && b.dataset.tool==='shell';};
+  source.onchange=syncTools;
   async function load(){catalog.replaceChildren(element('p','hint','正在读取设备…'));try {
     const data=await call('/devices/'+device+'/catalog');catalog.replaceChildren();
     if(data.options.collaboration_runtime===false){note.textContent='请先在设备管理中升级此设备。';catalog.append(button('重新检查',load));return;}
-    for(const item of [...new Map((data.options.agents || []).map(a=>[a.id,a])).values()])catalog.append(button(item.name,async()=>{
-      for(const b of catalog.querySelectorAll('button'))b.disabled=true;
-      try{const p=await call('/rooms/'+s.id+'/actors',{device,agent:item.id,description:description.value,name:name.value,instance});d.close();await refresh(s);choose(s,p,mention);}catch(e){note.textContent=e.message;for(const b of catalog.querySelectorAll('button'))b.disabled=false;}
-    },'co-choice'));
+    source.disabled=!data.options.collaboration_contexts;
+    if(source.disabled)sourceNote.textContent='此设备升级后可选择历史 Context；当前仍可新建空白对话。';
+    else if(source.options.length===1)sourceNote.textContent='同一任务空间中的其他 Agent 开始对话后，可在这里选择其历史。';
+    for(const item of [...new Map((data.options.agents || []).map(a=>[a.id,a])).values()]) {
+      const choice=button(item.name,async()=>{
+        for(const b of catalog.querySelectorAll('button'))b.disabled=true;source.disabled=true;
+        try{const p=await call('/rooms/'+s.id+'/actors',{device,agent:item.id,description:description.value,name:name.value,instance,...(source.value?{context_source:source.value}:{})});d.close();await refresh(s);choose(s,p,mention);}catch(e){note.textContent=e.message;source.disabled=!data.options.collaboration_contexts;for(const b of catalog.querySelectorAll('button'))b.disabled=false;syncTools();}
+      },'co-choice');choice.dataset.tool=item.id;catalog.append(choice);
+    }
+    syncTools();
     note.textContent='选择工具新建独立会话。历史实例在 @ 列表中继续；首条消息发送后才启动。';
   }catch(e){catalog.replaceChildren(button('重试',load));note.textContent=e.message;}}
   void load();
@@ -417,7 +436,7 @@ function chooseContexts(s) {
   d.box.append(note);
   const candidates=s.data.participants.filter(p=>!contextUnavailable(s,p,false));
   for(const p of candidates){const row=element('label','co-context-choice'),check=element('input');check.type='checkbox';check.checked=selected.has(p.id);check.value=p.id;
-    check.onchange=()=>{if(check.checked && selected.size>=8){check.checked=false;note.textContent='一次最多引用 8 个 Context。';return;}check.checked?selected.add(p.id):selected.delete(p.id);};
+    check.onchange=()=>{if(check.checked && new Set([...selected,p.id,...(startingContext(s)?[startingContext(s)]:[])]).size>8){check.checked=false;note.textContent='一次最多引用 8 个 Context（含起始 Context）。';return;}check.checked?selected.add(p.id):selected.delete(p.id);};
     const copy=element('span');copy.append(element('strong','',identity(p)),element('small','muted',`${deviceIdentity(p)} · #${p.task}`));row.append(check,copy);d.box.append(row);
   }
   if(!candidates.length)d.box.append(element('p','hint','其他实例开始对话后，会出现在这里，无需先发布。'));
@@ -438,6 +457,7 @@ function manage(s) {
   const description=element('p','co-principles',s.data.room.description || '未设置任务原则');d.box.append(description);
   for(const p of s.data.participants) {
     const row=element('div','co-policy');row.append(element('strong','',identity(p)),element('span','muted',deviceIdentity(p)+(p.description?' · '+p.description:'')));
+    if(p.environment?.context_source)row.append(element('span','hint',`起始 Context：${identity(actorFor(s,p.environment.context_source))}`));
     if(!readOnly(s) && p.owner===directory.owner) {
       row.append(button('重命名',()=>{d.close();renameInstance(s,p);}));
       const workspace=p.workspace || {workspace:p.id,state:'approved'},primary=actorFor(s,workspace.workspace);

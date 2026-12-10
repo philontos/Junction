@@ -121,7 +121,7 @@ try {
   await wait("[...document.querySelectorAll('.co-dialog .co-choice')].some(b=>b.textContent==='Codex')");
   assert.deepEqual(await cdp.evaluate("[...document.querySelectorAll('.co-dialog .co-choice')].map(b=>b.textContent)"),tools.map(t=>t.name));
   assert.equal(taskReads,0,'tool choices never enumerate the 80 existing task contexts');
-  assert.equal(await cdp.evaluate("document.querySelector('.co-dialog select')"),null,'new instances stay on the current task device');
+  assert.deepEqual(await cdp.evaluate("[...document.querySelectorAll('.co-dialog select')].map(s=>s.getAttribute('aria-label'))"),['起始 Context'],'creation only selects history; the task device stays fixed');
   await cdp.evaluate("document.querySelector('.co-dialog input[aria-label=实例名称]').value='方案';true");
   await cdp.evaluate("[...document.querySelectorAll('.co-dialog .co-choice')].find(b=>b.textContent==='Codex').click();true");
   await wait("document.querySelector('.co-recipient').textContent.includes('Codex')");
