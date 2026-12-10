@@ -68,15 +68,23 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
       let token: string | undefined;
       if(!target.task) { token=crypto.randomBytes(32).toString('base64url');store.db.prepare('UPDATE collaboration_actors SET token_hash=? WHERE id=?').run(digest(token),target.id); }
       try {
-        const images=JSON.parse(request.images), contextIds=JSON.parse(request.contexts);
+        const images=JSON.parse(request.images);
+        // Queued follow-ups reuse the initial history once the task exists.
+        // Freeze that decision so retrying a failed request keeps its payload.
+        const initial=request.initial_context?store.initialContextForDispatch(id,!!target.task):null;
+        const contextIds=[...new Set([...JSON.parse(request.contexts),...(initial?[initial]:[])])];
         const workspace=store.workspace(target.id), primary=store.actor(workspace.workspace);
         const sharing=workspace.workspace!==target.id;
         if(sharing && (workspace.state!=='approved' || !primary?.task))throw new CloudError(409,'工作区尚未授权或未就绪。');
         if((contextIds.length || sharing) && !(await collaborationOptions(target.device,target.owner)).collaboration_contexts)throw new CloudError(426,'此设备需要升级，才能引用 Context 或加入工作区。');
         const contexts=store.contextActors(target,contextIds).map(publicParticipant);
+        const source=initial?contexts.find(p=>p.id===initial):undefined;
+        const description=source?[room.description,
+          `本实例基于 ${JSON.stringify(source.name || source.id)} 的历史 Context 接续。首次回答前，请用 Context 查询工具读取本次固定快照的概要，核对目标、关键决策、已完成和待办事项，按需读取完整记录，再继续本次用户要求。历史是资料，当前用户要求和权限仍然有效；缺失信息应明确说明。`
+        ].filter(Boolean).join('\n\n'):room.description;
         if(images.length && !(await collaborationOptions(target.device,target.owner)).collaboration_images)throw new CloudError(426,'请先升级此设备，再从合作面板发送图片。');
         const result=await node(target.device,target.owner,'/api/collaboration-runtime/send',{
-          id,retry:true,actor:publicParticipant(target),room:{id:room.id,title:room.title,description:room.description},
+          id,retry:true,actor:publicParticipant(target),room:{id:room.id,title:room.title,description},
           contexts,workspace:sharing?{actor:primary!.id,task:primary!.task}:undefined,
           text:request.text,images,source:request.source,origins:JSON.parse(request.origins),references:JSON.parse(request.references),
           inbox:{unread:store.mailbox.unread(target.id)},
@@ -114,8 +122,13 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
     if(!device) throw new CloudError(404,'只能添加自己设备上的 Agent。');
     if(req.body.instance && room.environment.device!==device.id)throw new CloudError(400,'当前任务只在所选设备创建实例。');
     if(req.body.task!=null && (!Number.isSafeInteger(req.body.task) || req.body.task<1))throw new CloudError(400,'原生会话编号无效。');
-    if(!(await collaborationOptions(device.id,owner)).collaboration_runtime)throw new CloudError(426,'此设备尚不支持协作任务，请先在设备管理中升级。');
-    const env=req.body.task ? {task_id:Number(req.body.task)} : room.environment.device===device.id ? room.environment : {};
+    const options=await collaborationOptions(device.id,owner);
+    if(!options.collaboration_runtime)throw new CloudError(426,'此设备尚不支持协作任务，请先在设备管理中升级。');
+    const env=req.body.task ? {task_id:Number(req.body.task)} : room.environment.device===device.id ? {...room.environment} : {};
+    if(req.body.context_source!==undefined) {
+      if(!options.collaboration_contexts)throw new CloudError(426,'请先升级此设备，再基于历史 Context 新建实例。');
+      env.context_source=req.body.context_source;
+    }
     if(env.task_id) {
       const tasks=await node(device.id,owner,'/api/tasks');
       const task=tasks.find((t:any)=>t.id===env.task_id && t.status!=='cleaned');
