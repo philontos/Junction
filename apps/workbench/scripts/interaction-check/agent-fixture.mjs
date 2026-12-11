@@ -97,7 +97,7 @@ export function createAgentFixture(tasks, latency, writes) {
         }, latency / 2); timer.unref();
       });
     },
-    item(id, item) { session(id).items.push(item); broadcast(id, { type: "item", item: preview(item) }); },
+    item(id, item, silent = false) { session(id).items.push(item); if (!silent) broadcast(id, { type: "item", item: preview(item) }); },
     delta(id, itemId, text, field = "text") {
       const item = session(id).items.find(item => item.id === itemId);
       if (!item) throw new Error("unknown fixture item: " + itemId);

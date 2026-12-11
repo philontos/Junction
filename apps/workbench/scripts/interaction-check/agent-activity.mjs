@@ -51,6 +51,13 @@ try {
   await wait(`!${activity}`, 15000);
   await wait(`document.querySelector('[data-item=recovered]')`);
   assert.equal(test.writes.length, 0, 'probing a quiet session never repeats input');
+  state('responding'); await wait(`${activity}?.dataset.phase === 'responding'`);
+  test.agent.item(48, { id: 'missed-completion', turnId: 'latest', kind: 'assistant', nativeType: 'assistant', text: '收到完成状态后自动补回最终回复。' }, true);
+  const connections = test.agent.connections.length;
+  test.agent.state(48, { status: 'idle', turnId: null, activity: null });
+  await wait(`document.querySelector('[data-item=missed-completion]')`, 4000);
+  assert.equal(test.agent.connections.length, connections, 'completion reads use the existing connection');
+  assert.equal(test.writes.length, 0);
   state('thinking', { estimatedThinkingTokens: 2400 }); await wait(`${activity}?.dataset.phase === 'thinking'`);
   test.agent.disconnect(48); await wait(`${activity}?.dataset.phase === 'reconnecting'`);
   await wait(`${activity}?.dataset.phase === 'thinking'`);
@@ -67,6 +74,6 @@ try {
   await wait(`document.querySelector('.ag-session:not([hidden]) .ag-notice:not([hidden])')?.textContent.includes('Agent 已结束')`);
   assert.equal(await cdp.evaluate(activity), null, 'an ended process is not a reconnecting network');
   assert.deepEqual(browser.errors, []);
-  console.log(JSON.stringify({ empty_reasoning: true, reported_usage: true, quiet_probe: true, no_resubmit: true, missed_idle: true, reconnect: true, mobile: true, reduced_motion: true }));
+  console.log(JSON.stringify({ empty_reasoning: true, reported_usage: true, quiet_probe: true, no_resubmit: true, missed_idle: true, missed_final: true, reconnect: true, mobile: true, reduced_motion: true }));
 } catch (error) { await shot('agent-activity-failure'); console.log(browser.errors); throw error; }
 finally { await browser.close(); await test.close(); }
