@@ -54,12 +54,7 @@ function create(id, target, parent = null, sideId = null) {
     hooks.receipt?.(s.id, receipt);
     if (!parent && receipt.operation === "side" && receipt.state === "delivered" && receipt.result?.sideId) openSide(s, receipt.result.sideId, receipt.id);
   } });
-  s.activity = createAgentActivity(async () => {
-    const previous = s.channel.state.runtime;
-    await s.channel.request("status");
-    if (previous?.status === "active" && s.channel.state.runtime?.status === "idle")
-      await s.channel.history(false, { background: true });
-  });
+  s.activity = createAgentActivity(() => s.channel.request("status"));
   s.view = createTranscriptView(viewport, row => row === s.activity.row ? s.activity.node : renderAgentRow(s, row), following => { jump.hidden = following; }, () => {
     const state = s.channel.state;
     if (!s.shown || !state.loaded || !state.cursor) return false;

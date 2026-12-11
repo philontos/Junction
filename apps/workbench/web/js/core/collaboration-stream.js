@@ -28,11 +28,11 @@ export function createCollaborationStream({resolve,change=()=>{},socket=url=>new
   }
   async function probe() {
     if(!enabled || !channel.state.connected || probing || !visible() || Date.now()-lastEvent<10000)return;
-    probing=true;const generation=epoch,previous=channel.state.runtime?.status;
+    probing=true;const generation=epoch;
     try {
       await channel.request('status');
       if(generation!==epoch)return;
-      if(!channel.state.loaded || channel.state.error || previous==='active' && channel.state.runtime?.status==='idle')
+      if(!channel.state.loaded || channel.state.error)
         await channel.history(false,{background:true});
     }catch{if(generation===epoch)reconnect();}
     finally{if(generation===epoch)probing=false;}

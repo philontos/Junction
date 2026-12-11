@@ -99,7 +99,21 @@ try {
   assert.equal(inputs.length,2);assert.equal(test.writes.length,0,'no native command was sent through the observing socket');
   const ids=await cdp.evaluate(`[...${root}.querySelectorAll('[data-item]')].map(n=>n.dataset.item)`);
   assert.equal(new Set(ids).size,ids.length);
+  // The native history has the final answer, but its live item event is lost.
+  // An idle frame still arrives: this used to stop the spinner permanently
+  // without ever requesting that answer until the entire page was reloaded.
+  const completionReads=test.agent.historyRequests.length,connections=test.agent.connections.length,completionHttpReads=httpHistoryReads;
+  test.agent.item(task.id,{id:'missed-final',kind:'assistant',turnId:'latest',text:'任务已完成，这是此前只能刷新才看到的最终回复。'},true);
   test.agent.state(task.id,{status:'idle'});await wait(`${root}.querySelector('.ag-activity')===null`);
+  await wait(`${root}.querySelector('[data-item="missed-final"]')?.textContent.includes('最终回复')`,3000);
+  await wait(`(()=>{const s=${root}.querySelector('.ag-scroll'),n=s.querySelector('[data-item="missed-final"]');if(!n)return false;const a=s.getBoundingClientRect(),b=n.getBoundingClientRect();return b.bottom<=a.bottom+1 && b.bottom>a.top && s.scrollHeight-s.scrollTop-s.clientHeight<=1;})()`);
+  await delay(1500);
+  assert.deepEqual(test.agent.historyRequests.slice(completionReads).map(r=>r.limit),[12,12],'completion checks only a bounded recent tail');
+  assert.equal(test.agent.connections.length,connections,'the final reply is recovered on the existing socket');
+  assert.equal(httpHistoryReads,completionHttpReads,'recovery does not reload the page or restart HTTP polling');
+  assert.equal(inputs.length,2);assert.equal(test.writes.length,0);
   assert.equal(await cdp.evaluate("document.getElementById('ti-send').textContent.trim()"),'发送');
-  console.log(JSON.stringify({passed:true,firstDeltaMs,httpHistoryReads,inputs:inputs.length,nativeCommands:test.writes.length,widths:[390,1440]}));
+  const finalShot=await cdp.send('Page.captureScreenshot',{format:'png'});
+  await fs.writeFile('.local/interaction-check/collaboration-final-recovery.png',Buffer.from(finalShot.data,'base64'));
+  console.log(JSON.stringify({passed:true,firstDeltaMs,httpHistoryReads,inputs:inputs.length,nativeCommands:test.writes.length,missedFinalRecovered:true,widths:[390,1440]}));
 }finally{releaseHistory();await browser.close();await test.close();node.closeAllConnections();await new Promise(resolve=>node.close(resolve));db.close();}

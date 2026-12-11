@@ -6,10 +6,36 @@ const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.
 const messageOperation = operation => operation === "submit" || operation === "side";
 export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid = uid } = {}) {
   let write = null, generation = 0, sequence = 0, runtimeVersion = 0, timer = null;
+  let tailTimer = null, tailRequested = false, tailVersion = 0, tailAttempt = 0;
   const requests = new Map(), commands = new Map(), items = new Map(), interactions = new Map(), checks = new Map();
   const state = { connected: false, error: "", rows: [], models: [], modelsLoading: false, modelsError: "", commands: [], selection: null, runtime: null,
     cursor: null, loading: false, loaded: false, recentPending: false, backgroundLoading: false, loadingOlder: false, olderRequested: false, historyError: "" };
   const notify = kind => change(state, kind);
+  function clearTail() {
+    clearTimeout(tailTimer); tailTimer = null; tailRequested = false; tailAttempt = 0; tailVersion++;
+  }
+  function scheduleTail(delay = 150) {
+    if (!tailRequested || !state.connected || state.loading || tailTimer !== null) return;
+    tailTimer = setTimeout(async () => {
+      tailTimer = null;
+      if (!tailRequested || !state.connected || state.loading) return;
+      const epoch = generation, version = tailVersion, attempt = ++tailAttempt;
+      tailRequested = false;
+      const synced = await history(false, { limit: 12, background: true });
+      if (epoch !== generation || version !== tailVersion) return;
+      // Completion and history persistence can arrive separately. Confirm once
+      // after a short delay; failures get one more try, never an idle poll loop.
+      if (attempt < 2 || !synced && attempt < 3) { tailRequested = true; scheduleTail(1000); }
+      else if (!synced) { state.error ||= "末尾内容暂未同步，请重试。"; notify("error"); }
+    }, delay);
+  }
+  function runtime(next) {
+    const previous = state.runtime;
+    state.runtime = next; runtimeVersion++;
+    if (previous?.threadId === next.threadId && previous?.status === "active" && next.status === "idle") {
+      tailVersion++; tailAttempt = 0; tailRequested = true; scheduleTail();
+    }
+  }
   const send = frame => { if (!write) throw new Error("连接已断开，操作未发送。"); write(JSON.stringify(frame)); };
   const queryReceipts = ids => { for (let i = 0; i < ids.length; i += 64) send({ type: "status", ids: ids.slice(i, i + 64) }); };
   function checkReceipt(id) {
@@ -123,6 +149,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       // manufacture a cursor, and do not drain an entire transcript in idle time.
       if (initial) state.recentPending = !!page.cursor && collected.length <= 12;
       notify(older ? "prepend" : "history");
+      return true;
     } catch (error) { if (epoch === generation) {
       if (older) state.historyError = error.message;
       else if (!background) state.error = error.message;
@@ -131,13 +158,14 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     finally { if (epoch === generation) {
       state.loading = false; state.loadingOlder = false; state.backgroundLoading = false; notify("loading");
       if (state.olderRequested) { state.olderRequested = false; void history(true); }
+      scheduleTail();
     } }
   }
   function receive(raw) {
     let frame;
     try { frame = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { state.error = "此节点尚未支持统一会话，请升级节点。"; notify("error"); return; }
     if (frame.type === "ready") {
-      if (state.runtime && state.runtime.threadId !== frame.state.threadId) { items.clear(); state.rows = []; state.cursor = null; state.loaded = false; }
+      if (state.runtime && state.runtime.threadId !== frame.state.threadId) { clearTail(); items.clear(); state.rows = []; state.cursor = null; state.loaded = false; }
       state.connected = true; state.error = ""; state.runtime = frame.state; runtimeVersion++;
       state.models = frame.models; state.modelsLoading = !!frame.modelsLoading; state.modelsError = frame.modelsError || "";
       state.commands = frame.commands; state.capabilities = frame.capabilities || {}; state.selection = frame.selection;
@@ -155,7 +183,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       if (!frame.error && pending.operation === "status" && pending.runtimeVersion === runtimeVersion
         && result?.threadId === state.runtime?.threadId && result?.status) {
         const { threadId, model, effort, status, turnId, activity } = result;
-        state.runtime = { threadId, model, effort, status, turnId, activity }; runtimeVersion++; notify("state");
+        runtime({ threadId, model, effort, status, turnId, activity }); notify("state");
       }
       frame.error ? pending.reject(new Error(frame.error)) : pending.resolve(frame.result);
     } else if (frame.type === "receipt") {
@@ -172,7 +200,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
       const item = items.get(frame.id); item[frame.field] = (item[frame.field] || "") + frame.text;
       item.context = updateContextFields(item.context, item.text, item.detail || "");
       item[frame.field + "Length"] = frame.length; item.sequence = ++sequence; item.version++; notify("content");
-    } else if (frame.type === "state") { state.runtime = frame.state; runtimeVersion++; notify("state"); }
+    } else if (frame.type === "state") { runtime(frame.state); notify("state"); }
     else if (frame.type === "selection") {
       state.selection = frame.selection; state.models = frame.models; state.modelsLoading = !!frame.modelsLoading; state.modelsError = frame.modelsError || ""; notify("selection");
     }
@@ -215,6 +243,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     finally { value.retrying = false; receipt(value); notify("receipt"); }
   }
   function close() {
+    clearTail();
     generation++; write = null; state.connected = false; state.loading = false; state.loadingOlder = false; state.olderRequested = false; state.backgroundLoading = false; clearTimeout(timer);
     for (const pending of requests.values()) { clearTimeout(pending.timeout); pending.reject(new Error("连接已断开。")); }
     requests.clear();

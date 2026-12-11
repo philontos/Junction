@@ -246,3 +246,115 @@ test('status probes time out without changing delivery state or resending input'
   assert.equal(f.writes.filter(write => write.type === 'command').length, 0);
   assert.equal(f.channel.state.error, '');
 });
+
+async function completedTurnFixture(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(t);
+  f.ready(); f.reply({ items: [item('known')], cursor: 'older' }); await turn();
+  const runtime = status => f.channel.receive({ type: 'state', state: { threadId: 'one', status, turnId: status === 'active' ? 'turn' : null } });
+  runtime('active');
+  return { ...f, runtime, advance: async ms => { t.mock.timers.tick(ms); await turn(); },
+    reads: () => f.writes.filter(w => w.operation === 'history') };
+}
+
+test('completion reconciles a missing final reply without reconnecting or replaying input', async t => {
+  const f = await completedTurnFixture(t);
+  f.runtime('idle'); await f.advance(200);
+  assert.equal(f.reads().length, 2, 'an idle notification must reconcile content, not just hide the spinner');
+  assert.deepEqual(f.reads().at(-1).args, { cursor: null, limit: 12 }, 'only the recent tail is requested');
+  f.reply({ items: [item('known'), item('final', '原生历史中已经完成的回复')], cursor: 'older' }); await turn();
+  assert.equal(f.channel.state.rows.at(-1).text, '原生历史中已经完成的回复');
+  assert.equal(f.channel.state.cursor, 'older', 'recent reconciliation preserves the reader’s older-history cursor');
+  await f.advance(1000);
+  f.reply({ items: [item('known'), item('final', '原生历史中已经完成的回复')], cursor: 'older' }); await turn();
+  for (let i = 0; i < 3; i++) f.runtime('idle');
+  await f.advance(30000);
+  assert.equal(f.reads().length, 3, 'idle status notifications do not create a full-history polling loop');
+  assert.equal(f.writes.some(w => w.type === 'command'), false);
+});
+
+test('completion during an older-history read queues the tail instead of dropping it', async t => {
+  const f = await completedTurnFixture(t);
+  const older = f.channel.history(true);
+  f.runtime('idle'); await f.advance(200);
+  assert.equal(f.reads().length, 2, 'one history request at a time');
+  f.reply({ items: [item('earlier')], cursor: null }); await older;
+  await f.advance(200);
+  assert.equal(f.reads().length, 3, 'completion is remembered while pagination is in flight');
+  f.reply({ items: [item('known'), item('final')], cursor: 'older' }); await turn();
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ['earlier', 'known', 'final']);
+  assert.equal(f.channel.state.cursor, null);
+});
+
+test('a completion state can precede the final history index update', async t => {
+  const f = await completedTurnFixture(t);
+  f.runtime('idle'); await f.advance(200);
+  f.reply({ items: [item('known')], cursor: 'older' }); await turn();
+  await f.advance(1000);
+  assert.equal(f.reads().length, 3, 'one bounded follow-up covers delayed native history persistence');
+  f.reply({ items: [item('known'), item('final')], cursor: 'older' }); await turn();
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ['known', 'final']);
+  await f.advance(30000); assert.equal(f.reads().length, 3);
+});
+
+test('status-probe completion uses the same bounded reconciliation as streamed completion', async t => {
+  const f = await completedTurnFixture(t);
+  const status = f.channel.request('status');
+  f.reply({ threadId: 'one', status: 'idle', turnId: null }); await status;
+  await f.advance(200);
+  assert.equal(f.reads().length, 2);
+  f.reply({ items: [item('known'), item('final')], cursor: 'older' }); await turn();
+  assert.equal(f.channel.state.rows.at(-1).id, 'final');
+});
+
+test('a failed tail read retries without losing content or submitting another prompt', async t => {
+  const f = await completedTurnFixture(t);
+  f.runtime('idle'); await f.advance(200);
+  f.channel.receive({ type: 'response', id: f.reads().at(-1).id, error: 'temporary history failure' }); await turn();
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ['known']);
+  assert.equal(f.channel.state.error, '');
+  await f.advance(1000);
+  f.reply({ items: [item('known'), item('final')], cursor: 'older' }); await turn();
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ['known', 'final']);
+  await f.advance(30000); assert.equal(f.reads().length, 3);
+  assert.equal(f.writes.some(w => w.type === 'command'), false);
+});
+
+test('persistent tail failures stop retrying and expose the missing synchronization', async t => {
+  const f = await completedTurnFixture(t);
+  f.runtime('idle');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await f.advance(attempt ? 1000 : 200);
+    f.channel.receive({ type: 'response', id: f.reads().at(-1).id, error: 'unavailable' }); await turn();
+  }
+  assert.match(f.channel.state.error, /末尾内容暂未同步/);
+  await f.advance(30000); assert.equal(f.reads().length, 4);
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ['known']);
+});
+
+test('late completion history preserves new-turn deltas, input order and running state', async t => {
+  const f = await completedTurnFixture(t);
+  f.channel.receive({ type: 'item', item: item('answer', 'partial') });
+  f.runtime('idle'); await f.advance(200);
+  const historyId = f.reads().at(-1).id;
+  const input = f.channel.command('submit', { text: '继续', images: [] });
+  f.channel.receive({ type: 'state', state: { threadId: 'one', status: 'active', turnId: 'next-turn' } });
+  f.channel.receive({ type: 'item', item: { ...item('echo', '继续'), kind: 'user', clientId: input } });
+  f.channel.receive({ type: 'delta', id: 'next-answer', turnId: 'next-turn', field: 'text', kind: 'assistant', text: '新一轮', length: 3 });
+  f.channel.receive({ type: 'response', id: historyId, result: { items: [item('known'), item('answer', '完整回复')], cursor: 'older' } }); await turn();
+  assert.deepEqual(f.channel.state.rows.map(r => r.text), ['known', '完整回复', '继续', '新一轮']);
+  assert.equal(f.channel.state.runtime.turnId, 'next-turn');
+  assert.equal(f.channel.state.runtime.status, 'active');
+  assert.equal(f.writes.filter(w => w.type === 'command').length, 1);
+});
+
+test('disconnect cancels pending completion reads before another thread is selected', async t => {
+  const f = await completedTurnFixture(t);
+  f.runtime('idle'); f.channel.close();
+  f.channel.open(raw => f.writes.push(JSON.parse(raw)));
+  f.channel.receive({ type: 'ready', state: { threadId: 'other', status: 'idle' }, models: [], commands: [] });
+  f.reply({ items: [item('other-content')], cursor: null }); await turn();
+  await f.advance(30000);
+  assert.equal(f.reads().length, 2);
+  assert.deepEqual(f.channel.state.rows.map(r => r.id), ['other-content']);
+});
