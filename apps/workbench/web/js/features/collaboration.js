@@ -91,6 +91,7 @@ function create(id) {
     post:request=>call('/messages',request,'POST',{signal:AbortSignal.timeout(15000)}),
     lookup:id=>call('/messages/'+id,undefined,'GET',{signal:AbortSignal.timeout(10000)}),
     retry:id=>call('/messages/'+id+'/retry',{},'POST',{signal:AbortSignal.timeout(15000)}),
+    cancel:id=>call('/messages/'+id+'/cancel',{},'POST',{signal:AbortSignal.timeout(15000)}),
     change:()=>paint(s),
   });
   const scroll=element('div','ag-scroll-wrap'),jump=button('↓',()=>s.view.latest(),'ag-jump');jump.title='回到最新';jump.hidden=true;
@@ -112,6 +113,13 @@ function create(id) {
   });
   return s;
 }
+function confirmCancel(s,entry) {
+  const d=dialog('撤回这条消息');
+  d.box.append(element('p','hint',entry.state==='unknown'
+    ? '这条消息的送达状态尚未确认，对方 Agent 可能已经收到并执行。撤回只会把云端记录标记为「已取消」，不会撤销对方已经发生的工作。'
+    : '撤回后这条消息从对话中移除，记录里保留为「已取消」。'));
+  d.box.append(button('确认撤回',async()=>{d.close();await s.outbox.cancel(entry);}));
+}
 function deliveryRow(s,entry) {
   const request=entry.request,actor=actorFor(s,request.target),images=request.images || [];
   const node=renderAgentRow({target:{agent:identity(actor)},channel:{commands:new Map()},
@@ -120,9 +128,14 @@ function deliveryRow(s,entry) {
   node.dataset.agent=actor?.agent || '';node.dataset.messageId=entry.id;
   const delivery=createMessageDelivery(()=>void s.outbox.check(entry,true));
   delivery.node.classList.add('co-delivery');delivery.action.classList.add('co-delivery-action');
+  const remove=button('删除',()=>confirmCancel(s,entry),'ag-message-retry co-delivery-action');
+  remove.setAttribute('aria-label','撤回这条消息');
+  delivery.node.append(remove);
   const update=()=>{
     delivery.update({state:entry.state,error:entry.error,busy:entry.busy || entry.checking,retrying:entry.checkingFeedback || entry.state==='retrying',
       canRetry:['failed','unknown'].includes(entry.state) || ['ready','dispatching'].includes(entry.state) && Date.now()-entry.at>30000});
+    remove.hidden=!['ready','auth-required','failed','unknown'].includes(entry.state);
+    remove.disabled=entry.busy || entry.checking;
   };
   node.append(delivery.node);s.deliveryNodes.add({node,update});update();return node;
 }
@@ -177,6 +190,7 @@ function sharedRow(s,row) {
   if(r.error) footer.append(element('span','rd-delivery',r.error));
   const outgoing=s.outbox.entries.get(r.id);
   if(!readOnly(s) && outgoing && ['failed','unknown'].includes(r.state))footer.append(button('重试',()=>void s.outbox.check(outgoing,true),'ag-message-retry'));
+  if(!readOnly(s) && outgoing && ['ready','auth-required','failed','unknown'].includes(r.state))footer.append(button('删除',()=>confirmCancel(s,outgoing),'ag-message-retry'));
   if(!readOnly(s) && r.state==='auth-required' && target?.owner===directory.owner) {
     for(const [label,accept] of [['允许这一次',true],['拒绝',false]])footer.append(button(label,async()=>{try{await call('/messages/'+r.id+'/decision',{accept});await refresh(s);}catch(e){error(e.message);}}));
   }

@@ -197,6 +197,7 @@ export function registerCollaboration(app: Express, accounts: CloudStore, broker
   handler.post('/messages/:id/retry',route((req,owner)=>{
     const message=store.retry(owner,req.params.id);void dispatch(message.id).catch(()=>{});return message;
   }));
+  handler.post('/messages/:id/cancel',route((req,owner)=>store.cancel(owner,req.params.id)));
   handler.post('/messages/:id/decision',route((req,owner)=>{
     if(typeof req.body.accept!=='boolean') throw new CloudError(400,'审批决定无效。');
     const message=store.decide(owner,req.params.id,req.body.accept);void dispatch(message.id).catch(()=>{});return message;

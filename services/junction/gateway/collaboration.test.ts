@@ -344,3 +344,19 @@ test('real relay Duplex carries catalog and approved delivery without socket-onl
   assert.equal((await (await request('/messages/lost-receipt')).json() as any).state,'delivered');
   assert.equal(calls.length,3,'late receipt reconciliation never sends to the node');
 });
+
+test('only the sender can cancel an unconfirmed message, and a canceled row is never dispatched again',()=>{
+  const {db,store,room,a}=fixture();
+  store.submit({owner:'alice'},{id:'stuck',room:room.id,target:a.actor.id,text:'Run'});
+  store.claim('stuck');store.finish('stuck','unknown');
+  assert.throws(()=>store.cancel('bob','stuck'),/只能撤回/);
+  assert.equal(store.cancel('alice','stuck').state,'canceled');
+  assert.equal(store.request('stuck')?.error,null,'cancelling clears the uncertainty text');
+  assert.equal(store.claim('stuck'),null,'a canceled request is never claimed for delivery');
+  assert.equal(store.cancel('alice','stuck').state,'canceled','the sender may repeat a cancel');
+  store.submit({owner:'alice'},{id:'done',room:room.id,target:a.actor.id,text:'Run'});
+  store.claim('done');store.finish('done','delivered');
+  assert.throws(()=>store.cancel('alice','done'),/不能撤回/,'a delivered message stays as the recipient evidence');
+  db.close();
+});
+

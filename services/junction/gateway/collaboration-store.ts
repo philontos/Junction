@@ -259,6 +259,17 @@ export class CollaborationStore {
     if(request.state==='failed')this.db.prepare("UPDATE collaboration_requests SET state='ready',error=NULL WHERE id=? AND state='failed'").run(id);
     return this.request(id)!;
   }
+  cancel(owner:string,id:string) {
+    const request=this.request(id);
+    if(!request || request.sender!==owner || request.source)throw new CloudError(404,'只能撤回自己发送的消息。');
+    this.member(owner,request.room);
+    // A delivered message is the recipient's evidence and stays. Cancelling is
+    // the human decision that closes an otherwise permanent `unknown`: the row
+    // is kept as provenance, but nothing will ever be dispatched for it again.
+    const changed=this.db.prepare("UPDATE collaboration_requests SET state='canceled',error=NULL WHERE id=? AND state IN ('ready','auth-required','failed','unknown')").run(id);
+    if(!changed.changes && this.request(id)?.state!=='canceled')throw new CloudError(409,'消息已开始送达或已送达，不能撤回。');
+    return this.request(id)!;
+  }
   reconcile(id:string,state:'delivered'|'failed',error?:string) {
     this.db.prepare("UPDATE collaboration_requests SET state=?,error=? WHERE id=? AND state IN ('dispatching','unknown')").run(state,error?.slice(0,500) || null,id);
   }
