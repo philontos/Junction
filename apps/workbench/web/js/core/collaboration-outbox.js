@@ -1,6 +1,6 @@
 // Browser-memory outbox. A local echo is not evidence of remote execution.
 // Delivery IDs stay fixed through network failures and explicit safe retries.
-export function createCollaborationOutbox({post, lookup, retry, change = () => {}}) {
+export function createCollaborationOutbox({post, lookup, retry, cancel, change = () => {}}) {
   const entries = new Map();
   const terminal = state => ['delivered', 'failed', 'rejected', 'canceled'].includes(state);
   function accept(record) {
@@ -73,6 +73,15 @@ export function createCollaborationOutbox({post, lookup, retry, change = () => {
       if (allowRetry && entry.state !== 'delivered') entry.error = '暂时无法核对送达状态，请稍后重试。';
     } finally { entry.checking = false; entry.checkingFeedback = false; if(allowRetry)change(); drain(entry.request.target); }
   }
+  async function discard(entry) {
+    // Cancelling is the human decision that closes an uncertain delivery. It
+    // never replays the request; the gateway keeps the row as provenance.
+    if (!cancel || entry.busy || entry.checking || entry.state === 'delivered' || entry.state === 'canceled') return;
+    entry.busy = true; change();
+    try { accept(await cancel(entry.id)); }
+    catch (error) { entry.error = error.status ? error.message : '暂时无法撤回，请稍后再试。'; }
+    finally { entry.busy = false; change(); drain(entry.request.target); }
+  }
   function rows(actor, native) {
     const outgoing = [...entries.values()].filter(e => e.request.target === actor), claimed = new Set();
     const positions=new Map(),inputs=new Map();
@@ -102,12 +111,12 @@ export function createCollaborationOutbox({post, lookup, retry, change = () => {
     const result = native.map(row => linked.get(row.id) || row);
     // Keep unmatched inputs in send order after native events. Reusing their
     // original history anchor would put B/C above A when only A has echoed.
-    for (const entry of outgoing) if (!entry.echo && (entry.local || entry.state !== 'delivered')) {
+    for (const entry of outgoing) if (!entry.echo && entry.state !== 'canceled' && (entry.local || entry.state !== 'delivered')) {
       result.push(entry.row);
     }
     return result;
   }
-  return {entries, enqueue, ingest, rows, check,
+  return {entries, enqueue, ingest, rows, check, cancel: discard,
     poll: () => Promise.allSettled([...entries.values()].filter(e => ['ready', 'dispatching', 'unknown'].includes(e.state) && !e.busy).slice(0, 8).map(e => check(e))),
   };
 }

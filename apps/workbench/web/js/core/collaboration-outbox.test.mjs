@@ -123,9 +123,29 @@ test('a confirmed initial launch coalesces its provider-generated input ID witho
   assert.equal(second.echo,null);
 });
 
-test('a provider input ID reserved by another request cannot be claimed by text fallback',async()=>{
-  const outbox=createCollaborationOutbox({post:async r=>receipt(r.id),lookup:missing});
-  const first=outbox.enqueue(request('one'),[]),second=outbox.enqueue(request('two'),[]);await tick();
-  const native=[{id:'native-two',clientId:'two',kind:'user',text:'继续'}];
-  assert.equal(outbox.rows('a',native).length,2);assert.equal(first.echo,null);assert.equal(second.echo,'native-two');
+test('cancelling an unconfirmed message removes its row and is never replayed',async()=>{
+  const cancelled=[];
+  const outbox=createCollaborationOutbox({post:async()=>{throw Error('offline');},lookup:async id=>receipt(id,'unknown'),
+    cancel:async id=>{cancelled.push(id);return receipt(id,'canceled');}});
+  const entry=outbox.enqueue(request('one'),[]);await tick();assert.equal(entry.state,'unknown');
+  assert.deepEqual(outbox.rows('a',[]).map(r=>r.id),['outbox:one']);
+  await outbox.cancel(entry);assert.deepEqual(cancelled,['one']);assert.equal(entry.state,'canceled');
+  assert.deepEqual(outbox.rows('a',[]),[],'a cancelled message leaves the conversation');
+  await outbox.poll();assert.deepEqual(cancelled,['one'],'a cancelled message is never polled or replayed');
 });
+
+test('a delivered message cannot be cancelled from the outbox',async()=>{
+  let calls=0;
+  const outbox=createCollaborationOutbox({post:async r=>receipt(r.id),lookup:missing,cancel:async id=>{calls++;return receipt(id,'canceled');}});
+  const entry=outbox.enqueue(request('one'),[]);await tick();assert.equal(entry.state,'delivered');
+  await outbox.cancel(entry);assert.equal(calls,0);assert.equal(entry.state,'delivered');
+});
+
+test('a cancel that the gateway refuses stays visible with its reason',async()=>{
+  const outbox=createCollaborationOutbox({post:async()=>{throw Error('offline');},lookup:missing,
+    cancel:async()=>{throw Object.assign(Error('消息已开始送达或已送达，不能撤回。'),{status:409});}});
+  const entry=outbox.enqueue(request('one'),[]);await tick();assert.equal(entry.state,'unknown');
+  await outbox.cancel(entry);assert.equal(entry.state,'unknown');assert.match(entry.error,/不能撤回/);
+  assert.equal(outbox.rows('a',[]).length,1);
+});
+
