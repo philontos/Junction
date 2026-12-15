@@ -456,9 +456,12 @@ export async function addTask() {
   if (collaborationAvailable()) {
     const references=referencePayload();
     if(references==null)return toast(t("toast.taskFieldsRequired"),"error");
+    // Same form, cloud side: the checkbox creates the space's first agent, so
+    // the picker above it has to be the one that decides which CLI runs.
+    const withAgent=$("t-with-agent").checked;
     directoryCheckPending = true;
     try {
-      await createSpace($("t-title").value.trim(), $("t-prompt").value, {references,repo_id:taskRepoId,base_branch:taskRepoId?Selects["t-base"].value:null});
+      await createSpace($("t-title").value.trim(), $("t-prompt").value, {references,repo_id:taskRepoId,base_branch:taskRepoId?Selects["t-base"].value:null}, withAgent?selectedAgent:null);
       closeTaskModal();
     } catch(error) { toast(error.message,"error"); }
     finally { directoryCheckPending = false; }

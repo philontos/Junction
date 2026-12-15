@@ -275,7 +275,7 @@ header { padding: 12px 18px; background: var(--surface); border-bottom: 1px soli
 .co-policy { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--border); }
 .co-policy strong { width:100%; }
 .co-principles { white-space:pre-wrap; overflow-wrap:anywhere; }
-.space-create #t-agent-sec,.space-create #t-provider-sec,.space-create #t-codex-sec { display:none !important; }
+.space-create #t-provider-sec,.space-create #t-codex-sec { display:none !important; }
 #m-list::-webkit-scrollbar { display: none; }
 .list.drag-scroll-locked { overflow-y: hidden; overscroll-behavior: none; -webkit-overflow-scrolling: auto; touch-action: none; }
 .termcol { display: flex; flex-direction: column; min-width: 0; position: relative; }

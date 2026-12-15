@@ -22,7 +22,7 @@ import { initTaskView, activateTaskView, deactivateTaskView, resumeTaskView, sus
 import { state } from "./core/state.js";
 import { loadRepos, openRepoModal, closeRepoModal, addRepo, delRepo, openRepoDetails, openRepoDetailsKey, closeRepoDetails, repaintRepoDetails } from "./features/repos.js";
 import { rerender, loadHosts, selectHost, openHostModal, closeHostModal, addHost, delHost, toggleRepo, toggleArchived, toggleHostMenu, initHostMenuDismiss, loadFleet, bootstrapHost, connectNode, stopNodeTask, removeNodeWt, resumeNodeTask, deleteNodeTask, delNodeRepo, updateHost, updateSelf, openDiscoveryModal, closeDiscoveryModal, openManualHostModal, discoverNodes, connectDiscoveredAt } from "./features/hosts.js";
-import { loadTasks, addTask, archive, removeWt, deleteTask, resume, connect, openTaskModal, closeTaskModal, cancelTaskModal, addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace, addNodeShell, allTasks, addTaskReference, repaintTaskReferences, paintSelection, togglePanelSwitch, initPanelSwitch, renamePanel, deletePanelConfirm, openPanel } from "./features/tasks.js";
+import { loadTasks, addTask, archive, removeWt, deleteTask, resume, connect, openTaskModal, closeTaskModal, cancelTaskModal, addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace, addNodeShell, allTasks, addTaskReference, repaintTaskReferences, paintSelection, togglePanelSwitch, initPanelSwitch, renamePanel, deletePanelConfirm, openPanel, toggleAgentFields } from "./features/tasks.js";
 import { initCodeView, openRepoCode, openTaskCode, closeCodeView, repaintCodeView, isCodeViewOpen } from "./features/codeview.js";
 import {
   initRuntimeReferences,
@@ -55,7 +55,7 @@ Object.assign(window, {
   showTaskHandoff,
   // tasks
   addTask, addTaskReference, openTaskModal, cancelTaskModal, connect, archive, removeWt, deleteTask, resume,
-  addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace,
+  addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace, toggleAgentFields,
   togglePanelSwitch, renamePanel, deletePanelConfirm, openPanel,
   // repos
   delRepo, delNodeRepo, openRepoModal, closeRepoModal, addRepo, openRepoCode,
