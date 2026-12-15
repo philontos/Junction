@@ -39,6 +39,17 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at TEXT DEFAULT (datetime('now'))
 );
 
+-- A panel groups agents that work on one thing. It owns no worktree and no
+-- session: each agent (task) keeps its own. A task with no panel belongs to a
+-- panel of its own, so older rows stay private instead of joining a shared one.
+CREATE TABLE IF NOT EXISTS panels (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_id INTEGER,              -- a panel made under a repo belongs to it; a bare shell panel has none
+  title TEXT NOT NULL,
+  description TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
 -- Immutable startup observations survive terminal exits and worktree cleanup.
 CREATE TABLE IF NOT EXISTS task_continuations (
   task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
@@ -161,6 +172,12 @@ function reconcileColumns(db: DB) {
   // | kimi), plus an optional non-Claude -m model. Backfills to 'claude'.
   addColumn(db, "tasks", "agent", "TEXT DEFAULT 'claude'");
   addColumn(db, "tasks", "agent_model", "TEXT");
+  // The panel an agent belongs to. NULL means "its own panel": rows created
+  // before panels existed must not become readable just because a column
+  // arrived, so their scope stays exactly themselves.
+  addColumn(db, "tasks", "panel_id", "INTEGER");
+  addColumn(db, "panels", "repo_id", "INTEGER");   // null = a bare panel opened from the shell
+  db.exec("CREATE INDEX IF NOT EXISTS tasks_panel_id ON tasks(panel_id)");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS hosts_node_id_unique ON hosts(node_id) WHERE node_id IS NOT NULL");
   db.exec("CREATE INDEX IF NOT EXISTS task_references_repo_id ON task_references(repo_id)");
 }

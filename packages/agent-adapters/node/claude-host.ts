@@ -20,8 +20,8 @@ export async function startClaudeHost(binding: ClaudeBinding, testOptions?: Clau
     for (const client of authenticated) send(client, { type: 'event', event });
     if (event.type === 'offline') setTimeout(() => void close(), 100);
   };
-  const { threadId, cwd, binary, projection, resume, prompt, model, instructions, settings, addDirs } = binding;
-  const adapter = new ClaudeSession({ threadId, cwd, binary, projection, resume, prompt, model, instructions, settings, addDirs, testOptions }, event);
+  const { threadId, cwd, binary, projection, resume, prompt, model, instructions, settings, addDirs, mcpServers } = binding;
+  const adapter = new ClaudeSession({ threadId, cwd, binary, projection, resume, prompt, model, instructions, settings, addDirs, mcpServers, testOptions }, event);
   let begin!: () => void;
   const ready = new Promise<void>(resolve => { begin = resolve; }).then(() => adapter.open());
   const server = net.createServer(socket => {

@@ -8,6 +8,7 @@ import { sendToPane, interactionState, setInteractionHooks, fitActiveNow, upload
 import { createImageDrafts, clipboardImages } from "../core/image-drafts.js";
 import { openReading, closeReading, disposeReading, refreshReading, reflectReceipt, scrollReadingToBottom } from "./reading.js";
 import { initAgentViews, openAgentView, closeAgentView, disposeAgentView, agentState, agentDraftChanged, agentKey, submitAgent, stopAgent } from "./agent-view.js";
+import { panelMentionOptions } from "./tasks.js";
 
 const tasks = new Map();
 let active = null, field, status, recovery, recoverLabel, recoverAction, keyButtons = [];
@@ -111,7 +112,7 @@ function paintStatus() {
 }
 
 export function activateTaskView(id, readable) {
-  capture(); surface?.hide(); active = id;
+  capture(); surface?.hide(); closeMention(); active = id;
   const state = get(id); state.readable = !!readable; state.unified = !!agentTarget(id);
   field.value = state.draft;
   field.setSelectionRange(state.start ?? field.value.length, state.end ?? field.value.length);
@@ -212,6 +213,95 @@ function sendKey(key) {
   if (key !== "int") setTaskMode("live");
 }
 
+// ---- the "@" menu ----
+// Pointing at a sibling agent is an authoring affordance: the picker only writes
+// "@Title" into the draft. Nothing is routed by it, so a plain task with no
+// siblings simply has no menu, and an edited mention stays ordinary text.
+let mention = null;        // { start, end, query } — the @word under the caret
+let mentionRows = [];      // what that menu is currently offering
+let mentionPicker = null;
+
+const mentionMatch = () => {
+  if (!field) return null;
+  const caret = field.selectionStart ?? 0;
+  if (caret !== (field.selectionEnd ?? 0)) return null;   // a selection is not a mention
+  const hit = /(^|[\s(])@([^\s@]*)$/.exec(field.value.slice(0, caret));
+  return hit ? { start: caret - hit[2].length - 1, end: caret, query: hit[2] } : null;
+};
+
+function closeMention() {
+  mention = null; mentionRows = [];
+  if (mentionPicker) { mentionPicker.hidden = true; mentionPicker.replaceChildren(); }
+}
+
+// Repaint from the field itself, so typing, deleting and caret moves all land on
+// the same decision. Called after every draft change.
+function paintMention() {
+  if (active === null || custom(active)) { closeMention(); return; }
+  const hit = mentionMatch();
+  const rows = hit ? panelMentionOptions(active, hit.query) : [];
+  if (!hit || !rows.length) { closeMention(); return; }
+  mention = hit; mentionRows = rows;
+  if (!mentionPicker) {
+    mentionPicker = document.createElement("div");
+    mentionPicker.className = "co-picker mention-picker";
+    mentionPicker.hidden = true;
+    // Keep the caret and the draft in the field when a row is pressed.
+    mentionPicker.addEventListener("mousedown", event => event.preventDefault());
+    mentionPicker.addEventListener("click", event => {
+      const choice = event.target.closest(".co-choice");
+      if (choice) chooseMention(Number(choice.dataset.id));
+    });
+    $("term-input").append(mentionPicker);
+  }
+  mentionPicker.replaceChildren();
+  const title = document.createElement("div");
+  title.className = "co-picker-title";
+  title.textContent = I18N.t("task.mentionTitle");
+  mentionPicker.append(title);
+  rows.forEach((row, index) => {
+    const choice = document.createElement("button");
+    choice.type = "button"; choice.className = `co-choice${index === 0 ? " selected" : ""}`;
+    choice.dataset.id = String(row.id);
+    const name = document.createElement("strong"); name.textContent = `#${row.id} ${row.title || ""}`.trim();
+    const meta = document.createElement("span"); meta.className = "muted";
+    meta.textContent = `${row.agent || "claude"} · ${I18N.t(row.status === "running" ? "task.mentionRunning" : "task.mentionIdle")}`;
+    choice.append(name, meta);
+    mentionPicker.append(choice);
+  });
+  mentionPicker.hidden = false;
+}
+
+function chooseMention(id) {
+  const row = mentionRows.find(item => item.id === id), at = mention;
+  if (!row || !at) return;
+  closeMention();
+  field.setRangeText(`@${row.title || `#${row.id}`} `, at.start, at.end, "end");
+  field.dispatchEvent(new Event("input"));
+  field.focus({ preventScroll: true });
+}
+
+// True when the menu consumed the key, so Enter picks a row instead of sending
+// a half-typed mention.
+function mentionKey(event) {
+  if (!mention || !mentionPicker || mentionPicker.hidden) return false;
+  if (event.key === "Escape") { closeMention(); event.preventDefault(); return true; }
+  const rows = [...mentionPicker.querySelectorAll(".co-choice")];
+  if (!rows.length) return false;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const at = rows.findIndex(row => row.classList.contains("selected"));
+    const next = (at + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+    rows.forEach((row, index) => row.classList.toggle("selected", index === next));
+    rows[next].scrollIntoView({ block: "nearest" });
+    event.preventDefault(); return true;
+  }
+  if (event.key === "Enter" || event.key === "Tab") {
+    (rows.find(row => row.classList.contains("selected")) || rows[0]).click();
+    event.preventDefault(); return true;
+  }
+  return false;
+}
+
 export function initTaskView() {
   field = $("ti-field"); status = $("term-status"); recovery = $("ti-recover");
   recoverLabel = $("ti-recover-label"); recoverAction = $("ti-recover-action");
@@ -268,7 +358,10 @@ export function initTaskView() {
     },
     dispose(id) { disposeAgentView(id); tasks.delete(id); images.clear(id); disposeReading(id); },
   });
-  field.addEventListener("input", () => { capture(); grow(); if (custom(active)) surface.draft(field.value); else if (active !== null && get(active).unified) agentDraftChanged(field.value); });
+  field.addEventListener("input", () => { capture(); grow(); if (custom(active)) surface.draft(field.value); else if (active !== null && get(active).unified) agentDraftChanged(field.value); if (!custom(active)) paintMention(); });
+  // Moving the caret out of a mention closes the menu; it reopens on the next
+  // keystroke that puts the caret back inside one.
+  field.addEventListener("click", () => { if (!custom(active)) paintMention(); });
   // First-touch focus, caret placement and keyboard panning belong to the
   // browser. mobile.js follows its geometry without overriding the gesture.
   field.addEventListener("paste", event => {
@@ -312,6 +405,7 @@ export function initTaskView() {
       if (event.key === "Enter" && !event.shiftKey && (!mobile() || event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
       return;
     }
+    if (mentionKey(event)) return;
     if (active !== null && get(active).unified) {
       if (agentKey(event)) return;
       if (event.key === "Enter" && !event.shiftKey && (!mobile() || event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }

@@ -14,6 +14,16 @@ export interface Task {
 
 export type AgentKind = "claude" | "codex" | "kimi" | "pi";
 
+/**
+ * An MCP server the host should start for this task. The application decides what
+ * to register; the adapter only decides where its CLI expects the declaration.
+ */
+/** Tool names this server declares. They are pre-approved so a read-only call
+ *  does not stop the person on every turn; everything else still prompts. */
+export type McpServerSpec = { name: string; command: string; args: string[]; env?: Record<string, string>; allowedTools?: string[];
+  /** The server only reads. Codex asks for a write, never for this. */
+  readOnly?: boolean };
+
 export interface LaunchOpts {
   prompt?: string | null;
   model?: string | null;
@@ -28,6 +38,7 @@ export interface LaunchOpts {
   addDirs?: string[];
   workspaceInstructions?: string | null;
   kimiAgentFile?: string | null;
+  mcpServers?: McpServerSpec[];
 }
 
 export type Entry =

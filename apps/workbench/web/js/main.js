@@ -22,7 +22,7 @@ import { initTaskView, activateTaskView, deactivateTaskView, resumeTaskView, sus
 import { state } from "./core/state.js";
 import { loadRepos, openRepoModal, closeRepoModal, addRepo, delRepo, openRepoDetails, openRepoDetailsKey, closeRepoDetails, repaintRepoDetails } from "./features/repos.js";
 import { rerender, loadHosts, selectHost, openHostModal, closeHostModal, addHost, delHost, toggleRepo, toggleArchived, toggleHostMenu, initHostMenuDismiss, loadFleet, bootstrapHost, connectNode, stopNodeTask, removeNodeWt, resumeNodeTask, deleteNodeTask, delNodeRepo, updateHost, updateSelf, openDiscoveryModal, closeDiscoveryModal, openManualHostModal, discoverNodes, connectDiscoveredAt } from "./features/hosts.js";
-import { loadTasks, addTask, archive, removeWt, deleteTask, resume, connect, openTaskModal, closeTaskModal, cancelTaskModal, addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace, addNodeShell, allTasks, addTaskReference, repaintTaskReferences, paintSelection } from "./features/tasks.js";
+import { loadTasks, addTask, archive, removeWt, deleteTask, resume, connect, openTaskModal, closeTaskModal, cancelTaskModal, addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace, addNodeShell, allTasks, addTaskReference, repaintTaskReferences, paintSelection, togglePanelSwitch, initPanelSwitch, renamePanel, deletePanelConfirm, openPanel } from "./features/tasks.js";
 import { initCodeView, openRepoCode, openTaskCode, closeCodeView, repaintCodeView, isCodeViewOpen } from "./features/codeview.js";
 import {
   initRuntimeReferences,
@@ -56,6 +56,7 @@ Object.assign(window, {
   // tasks
   addTask, addTaskReference, openTaskModal, cancelTaskModal, connect, archive, removeWt, deleteTask, resume,
   addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace,
+  togglePanelSwitch, renamePanel, deletePanelConfirm, openPanel,
   // repos
   delRepo, delNodeRepo, openRepoModal, closeRepoModal, addRepo, openRepoCode,
   openRepoDetails, openRepoDetailsKey, closeRepoDetails,
@@ -158,6 +159,7 @@ initTaskView();
 initCollaboration({onDirectory:rerender,onSelection:paintSelection});
 showTermEmpty();
 initHostMenuDismiss();   // close the machine ⚙ menu on any outside click
+initPanelSwitch();       // close the dock's panel switcher on any outside click
 initReorder();           // long-press drag-to-reorder of repo task cards (session-only)
 initCodeView();          // read-only repository tree + task diff modal
 $("t-base").dataset.ph = t("task.branchPh");   // localized placeholder for the branch select

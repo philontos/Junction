@@ -45,7 +45,10 @@ for (let i = 0; i < 80 && !stopping; i++) {
 if (!healthy) { console.error('Context service did not start.'); stop(1); }
 else {
   start(process.execPath, ['--import', 'tsx', 'apps/workbench/server/index.ts'], {
-    HOST: '127.0.0.1', HOSTS: '127.0.0.1', PORT: String(workbenchPort),
+    // Loopback by default. WORKBENCH_HOSTS=a,b binds extra addresses so a phone
+    // or another machine on the same network can open the dev UI; the terminal is
+    // a live shell, so this is only ever an explicit, local-network choice.
+    HOST: '127.0.0.1', HOSTS: process.env.WORKBENCH_HOSTS || '127.0.0.1', PORT: String(workbenchPort),
     TASK_DISPATCHER_DATA_DIR: path.join(data, 'workbench'), SWITCHYARD_JUNCTION_CONFIG: config,
   });
   console.log(`\nWorkbench: http://127.0.0.1:${workbenchPort}\nContext: http://127.0.0.1:${contextPort}\nData: ${data}\nCtrl+C stops these services; existing tmux tasks are preserved.\n`);

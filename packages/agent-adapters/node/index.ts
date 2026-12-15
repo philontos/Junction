@@ -3,7 +3,11 @@ import { codexAdapter } from "./codex.js";
 import { kimiAdapter } from "./kimi.js";
 import { piAdapter } from "./pi.js";
 import type { AgentAdapter, AgentKind, LaunchOpts } from "./types.js";
-export type { AgentKind, AgentAdapter, LaunchOpts } from "./types.js";
+export type { AgentKind, AgentAdapter, LaunchOpts, Entry, McpServerSpec } from "./types.js";
+export {
+  excerpt, projectSession, readSession, searchSession, sessionManifest,
+  type Manifest, type PositionedEntry, type ReadItem, type SearchHit, type SessionText, type Turn,
+} from "./read.js";
 
 const adapters: Record<AgentKind, AgentAdapter> = { claude: claudeAdapter, codex: codexAdapter, kimi: kimiAdapter, pi: piAdapter };
 export const AGENT_KINDS = Object.keys(adapters) as AgentKind[];

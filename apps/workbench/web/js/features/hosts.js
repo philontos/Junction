@@ -18,7 +18,8 @@ import { replaceHostList } from "../core/host-list-scroll.js";
 import { patchTaskList } from "../core/task-list-dom.js";
 import { state } from "../core/state.js";
 import { repoGroupHead, repaintRepoDetails } from "./repos.js";
-import { paintSelection, taskCard, allTasks, isEditingTask, connect,
+import { paintSelection, taskCard, allTasks, isEditingTask, isEditingPanel, connect,
+         panelLayout,
          pendingRepoCards, pendingNodeRepoCards, pendingShellCards, pendingDirectoryCards,
          isShadowedByPending, isShadowedByNodePending, pendingCard } from "./tasks.js";
 import { detachDock, openPty, pruneNodePanes, setTaskReferences } from "./terminal.js";
@@ -435,7 +436,7 @@ function renderListHtml() {
   // The rail/selection in rerender() still refresh; finish() re-renders on exit.
   // Same bail while a card is mid-drag (reorder.js) — a poll must not rebuild
   // #m-list and yank the dragged node; cleanup() re-renders once on drop.
-  if (isEditingTask() || isDraggingTask()) { lastListHtml = null; return; }
+  if (isEditingTask() || isEditingPanel() || isDraggingTask()) { lastListHtml = null; return; }
   const h = state.hostsById[state.activeHostId];
   if (!h) {
     const html=`<div class="mh mh-local"><span class="mh-name">${t('workspace.tasks')}</span>${collaborationTaskMenu()}</div>`+joinedCollaborationTasks();
@@ -496,12 +497,17 @@ function renderListHtml() {
       const orderKey = repoOrderKey(null, r.id);
       const mine = orderTasks(orderKey, tasks.filter(tk => tk.kind !== "local" && tk.repo_id === r.id && tk.status !== "cleaned" && !isShadowedByPending(tk)));
       const pend = pendingRepoCards(r.id).map(pendingCard).join("");
-      const cards = pend + collaborationCards(r.id) + mine.map(tk => taskCard(tk, true, orderKey)).join("");
+      // Agents are laid out by panel: one heading per panel with its agents under
+      // it, and a panel with no agents still gets its row.
+      const cards = pend + collaborationCards(r.id) + panelLayout(r.id, mine, orderKey);
       const body = collapsed ? pend : (cards || `<div class="grp-empty">${t("repo.noTasks")}</div>`);
       return `<div class="grp${collapsed ? "" : " open"}" data-list-key="repo:${r.id}">${repoGroupHead(r, true, collapsed, mine)}${body}</div>`;
     }).join("") || `<div class="muted mempty">${t("host.noRepos")}<button class="sec mobile-empty-action" onclick="openRepoModal(${h.id})">${t("repo.modalTitle")}</button></div>`;
     const directoryTasks = tasks.filter(tk => tk.kind === "directory" && tk.status !== "cleaned" && !isShadowedByPending(tk));
-    const directoryCards = collaborationCards() + pendingDirectoryCards(h.id).map(pendingCard).join("") + directoryTasks.map(tk => taskCard(tk, true)).join("");
+    // A panel opened from the shell has no repo, and the agents created in it are
+    // directory tasks — so the directory group is where their panel headings live.
+    const directoryCards = collaborationCards() + pendingDirectoryCards(h.id).map(pendingCard).join("")
+      + panelLayout(null, directoryTasks, null);
     const directoryBlock = directoryCards ? `<div class="grp open" data-list-key="directory"><div class="grp-head static"><span class="grp-name">${t("task.directoryTasks")}</span></div>${directoryCards}</div>` : "";
     const shells = tasks.filter(tk => tk.kind === "local" && tk.status !== "cleaned" && !isShadowedByPending(tk));
     const shellCards = pendingShellCards(h.id).map(pendingCard).join("") + shells.map(tk => taskCard(tk, true)).join("");

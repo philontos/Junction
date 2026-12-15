@@ -3,10 +3,10 @@ import path from 'node:path';
 import net from 'node:net';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AgentHostClient, type HostBinding } from './agent-host-client.js';
-import type { LaunchContext, LaunchOpts, CommandRunner } from './types.js';
+import type { LaunchContext, LaunchOpts, CommandRunner, McpServerSpec } from './types.js';
 
 export type ClaudeBinding = HostBinding & { version: 1; provider: 'claude'; binary: string; projection: string;
-  preparedAt: number; resume: boolean; prompt?: string | null; model?: string | null; instructions?: string | null; settings?: string; addDirs?: string[] };
+  preparedAt: number; resume: boolean; prompt?: string | null; model?: string | null; instructions?: string | null; settings?: string; addDirs?: string[]; mcpServers?: McpServerSpec[] };
 const key = (session: string) => createHash('sha256').update(session).digest('hex');
 const file = (dataDir: string, session: string) => path.join(dataDir, 'agent-sessions', 'claude', key(session), 'binding.json');
 const uuid = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -15,7 +15,10 @@ export async function readClaudeBinding(dataDir: string, session: string, cwd?: 
     const binding = JSON.parse(await fs.readFile(file(dataDir, session), 'utf8'));
     if (binding.version !== 1 || binding.provider !== 'claude' || !uuid(binding.threadId) || !path.isAbsolute(binding.cwd)
       || !path.isAbsolute(binding.socket) || !path.isAbsolute(binding.binary) || !path.isAbsolute(binding.projection)
-      || !/^[a-f0-9]{64}$/.test(binding.token) || (cwd && await fs.realpath(cwd) !== binding.cwd)) return null;
+      || !/^[a-f0-9]{64}$/.test(binding.token) || (cwd && await fs.realpath(cwd) !== binding.cwd)
+      || (binding.mcpServers != null && (!Array.isArray(binding.mcpServers) || binding.mcpServers.some((server: any) =>
+        typeof server?.name !== 'string' || typeof server?.command !== 'string' || !Array.isArray(server?.args)
+        || (server.allowedTools != null && (!Array.isArray(server.allowedTools) || server.allowedTools.some((tool: any) => typeof tool !== 'string'))))))) return null;
     return binding;
   } catch { return null; }
 }
@@ -47,7 +50,8 @@ async function prepare({ runner, session, cwd, opts }: LaunchContext): Promise<P
   const binding: ClaudeBinding = { version: 1, provider: 'claude', threadId, cwd: await fs.realpath(cwd), socket,
     token: randomBytes(32).toString('hex'), binary, projection: path.join(path.dirname(target), `context-${threadId}.jsonl`),
     preparedAt: Date.now(), resume: !!opts.resume, prompt: opts.resume ? undefined : opts.prompt, model: opts.model,
-    instructions: opts.workspaceInstructions, settings: opts.claudeSettings, addDirs: opts.addDirs };
+    instructions: opts.workspaceInstructions, settings: opts.claudeSettings, addDirs: opts.addDirs,
+    ...(opts.mcpServers?.length ? { mcpServers: opts.mcpServers } : {}) };
   await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   const launchFile = path.join(path.dirname(target), 'launch-' + randomUUID() + '.json');
   await fs.writeFile(launchFile, JSON.stringify(binding), { mode: 0o600 });

@@ -1,5 +1,6 @@
 import { handoffReportButton } from "./handoff-report.js";
 import { readWorkbenchData } from "../core/workbench-data.js";
+import { panelRows, unclaimedPanels, panelCounts, mentionOptions } from "../core/panel-groups.js";
 import { agentCatalog, loadAgentCatalog, requireAgent } from "../core/agents.js";
 // Tasks: the dispatch-task modal, the live/archived card lists, task lifecycle
 // (archive / remove-worktree / delete), and connect() which attaches the dock
@@ -25,6 +26,9 @@ import { refreshProviders, selectedProviderId, setProviderTarget } from "./provi
 import { sheetOpened, sheetCancelled } from "./mobile.js";
 
 let taskRepoId = null, tasksById = {}, taskOrder = [];
+// when the modal was opened to add an agent to an existing panel, its id; panels
+// created from scratch leave this null and are created by addTask itself.
+let boundPanelId = null;
 const creatingViews = new Map();
 // the dispatch modal's agent pick (Claude Code | Codex | Kimi Code), remembered across opens.
 const LS_AGENT = "tdsp.agent";
@@ -108,6 +112,15 @@ export function paintSelection() {
         : Number(el.dataset.id) === state.selectedTaskId);
     el.classList.toggle("selected", on);
   });
+  // A panel row is selected while the agent you are looking at belongs to it —
+  // the row is the panel level, the dock chip is the agent level.
+  const open = tasksById[state.selectedTaskId];
+  document.querySelectorAll("#m-list .panel-row").forEach(el => {
+    el.classList.toggle("selected", !mob && open?.panel_id != null && open.panel_id === Number(el.dataset.panel));
+  });
+  // The bar's panel switcher follows the same selection; painting it here keeps
+  // every render path (poll, connect, remote pane) in step with one call site.
+  paintPanelBar();
 }
 
 // The machine a task lives on: shells carry host_id directly; repo tasks inherit
@@ -210,16 +223,36 @@ export function selectTaskWorkspace() {
   loadBranches();
 }
 
-export function openTaskModal(repoId = null) {
+export function openTaskModal(repoId = null, options = {}) {
   const repo = state.repos.find(r => r.id === repoId && r.status === "ready");
   if (repoId && !repo) return toast(t("toast.repoNotReady"), "error");
   nodeTask = null;
-  $("t-workspace-sec").hidden = false;
-  populateWorkspaceOptions($("t-workspace"), state.repos);
-  $("t-workspace").value = repo ? String(repo.id) : "";
+  boundPanelId = options.panelId ?? null;
+  // An agent works in its panel's workspace. When the panel is fixed, the
+  // workspace is not a choice: a repo panel pins its repo (and hides the
+  // picker), and a repo-less panel offers only the directory modes. Otherwise a
+  // dispatch could land the agent in another repo and put it in two list places.
+  const boundPanel = boundPanelId == null ? null : panelMeta(boundPanelId, "", repoId);
+  const panelRepo = boundPanel?.repo_id == null ? null : state.repos.find(r => r.id === boundPanel.repo_id && r.status === "ready");
+  if (boundPanel?.repo_id != null && !panelRepo) return toast(t("toast.repoNotReady"), "error");
+  $("t-workspace-sec").hidden = panelRepo != null;
+  populateWorkspaceOptions($("t-workspace"), boundPanel && !panelRepo ? [] : state.repos);
+  $("t-workspace").value = panelRepo ? String(panelRepo.id) : repo ? String(repo.id) : "";
   $("t-cwd").value = "";
   selectTaskWorkspace();
+  // Name the panel the agent is joining — otherwise the form is indistinguishable
+  // from a fresh one, since the panel's own fields are hidden.
+  if (boundPanel?.title) $("tm-repo").textContent = `${$("tm-repo").textContent} · ${boundPanel.title}`;
   $("t-title").value = ""; $("t-prompt").value = "";   // fresh form each open
+  // Panel fields: a fresh panel defaults to the repo's name as its title. When the
+  // modal is adding an agent to an existing panel, the panel is fixed instead.
+  $("t-panel-title").value = boundPanelId ? "" : (repo ? repo.name : "");
+  $("t-panel-desc").value = "";
+  $("t-panel-title").style.display = boundPanelId ? "none" : "";
+  $("t-panel-desc").style.display = boundPanelId ? "none" : "";
+  $("t-with-agent-row").style.display = boundPanelId ? "none" : "";
+  $("t-with-agent").checked = true;
+  toggleAgentFields();
   $("prov-panel").style.display = "none";              // collapse the manage panel
   modalProviderAvailable = true;
   setProviderTarget(null);
@@ -238,7 +271,9 @@ export function openTaskModal(repoId = null) {
   if (collaborationAvailable()) {
     $("t-prompt").placeholder = "任务原则、目标与约束（可选）";
     const existing = $("t-workspace").querySelector('option[value="directory"]');
-    if (existing) existing.disabled = true;
+    // A repo-less panel's agents are directory tasks, so that mode stays open
+    // when the panel is fixed — only a free-standing space is repo-only.
+    if (existing) existing.disabled = !boundPanel;
   }
   if (modalProviderAvailable) refreshProviders();      // fill the target node's backend picker
   setTimeout(() => $("t-title").focus(), 30);
@@ -254,11 +289,22 @@ export function closeTaskModal() {
   abortReferenceRequests();
   resetTaskReferences();
   nodeTask = null;
+  boundPanelId = null;
 }
 // Cancel paths (取消 button / backdrop / Esc) additionally consume the sheet's
 // mobile history entry; the platform back gesture takes the popstate route instead
 // (mobile.js closes the sheet via its injected hook).
 export function cancelTaskModal() { closeTaskModal(); sheetCancelled(); }
+
+// The modal creates a panel; the agent under it is optional. Unchecking the box
+// hides every agent field and renames the submit, so the same form opens an empty
+// panel that agents can be added to later. Never a bare agent: the panel is
+// either new (created here) or bound (opened from one).
+export function toggleAgentFields() {
+  const withAgent = $("t-with-agent").checked;
+  $("t-agent-fields").style.display = withAgent ? "" : "none";
+  $("t-submit").textContent = I18N.t(withAgent ? "task.submit" : "task.panelOnly");
+}
 
 // Open the dispatch modal for a remote node's OWN repo (from the fleet). The task
 // is created ON the node, using the node's existing mirror — no re-registration
@@ -270,6 +316,14 @@ export function openNodeTaskModal(hostId, repoId) {
   if (!repo) return toast(t("toast.repoNotReady"), "error");
   nodeTask = { hostId, repo };
   taskRepoId = null;
+  // Panels belong to this controller's own DB, so a dispatch to another node's
+  // repo keeps the plain task form: no panel fields, no "panel only" submit.
+  boundPanelId = null;
+  $("t-panel-title").style.display = "none";
+  $("t-panel-desc").style.display = "none";
+  $("t-with-agent-row").style.display = "none";
+  $("t-with-agent").checked = true;
+  toggleAgentFields();
   $("t-workspace-sec").hidden = true;
   $("t-repo-options").hidden = false;
   $("t-title").dataset.i18nPh = "task.titlePh";
@@ -410,25 +464,66 @@ export async function addTask() {
     finally { directoryCheckPending = false; }
     return;
   }
-  let destination;
-  try { destination = workspaceSelection($("t-workspace").value, $("t-cwd").value); }
-  catch (e) { $("t-cwd").focus(); return toast(e.message, "error"); }
-  directoryCheckPending = true;
-  try { await requireAgent(selectedAgent); } catch (e) { return toast(e.message, "error"); }
-  finally { directoryCheckPending = false; }
-  const references = referencePayload();
-  if (references == null) return toast(t("toast.taskFieldsRequired"), "error");
+  // The panel is what this form creates; the agent under it is optional. Every
+  // check that can refuse the submission runs FIRST: writing the panel before
+  // them leaves an empty panel behind on a typo, and the retry then collides with
+  // the name it just created.
+  const withAgent = $("t-with-agent").checked;
+  const title = $("t-title").value.trim();
+  const baseBranch = Selects["t-base"].value;
+  let destination = null, references = null;
+  if (withAgent) {
+    try { destination = workspaceSelection($("t-workspace").value, $("t-cwd").value); }
+    catch (e) { $("t-cwd").focus(); return toast(e.message, "error"); }
+    directoryCheckPending = true;
+    try { await requireAgent(selectedAgent); } catch (e) { return toast(e.message, "error"); }
+    finally { directoryCheckPending = false; }
+    references = referencePayload();
+    if (references == null) return toast(t("toast.taskFieldsRequired"), "error");
+    // A repo dispatch needs a branch and a title; this is the check that used to
+    // run after the panel was already written.
+    if (destination.repo_id && (!baseBranch || !title)) return toast(t("toast.taskFieldsRequired"), "error");
+    if (!destination.repo_id) {
+      directoryCheckPending = true;
+      try {
+        const capabilities = await requireDirectoryTasks(destination.cwd_mode === "managed");
+        if (references.length && !capabilities.directory_references) throw new Error(t("task.referencesUnsupported"));
+      }
+      catch (e) { return toast(e.message, "error", 8000); }
+      finally { directoryCheckPending = false; }
+    }
+  }
+  // Only now is the panel written. If the dispatch itself fails afterwards the
+  // panel stays empty — a legal state, and the place to retry from.
+  let panelId = boundPanelId;
+  if (!panelId) {
+    const panelTitle = $("t-panel-title").value.trim();
+    if (!panelTitle) { $("t-panel-title").focus(); return toast(t("toast.taskFieldsRequired"), "error"); }
+    const selectedRepo = Number($("t-workspace").value);
+    const panelRepo = Number.isSafeInteger(selectedRepo) && selectedRepo > 0 ? selectedRepo : null;
+    try {
+      const panel = await api("/api/panels", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: panelTitle, description: $("t-panel-desc").value, repo_id: panelRepo }) });
+      panelId = panel.id;
+    } catch (error) { return toast(error.message, "error"); }
+  }
+  if (!withAgent) {
+    closeTaskModal();
+    await loadPanels();
+    return toast(t("task.panelCreate"), "success");
+  }
   // provider_id belongs to the target node's own provider catalog. A hidden picker
   // sends null, which means the target node's default Claude login.
   const providerShown = $("t-provider-sec").style.display !== "none";
   const external = selectedAgent !== "claude";
   const body = {
-    ...destination, base_branch: Selects["t-base"].value,
-    title: $("t-title").value.trim(), prompt: $("t-prompt").value,
+    ...destination, base_branch: baseBranch,
+    title, prompt: $("t-prompt").value,
     provider_id: providerShown ? selectedProviderId() : null,   // null == default claude login
     agent: selectedAgent,
     agent_model: external ? ($("t-codex-model").value.trim() || null) : null,
     references,
+    panel_id: panelId,
   };
   if (body.repo_id && (!body.base_branch || !body.title)) return toast(t("toast.taskFieldsRequired"), "error");
   if (!body.repo_id) {
@@ -449,7 +544,7 @@ export async function addTask() {
   closeTaskModal();
   openPending(tmpId, body.title || t("term.creating"), body.prompt ? `· ${body.prompt}` : "", t(body.repo_id ? "loading.creatingWorktree" : "task.startingAgent"));
   if (body.repo_id) expandRepo(body.repo_id);
-  addPendingCard(tmpId, { kind: body.repo_id ? "repo" : "directory", repoId: body.repo_id, hostId: body.repo_id ? null : localHostId(), title: body.title || t("term.creating"), agent: body.agent, automaticTitle: !body.title });
+  addPendingCard(tmpId, { kind: body.repo_id ? "repo" : "directory", repoId: body.repo_id, hostId: body.repo_id ? null : localHostId(), title: body.title || t("term.creating"), agent: body.agent, automaticTitle: !body.title, panelId: body.panel_id });
   $("t-title").value = ""; $("t-prompt").value = "";
   try {
     const r = await api("/api/tasks", { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({ ...body, background: !!body.repo_id }) });
@@ -495,7 +590,7 @@ function localHostId() {
 // node's id and renders via pendingNodeRepoCards — the two never cross-render even if a
 // controller repo id happens to equal a node's fleet repo id (separate DBs).
 export function pendingRepoCards(repoId) {
-  return [...pendingCards.values()].filter(p => p.kind === "repo" && p.hostId == null && p.repoId === repoId);
+  return [...pendingCards.values()].filter(p => p.kind === "repo" && p.hostId == null && p.repoId === repoId && p.panelId == null);
 }
 export function pendingNodeRepoCards(hostId, repoId) {
   return [...pendingCards.values()].filter(p => p.kind === "repo" && p.hostId === hostId && p.repoId === repoId);
@@ -504,7 +599,12 @@ export function pendingShellCards(hostId) {
   return [...pendingCards.values()].filter(p => p.kind === "local" && p.hostId === hostId);
 }
 export function pendingDirectoryCards(hostId) {
-  return [...pendingCards.values()].filter(p => p.kind === "directory" && p.hostId === hostId);
+  return [...pendingCards.values()].filter(p => p.kind === "directory" && p.hostId === hostId && p.panelId == null);
+}
+// A creation in flight is shown by its panel's own row ("creating"), not as a card
+// of its own — the panel is the unit in the list, and the new agent belongs to it.
+export function pendingForPanel(panelId) {
+  return [...pendingCards.values()].filter(p => p.panelId === panelId);
 }
 // A real (server-polled) 'creating' task is hidden while its optimistic placeholder
 // is still up, so the two never double-render in the gap before the POST resolves.
@@ -584,6 +684,285 @@ function rejectPending(tmpId, message) {
   if (pendingIsActive(tmpId)) { failPending(tmpId, message); return; }
   closePending(tmpId);
   toast(t("toast.dispatchFailed", { error: message }), "error", 6000);
+}
+
+// Panels on this node, newest first. Refreshed with the task poll; the list uses
+// them to head each panel and to show one that has no agents yet.
+let panelsCache = [], panelCap = 10;
+export async function loadPanels(options = {}) {
+  const payload = await readWorkbenchData("/api/panels", options).catch(() => null);
+  if (Array.isArray(payload?.panels)) panelsCache = payload.panels;
+  if (Number.isSafeInteger(payload?.max_agents) && payload.max_agents > 0) panelCap = payload.max_agents;
+  return panelsCache;
+}
+const panelMeta = (panelId, fallbackTitle, repoId) =>
+  panelsCache.find(panel => panel.id === panelId) || { id: panelId, repo_id: repoId, title: fallbackTitle, agents: 0 };
+// One panel, one row. The agents inside a panel are its working set, not separate
+// entries: the sidebar is the panel level, and which agent you are looking at is
+// chosen in the dock's chip (remembered per panel). The row carries what the panel
+// is — name, description, how many of its agents are running — plus the two
+// actions that belong to the panel itself: add an agent, delete the panel.
+function panelRow(panel, members, pending) {
+  // The cap counts every agent the panel has, archived ones included — that is
+  // the server's number, and the live list can be smaller than it.
+  const fill = panelCounts(panel, members, panelCap);
+  const running = members.filter(tk => tk.alive).length;
+  const dot = pending.length
+    ? `<span class="sdot cloning" aria-hidden="true"></span>`
+    : running
+      ? `<span class="sdot live" aria-hidden="true"></span>`
+      : `<span class="sdot" aria-hidden="true"></span>`;
+  const add = fill.full ? "" : `<button class="grp-act panel-add" title="${I18N.t("task.panelAdd")}" aria-label="${I18N.t("task.panelAdd")}" onclick="event.stopPropagation();openTaskModal(${panel.repo_id ?? "null"},{panelId:${panel.id}})"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button>`;
+  const del = `<button class="grp-act panel-del" title="${I18N.t("task.panelDelete")}" aria-label="${I18N.t("task.panelDelete")}" onclick="event.stopPropagation();deletePanelConfirm(${panel.id})"><span class="j-icon" data-icon="trash" aria-hidden="true"></span></button>`;
+  const meta = pending.length
+    ? I18N.t("task.panelCreating")
+    : panel.description
+      ? escapeText(panel.description)
+      : members.length
+        ? I18N.t("task.panelMeta", { agents: members.length, running })
+        : I18N.t(fill.archived ? "task.panelArchived" : "task.panelEmpty");
+  return `<div class="card panel-row${pending.length ? " is-creating" : ""}" data-panel="${panel.id}" onclick="openPanel(${panel.id})">
+    <div class="p-head">${dot}<span class="p-name" title="${I18N.t("task.panelRenameHint")}" ondblclick="renamePanel(event,${panel.id})">${escapeText(panel.title)}</span><span class="p-count">${fill.total}/${fill.cap}</span>${add}${del}</div>
+    <div class="p-meta">${meta}</div>
+  </div>`;
+}
+// Lay the repo's agents out by panel, preserving the list's own order: a panel
+// appears where its first agent sits, and a task with no panel_id (created
+// before panels existed) stays a flat card — it was never in a shared set.
+export function panelLayout(repoId, tasks, orderKey) {
+  const rows = panelRows(tasks);
+  let html = "";
+  for (const row of rows) {
+    if (row.panelId == null) { html += taskCard(row.task, true, orderKey); continue; }
+    html += panelRow(panelMeta(row.panelId, row.tasks[0].title, repoId), row.tasks, pendingForPanel(row.panelId));
+  }
+  // Panels of this repo that no live agent claimed still belong in the list: the
+  // panel is not gone, it is empty right now.
+  for (const panel of unclaimedPanels(panelsCache, rows, repoId)) html += panelRow(panel, [], pendingForPanel(panel.id));
+  return html;
+}
+// Did a repo leave any panel out of its task list? Used to decide whether an
+// otherwise-empty repo group still has something to show.
+export function hasPanelsFor(repoId) {
+  return panelsCache.some(panel => panel.repo_id === repoId);
+}
+
+// Which agent of a panel the user last looked at, so a panel row reopens where
+// they left it instead of jumping to the newest agent every time.
+const panelChoice = new Map();
+// Clicking a panel opens its agent in the dock — the same move as picking one in
+// the bar's chip. A panel with nothing running yet still opens whatever it has,
+// and a panel whose agents are all archived says so instead of guessing.
+export function openPanel(id) {
+  const panelId = Number(id);
+  const pending = pendingForPanel(panelId);
+  const members = taskOrder.map(taskId => tasksById[taskId])
+    .filter(tk => tk && tk.panel_id === panelId && tk.status !== "cleaned");
+  if (!members.length) {
+    if (pending.length) return focusPending(pending[0].tmpId);
+    return toast(I18N.t("task.panelNoAgents"), "error");
+  }
+  const remembered = members.find(tk => tk.id === panelChoice.get(panelId));
+  // Prefer a running agent, then the newest — the one a user is most likely to want.
+  const target = remembered || members.find(tk => taskLifecycle(tk).active) || members[0];
+  panelChoice.set(panelId, target.id);
+  connect(target.id);
+}
+
+// ---- editing a panel from its heading ----
+// A panel is a name and a description the user owns, so both are editable in
+// place (double-click the name) and the panel can be removed. Deleting never
+// takes its agents with it: the server drops them back to panels of their own.
+// `editingPanelId` holds the list's rebuild lock while the input is live, the same
+// way `editingTaskKey` protects a card's rename from the 4s poll.
+let editingPanelId = null;
+export function isEditingPanel() { return editingPanelId != null; }
+export function renamePanel(event, id) {
+  event.stopPropagation();
+  const span = event.currentTarget;
+  if (!span || editingPanelId === id) return;
+  const panel = panelsCache.find(candidate => candidate.id === id);
+  if (!panel) return;
+  editingPanelId = id;
+  const head = span.closest(".p-head");
+  const existingDesc = head?.parentNode?.querySelector(".p-meta");
+
+  const input = document.createElement("input");
+  input.className = "tname-edit grp-name-edit";
+  input.value = panel.title;
+  input.size = 1;                             // let flex size it, never force a wrap
+  // The description is the panel's second half, so it is edited in the same
+  // move: Tab (or a click) steps down to it, Enter commits both.
+  const desc = document.createElement("input");
+  desc.className = "panel-desc-edit";
+  desc.value = panel.description || "";
+  desc.placeholder = I18N.t("task.panelDescPh");
+  desc.setAttribute("aria-label", I18N.t("task.panelDescPh"));
+
+  let done = false;                           // guards Enter-then-blur double commit
+  const finish = async commit => {
+    if (done) return; done = true;
+    const next = input.value.trim();
+    const nextDesc = desc.value.trim();
+    const changed = next && (next !== panel.title || nextDesc !== (panel.description || ""));
+    if (commit && changed) {
+      input.disabled = true; desc.disabled = true;
+      input.classList.add("saving");
+      try {
+        const r = await api(`/api/panels/${id}`, {
+          method: "PATCH", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title: next, description: nextDesc }),
+        });
+        // Resolve again after the await: a poll may have replaced the cache entry.
+        const latest = panelsCache.find(candidate => candidate.id === id);
+        if (latest) { latest.title = r.title; latest.description = r.description; }
+        const open = tasksById[state.selectedTaskId];
+        if (open?.panel_id === id) paintPanelBar();
+      } catch (e) { toast(e.message, "error"); }
+    }
+    editingPanelId = null;
+    rerender();                               // rebuild the heading from the updated cache
+  };
+
+  const keys = e => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  };
+  input.onkeydown = desc.onkeydown = keys;
+  input.onclick = desc.onclick = e => e.stopPropagation();
+  input.ondblclick = desc.ondblclick = e => e.stopPropagation();
+  // Tabbing from the name into the description is not a commit; leaving both is.
+  input.onblur = e => { if (e.relatedTarget !== desc) finish(true); };
+  desc.onblur = () => finish(true);           // click away saves
+
+  span.style.display = "none";
+  span.after(input);
+  if (existingDesc) existingDesc.style.display = "none";
+  if (head?.parentNode) head.after(desc);
+  input.focus();
+  input.select();
+}
+
+// Removing a panel is safe by construction (its agents become panels of their
+// own), so the confirmation says what it means rather than warning about data
+// loss. The task list is refetched because the server clears their panel_id.
+export async function deletePanelConfirm(id) {
+  const panel = panelsCache.find(candidate => candidate.id === id);
+  if (!panel) return;
+  const ok = await confirmDialog(I18N.t("task.panelDeleteConfirm", { title: panel.title }), {
+    title: I18N.t("task.panelDelete"), okText: I18N.t("task.panelDelete"), danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api(`/api/panels/${id}`, { method: "DELETE" });
+    panelsCache = panelsCache.filter(candidate => candidate.id !== id);
+    if (tasksById[state.selectedTaskId]?.panel_id === id) closePanelSwitch();
+    await loadTasks();
+  } catch (e) { toast(e.message, "error"); }
+}
+
+// ---- the right bar's panel switcher ----
+// The open task's panel, and its other agents, right where you are working. The
+// switcher only navigates (connect) — it never starts, stops or re-points anything,
+// so it stays safe to use mid-conversation.
+let panelMenuOpen = false;
+const panelMembers = panelId => taskOrder.map(id => tasksById[id])
+  .filter(tk => tk && tk.panel_id === panelId && tk.status !== "cleaned");
+export function paintPanelBar() {
+  const el = $("term-panel"), menu = $("term-panel-menu");
+  if (!el) return;
+  const task = tasksById[state.selectedTaskId];
+  const panel = task?.panel_id == null ? null : panelMeta(task.panel_id, task.title, task.repo_id);
+  if (!panel) { closePanelSwitch(); el.hidden = true; return; }
+  el.hidden = false;
+  el.title = panel.description || I18N.t("task.panelSwitch");
+  $("term-panel-name").textContent = panel.title;
+  const count = $("term-panel-count"), members = panelMembers(panel.id), fill = panelCounts(panel, members, panelCap);
+  count.textContent = `${fill.total}/${fill.cap}`;
+  count.hidden = members.length < 2;
+  if (panelMenuOpen && menu) paintPanelMenu(panel, members, task.id);
+}
+// An agent's controls live in this menu now: the sidebar is the panel level, so
+// stopping, resuming, removing a worktree or deleting one agent happens on the
+// agent you are looking at, not on a card.
+function panelOptionOp(tk) {
+  const lifecycle = taskLifecycle(tk);
+  if (lifecycle.active) return { op: "archive", label: I18N.t("task.stopTitle"), glyph: `<span class="stop-ico" aria-hidden="true"></span>` };
+  if (lifecycle.resumable) return { op: "resume", label: I18N.t("task.resumeTitle"), glyph: `<span class="j-icon" data-icon="refresh" aria-hidden="true"></span>` };
+  if (tk.hasWorktree) return { op: "removeWt", label: I18N.t("task.removeWorktree"), glyph: `<span class="j-icon" data-icon="trash" aria-hidden="true"></span>` };
+  return { op: "delete", label: I18N.t("task.deleteRecord"), glyph: `<span class="j-icon" data-icon="trash" aria-hidden="true"></span>` };
+}
+function paintPanelMenu(panel, members, currentId) {
+  const menu = $("term-panel-menu");
+  const fill = panelCounts(panel, members, panelCap);
+  const options = members.map(tk => {
+    const runtime = taskRuntimePresentation(tk, I18N.t);
+    const action = panelOptionOp(tk);
+    return `<div role="option" aria-selected="${tk.id === currentId}" class="panel-opt${tk.id === currentId ? " on" : ""}" data-id="${tk.id}">
+      <span class="sdot ${runtime.dot}" title="${escapeText(runtime.label)}" aria-hidden="true"></span>
+      <span class="panel-opt-name">#${tk.id} ${escapeText(tk.title)}</span>
+      <span class="panel-opt-agent">${escapeText(tk.agent || "claude")}</span>
+      <button type="button" class="panel-opt-act" data-op="${action.op}" data-id="${tk.id}" title="${action.label}" aria-label="${action.label}">${action.glyph}</button>
+    </div>`;
+  }).join("");
+  const add = fill.full ? "" : `<button type="button" class="panel-opt panel-opt-add" data-add="1">
+      <span class="panel-opt-name">＋ ${I18N.t("task.panelAdd")}</span></button>`;
+  menu.innerHTML = (options || `<div class="panel-empty-note">${I18N.t("task.panelEmpty")}</div>`) + add;
+}
+export function togglePanelSwitch() {
+  if (panelMenuOpen) return closePanelSwitch();
+  const task = tasksById[state.selectedTaskId];
+  if (task?.panel_id == null) return;
+  panelMenuOpen = true;
+  $("term-panel-menu").hidden = false;
+  $("term-panel").setAttribute("aria-expanded", "true");
+  paintPanelBar();
+}
+export function closePanelSwitch() {
+  panelMenuOpen = false;
+  const menu = $("term-panel-menu");
+  if (menu) menu.hidden = true;
+  $("term-panel")?.setAttribute("aria-expanded", "false");
+}
+// Switching is the same move as clicking the panel's row: bring that agent's
+// session into the dock. The menu closes first so the bar repaints once. The pick
+// is remembered so the panel row reopens here next time.
+export function switchPanelAgent(id) {
+  const task = tasksById[Number(id)];
+  if (task?.panel_id != null) panelChoice.set(task.panel_id, Number(id));
+  closePanelSwitch();
+  connect(Number(id));
+}
+// The composer's "@" menu, resolved by the dock's own task cache: a task outside
+// a panel has no siblings to point at, so it gets no menu at all.
+export function panelMentionOptions(taskId, query = "") {
+  const task = tasksById[Number(taskId)];
+  if (!task || task.panel_id == null) return [];
+  return mentionOptions(panelMembers(task.panel_id), task.id, query);
+}
+const panelOps = { archive, resume, removeWt, delete: deleteTask };
+function runPanelOption(op, id) {
+  closePanelSwitch();
+  panelOps[op]?.(id);
+}
+export function initPanelSwitch() {
+  $("term-panel-menu")?.addEventListener("click", event => {
+    const act = event.target.closest(".panel-opt-act");
+    if (act) { event.stopPropagation(); return runPanelOption(act.dataset.op, Number(act.dataset.id)); }
+    const add = event.target.closest(".panel-opt-add");
+    if (add) {
+      const task = tasksById[state.selectedTaskId];
+      const panel = task?.panel_id == null ? null : panelMeta(task.panel_id, task.title, task.repo_id);
+      closePanelSwitch();
+      if (panel) openTaskModal(panel.repo_id ?? null, { panelId: panel.id });
+      return;
+    }
+    const option = event.target.closest(".panel-opt");
+    if (option) switchPanelAgent(option.dataset.id);
+  });
+  document.addEventListener("click", event => {
+    if (panelMenuOpen && !event.target.closest("#term-panel, #term-panel-menu")) closePanelSwitch();
+  });
 }
 
 export function taskCard(t, online, orderKey = null) {
@@ -667,7 +1046,9 @@ export async function loadTasks(options = {}) {
   // open card was one of them, clear the now-dangling selection.
   const keep = new Set(tasks.filter(t => t.status !== "cleaned").map(t => t.id));
   if (prunePanes(keep).includes(state.selectedTaskId)) state.selectedTaskId = null;
-  if (editingTaskKey != null) return true;   // keep the active rename input
+  await loadPanels(options);   // empty panels need their own rows in the same list
+  // keep whichever inline editor is open — a rename input, or a panel heading's
+  if (editingTaskKey != null || editingPanelId != null) return true;
   rerender();
   return true;
 }

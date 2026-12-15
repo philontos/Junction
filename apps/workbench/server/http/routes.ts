@@ -36,6 +36,8 @@ import { TaskPreparations } from "../task/preparation.js";
 import { taskLiveness } from "../task/runtime.js";
 import { restartTaskSession } from "../task/restart.js";
 import { buildDirectoryEnv, createDirectoryTask } from "../task/directory.js";
+import { createPanel, listPanels, panelById, panelAgentCount, panelWorkspaceError, updatePanel, deletePanel,
+  MAX_AGENTS_PER_PANEL } from "../task/panels.js";
 import { taskControlDir, taskCwd } from "../task/workspace.js";
 import { workspaceLayout } from "../task/workspace-layout.js";
 import { addTaskReference, type AddTaskReferenceResult } from "../task/addreference.js";
@@ -623,8 +625,48 @@ async function addReferenceOnThisNode(taskId: number, input: any) {
   }, taskId, input);
 }
 
+// A panel groups agents (tasks) that work on one thing. It has no worktree and
+// no session of its own; adding an agent is still the normal task creation flow,
+// carrying panel_id. Agents outside a panel see only themselves.
+// `max_agents` travels with the list so the UI can render "3/10" and hide the add
+// button itself — a client-side copy of the cap would drift from the real check.
+app.get("/api/panels", (_req, res) => res.json({ panels: listPanels(db), max_agents: MAX_AGENTS_PER_PANEL }));
+
+app.post("/api/panels", (req, res) => {
+  try {
+    return res.status(201).json(createPanel(db, req.body?.title, req.body?.description, req.body?.repo_id));
+  } catch (error: any) { return res.status(400).json({ error: error.message }); }
+});
+
+// Rename / re-describe. The panel's agents keep their sessions; this only edits
+// the grouping the sidebar shows.
+app.patch("/api/panels/:id", (req, res) => {
+  try { return res.json(updatePanel(db, req.params.id, req.body ?? {})); }
+  catch (error: any) { return res.status(400).json({ error: error.message }); }
+});
+
+// Removing a panel frees its agents into panels of their own instead of deleting
+// work, so there is nothing to force here.
+app.delete("/api/panels/:id", (req, res) => {
+  try { deletePanel(db, req.params.id); return res.json({ ok: true }); }
+  catch (error: any) { return res.status(400).json({ error: error.message }); }
+});
+
 app.post("/api/tasks", async (req, res) => {
-  const { repo_id, base_branch, title, prompt, provider_id, agent, agent_model, references } = req.body ?? {};
+  const { repo_id, base_branch, title, prompt, provider_id, agent, agent_model, references, panel_id } = req.body ?? {};
+  const panelId = panel_id == null ? null : Number(panel_id);
+  const panel = panel_id == null ? null : panelById(db, panelId);
+  if (panel_id != null && !panel) return res.status(400).json({ error: "面板不存在。" });
+  // An agent works in its panel's workspace. Without this a repo panel could take
+  // a directory task (or the reverse) and appear in two places in the sidebar.
+  // repo_id 0 is how a directory task names its workspace, so it maps to "no repo".
+  const workspaceError = panel && panelWorkspaceError(panel, Number(repo_id) || null);
+  if (workspaceError) return res.status(400).json({ error: workspaceError });
+  // The cap is a property of the panel, not of the request, so it is checked
+  // here rather than only in the UI that offers the button.
+  if (panelId != null && panelAgentCount(db, panelId) >= MAX_AGENTS_PER_PANEL) {
+    return res.status(409).json({ error: `一个面板最多 ${MAX_AGENTS_PER_PANEL} 个 agent。` });
+  }
   if (agent != null && !isAgentKind(agent)) return res.status(400).json({ error: "请选择有效的 Agent。" });
   const lang = langFromReq(req);
   const requestedHost = req.body?.host_id;
@@ -638,7 +680,7 @@ app.post("/api/tasks", async (req, res) => {
     try {
       return res.status(201).json(await createDirectoryTask(buildDirectoryEnv(db, NS, localRunner), {
         cwd: req.body?.cwd, cwdMode: req.body?.cwd_mode, title, prompt, agent: kind, model: agent_model,
-        providerId: provider?.id, env: providerEnv(provider), references,
+        providerId: provider?.id, env: providerEnv(provider), references, panelId,
       }));
     } catch (error: any) { return res.status(400).json({ error: error.message }); }
   }
@@ -666,6 +708,7 @@ app.post("/api/tasks", async (req, res) => {
       agent: agentKind,
       model: agent_model ?? null,
       references,
+      panelId,
     },
     req.body?.background === true ? task => res.status(202).json({ id: task.id, status: "creating", session: task.session, work_branch: task.workBranch }) : undefined,
   );
