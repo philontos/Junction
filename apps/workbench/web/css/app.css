@@ -445,9 +445,44 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .grp-del:hover { background: #f8514914; border-color: #f8514955; color: var(--red); }
 .grp-empty { font-size: 11.5px; color: var(--faint-2); padding: 2px 0 6px 16px; }
 .grp .card.task { width: calc(100% - var(--task-card-inset)); margin: 0 0 6px var(--task-card-inset); }
+/* A panel in the list: one row, the panel level. Its agents are not listed here —
+   the dock's chip picks which one you are looking at — so the row carries what the
+   panel is (name, description, how many of its agents run) and the two actions
+   that belong to the panel itself. */
+.panel-row { padding: 9px 10px 8px; margin-bottom: 7px; }
+.panel-row .p-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.panel-row .p-name { flex: 1; min-width: 0; font-weight: 600; font-size: 13px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-row .p-name::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 5px;
+  vertical-align: -2px; background: currentColor; opacity: .55;
+  mask: var(--icon-repository) center / contain no-repeat; -webkit-mask: var(--icon-repository) center / contain no-repeat; }
+.panel-row .p-count { flex: none; color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
+.panel-row .p-meta { margin-top: 3px; padding-left: 5px; font-size: 11.5px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-row.is-creating { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.panel-add { opacity: .55; }
+.panel-row:hover .panel-add, .panel-add:focus-visible { opacity: 1; }
+/* delete a panel: the same reserved, hover-revealed slot as a repo's 🗑 */
+.panel-del { opacity: 0; color: var(--faint); background: none; border-color: transparent; font-size: 13px; }
+.panel-row:hover .panel-del, .panel-del:focus-visible { opacity: 1; }
+.panel-del:hover { background: #f8514914; border-color: #f8514955; color: var(--red); }
+/* inline panel rename: sits where the name was, sized by the flex row */
+.grp-name-edit { flex: 1; min-width: 0; width: 100%; }
+/* the description half of the same edit, in the description line's own slot */
+.panel-desc-edit { display: block; box-sizing: border-box; width: calc(100% - 5px); height: 24px;
+  margin: 3px 0 0 5px; padding: 1px 6px; font: inherit; font-size: 11.5px; font-weight: 400;
+  color: var(--text); background: var(--surface-2); border: 1px solid var(--accent); border-radius: 5px; }
+.panel-desc-edit:disabled { color: var(--muted); border-color: var(--border-hover); }
 /* "local" tag on a repo-less task card */
 .tag-local { font-size: 10px; color: var(--accent-text); background: #d977571f; border: 1px solid #d9775744; border-radius: 999px; padding: 0 6px; margin-left: 4px; vertical-align: 1px; }
 .tm-lbl { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+/* "create an agent too" — one line: a small box and its label. The global form
+   rule gives every input width:100%, which stretched the checkbox into its own
+   full-width row and pushed the label under it, so the box is sized here. */
+.tm-agent-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.tm-agent-toggle:hover { color: var(--text); }
+.tm-agent-toggle input[type="checkbox"] { flex: none; width: 15px; height: 15px; margin: 0; padding: 0;
+  accent-color: var(--accent); cursor: pointer; }
 /* dispatch modal: agent segmented control (Claude Code | Codex | Kimi Code) */
 .agent-seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin-bottom: 9px; }
 .agent-opt { flex: 1; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
@@ -675,6 +710,39 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
    The flex override matters — `.termbar code` is flex:none, which would never shrink. */
 .term-claude { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; color: var(--faint); }
 .term-claude:hover { color: var(--text); border-color: var(--accent); }
+/* Same-panel agent switcher in the dock bar. The panel is the context, the list
+   is its agents; picking one only moves the dock to that agent's session. */
+.termbar { position: relative; }
+.term-panel { flex: none; max-width: 230px; height: 24px; margin: 0; padding: 0 8px;
+  display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--bg); color: var(--muted); font: inherit; font-size: 11.5px; }
+.term-panel[hidden] { display: none; }
+.term-panel:hover { color: var(--text); border-color: var(--accent); background: var(--surface-2); }
+#term-panel-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-panel-count { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+.term-panel-count[hidden] { display: none; }
+.panel-menu { position: absolute; top: calc(100% - 2px); left: 12px; z-index: 40; min-width: 240px; max-width: 380px;
+  padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  box-shadow: 0 12px 32px #00000040, 0 2px 6px #00000026; max-height: 60vh; overflow: auto; }
+.panel-menu[hidden] { display: none; }
+.panel-opt { width: 100%; margin: 0; padding: 6px 8px; display: flex; align-items: center; gap: 7px;
+  background: none; border: 0; border-radius: 6px; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; }
+.panel-opt:hover { background: var(--surface-2); }
+.panel-opt.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.panel-opt-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-opt-agent { flex: none; color: var(--faint); font-size: 10.5px; }
+.panel-empty-note { padding: 8px; color: var(--faint-2); font-size: 11.5px; }
+/* Rows are divs now (an option carries its own action button), so the affordances
+   that used to come from <button> are stated here. The action is the agent's own —
+   stop it, resume it, remove its worktree, delete the record. */
+.panel-opt[role="option"] { cursor: pointer; }
+.panel-opt-act { flex: none; width: 22px; height: 22px; margin: 0; padding: 0; display: inline-flex;
+  align-items: center; justify-content: center; background: none; border: 1px solid transparent;
+  border-radius: 5px; color: var(--faint); opacity: 0; }
+.panel-opt:hover .panel-opt-act, .panel-opt-act:focus-visible { opacity: 1; }
+.panel-opt-act:hover { color: var(--red-text); background: #f8514914; border-color: #f8514955; }
+.panel-opt-add { margin-top: 4px; color: var(--accent-text); border: 1px dashed var(--border); }
+.panel-opt-add:hover { border-color: var(--accent); }
 a { color: var(--accent-bar); }
 .hint { font-size: 11px; color: var(--faint); }
 .repo-field { display: block; margin-top: 10px; color: var(--muted); font-size: 11px; }
@@ -947,6 +1015,10 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
     padding: 6px max(10px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
     gap: 8px;
   }
+  /* The bar is narrow here: the panel chip shrinks to its title and the agent
+     list opens edge-to-edge instead of under the chip. */
+  .term-panel { max-width: 34vw; }
+  .panel-menu { left: 8px; right: 8px; min-width: 0; max-width: none; }
   #term-back {
     position: relative;
     display: inline-flex;

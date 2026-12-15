@@ -18,6 +18,7 @@ import { managedTaskDirectory } from "./workspace-layout.js";
 import { addTaskReference, type AddTaskReferenceEnv } from "./addreference.js";
 import { resolveReferenceInputs, listTaskReferences, TASK_WORKSPACE_INSTRUCTIONS, TASK_REFERENCE_MANIFEST, type TaskReferenceInput } from "./references.js";
 import { addReferenceSnapshotFromBranch, removeWorktree } from "../repo/git.js";
+import { contextServerSpec } from "../mcp/registration.js";
 
 export type DirectoryMode = "managed" | "existing";
 
@@ -33,6 +34,8 @@ export interface DirectoryOptions {
   providerId?: number | null;
   env?: Record<string, string>;
   references?: TaskReferenceInput[];
+  /** The panel this agent joins; omitted means a panel of its own. */
+  panelId?: number | null;
 }
 export interface DirectoryEnv {
   db: Database.Database;
@@ -90,9 +93,9 @@ export async function createDirectoryTask(env: DirectoryEnv, options: DirectoryO
   const title = options.title?.trim().slice(0, 200) || (destination.cwd ? `${options.agent} · ${path.basename(destination.cwd) || destination.cwd}` : "");
   const sid = options.agent === "claude" ? crypto.randomUUID() : null;
   const result = env.db.prepare(
-    "INSERT INTO tasks (kind,host_id,repo_id,base_branch,work_branch,title,prompt,worktree_path,session,status,cwd,cwd_mode,agent,agent_model,provider_id,claude_session) " +
-    "VALUES ('directory',?,0,'','',?,?,'','','creating',?,?,?,?,?,?)",
-  ).run(owner, title, options.prompt || null, destination.cwd || "", destination.mode, options.agent, options.model || null, options.providerId || null, sid);
+    "INSERT INTO tasks (kind,host_id,repo_id,base_branch,work_branch,title,prompt,worktree_path,session,status,cwd,cwd_mode,agent,agent_model,provider_id,claude_session,panel_id) " +
+    "VALUES ('directory',?,0,'','',?,?,'','','creating',?,?,?,?,?,?,?)",
+  ).run(owner, title, options.prompt || null, destination.cwd || "", destination.mode, options.agent, options.model || null, options.providerId || null, sid, options.panelId ?? null);
   const id = Number(result.lastInsertRowid);
   const session = `tdsp-${env.ns}-${id}-directory`;
   let cwd = destination.cwd || managedTaskDirectory(env.dataDir, id, env.workspaceRoot);
@@ -174,6 +177,7 @@ export async function startDirectorySession(runner: Runner, task: Task, options:
     restartExited: options.restartExited,
     workspaceInstructions: instructions, kimiAgentFile: kimiFile,
     sessionId, claudeSettings: settings, binary, addDirs: [control],
+    mcpServers: [contextServerSpec(task.id)],
   });
 }
 

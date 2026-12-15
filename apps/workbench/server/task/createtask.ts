@@ -7,7 +7,9 @@ import path from "node:path";
 import { writeTaskManifestFromDb } from "./taskmanifest.js";
 import { repositoryTaskDirectory } from "./workspace-layout.js";
 import { resolveCwd } from "../fleet/local.js";
+import { contextServerSpec } from "../mcp/registration.js";
 import type { AgentKind } from "../session/agent.js";
+import type { McpServerSpec } from "../agents/index.js";
 import type Database from "better-sqlite3";
 import { getOwnedTask } from "../core/ownership.js";
 import {
@@ -161,6 +163,7 @@ export interface RepoTaskEnv {
       addDirs?: string[];
       workspaceInstructions?: string;
       kimiAgentFile?: string;
+      mcpServers?: McpServerSpec[];
     },
   ): Promise<void>;
   // Tear down a partially-built worktree after a failed dispatch.
@@ -184,6 +187,8 @@ export interface CreateRepoOpts {
   agent?: AgentKind;
   model?: string | null;
   references?: TaskReferenceInput[];
+  /** The panel this agent joins; omitted means a panel of its own. */
+  panelId?: number | null;
 }
 
 export type CreateRepoResult =
@@ -209,9 +214,9 @@ export async function createRepoTask(env: RepoTaskEnv, repo: RepoRef, opts: Crea
   }
   const info = env.db
     .prepare(
-      "INSERT INTO tasks (repo_id, base_branch, work_branch, title, prompt, worktree_path, session, status, provider_id, agent, agent_model) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO tasks (repo_id, base_branch, work_branch, title, prompt, worktree_path, session, status, provider_id, agent, agent_model, panel_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
     )
-    .run(repo.id, opts.baseBranch, "", opts.title, opts.prompt || null, "", "", "creating", opts.providerId ?? null, agent, opts.model ?? null);
+    .run(repo.id, opts.baseBranch, "", opts.title, opts.prompt || null, "", "", "creating", opts.providerId ?? null, agent, opts.model ?? null, opts.panelId ?? null);
   const id = Number(info.lastInsertRowid);
   const s = slug(opts.title);
   const workBranch = `feat/${id}-${s}`;
@@ -292,6 +297,7 @@ export async function createRepoTask(env: RepoTaskEnv, repo: RepoRef, opts: Crea
       model: opts.model,
       workspaceInstructions: TASK_WORKSPACE_INSTRUCTIONS,
       kimiAgentFile: kimiWorkspaceAgentPath(worktree),
+      mcpServers: [contextServerSpec(id)],
     });
     env.db.prepare("UPDATE tasks SET status='running' WHERE id=?").run(id);
     await env.writeManifest(id);

@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { CodexRpc } from "./codex-rpc.js";
 import { taskMarker } from "./workspace.js";
-import type { LaunchContext, LaunchOpts, CommandRunner } from "./types.js";
+import type { LaunchContext, LaunchOpts, CommandRunner, McpServerSpec } from "./types.js";
 
 export type CodexBinding = { version: 1; threadId: string; cwd: string; socket: string; binary: string; nativePath?: string };
 const bindingFile = (dataDir: string, session: string) => path.join(dataDir, "agent-sessions", "codex", createHash("sha256").update(session).digest("hex") + ".json");
@@ -14,6 +14,29 @@ export async function initializeCodex(rpc: Rpc) {
   await rpc.request("initialize", { clientInfo: { name: "junction", title: "Junction", version: "1" },
     capabilities: { experimentalApi: true, requestAttestation: false } });
   rpc.send({ method: "initialized", params: {} });
+}
+
+/**
+ * Codex takes config as dotted keys (the same semantics as `codex -c`), so each
+ * server becomes one path plus its values. These are added alongside the user's
+ * own servers, never as a replacement for them.
+ */
+export function codexMcpConfig(servers?: McpServerSpec[]): Record<string, unknown> {
+  const config: Record<string, unknown> = {};
+  for (const server of servers ?? []) {
+    // The name becomes part of a config path, so a bad one must fail loudly
+    // rather than disappear into a key Codex cannot read.
+    if (!/^[a-z][a-z0-9_]{0,63}$/.test(server.name)) throw new Error("MCP 服务器名称无效。");
+    if (!server.args.every(arg => typeof arg === "string")) throw new Error("MCP 服务器参数无效。");
+    config[`mcp_servers.${server.name}.command`] = server.command;
+    config[`mcp_servers.${server.name}.args`] = server.args;
+    if (server.env) config[`mcp_servers.${server.name}.env`] = server.env;
+    // Codex asks the client before every MCP call by default. "writes" keeps that
+    // question for a tool that writes, and drops it for one whose annotations say
+    // read-only; verified against a live turn with this server.
+    if (server.readOnly) config[`mcp_servers.${server.name}.approval_mode`] = "writes";
+  }
+  return config;
 }
 export async function readCodexBinding(dataDir: string, session: string, cwd?: string): Promise<CodexBinding | null> {
   try {
@@ -56,12 +79,18 @@ export async function prepareCodexLaunch({ runner, session, cwd, opts }: LaunchC
       // original terminal rather than claiming unsupported web capabilities.
       if (thread.historyMode !== "paginated") return legacy();
     }
+    // Dotted keys, the same semantics as `codex -c`. Each server is added next to
+    // whatever the user already configured in ~/.codex/config.toml.
+    const config: Record<string, unknown> = {
+      ...(opts.addDirs?.length ? { "sandbox_workspace_write.writable_roots": opts.addDirs } : {}),
+      ...codexMcpConfig(opts.mcpServers),
+    };
     const result = threadId
       ? await rpc.request("thread/resume", { threadId, excludeTurns: true })
       : await rpc.request("thread/start", { cwd, approvalPolicy: "on-request", sandbox: "danger-full-access",
         ...(opts.model?.trim() ? { model: opts.model.trim() } : {}),
         ...(opts.workspaceInstructions?.trim() ? { developerInstructions: opts.workspaceInstructions } : {}),
-        ...(opts.addDirs?.length ? { config: { "sandbox_workspace_write.writable_roots": opts.addDirs } } : {}) });
+        ...(Object.keys(config).length ? { config } : {}) });
     if ((await fs.realpath(result.thread.cwd)) !== (await fs.realpath(cwd)) || !/^[\w-]{1,128}$/.test(result.thread.id)) {
       throw new Error("Codex 会话与任务工作目录不匹配。");
     }

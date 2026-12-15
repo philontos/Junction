@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { query, getSessionMessages, type Options, type Query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import { AgentOperationError, type AgentEvent, type AgentItem, type AgentInteraction, type AgentModel, type AgentSession, type AgentState } from './session.js';
+import type { McpServerSpec } from './types.js';
 import { ClaudeContent } from './claude-content.js';
 import { claudeActivity } from './claude-activity.js';
 import { ClaudeHistory } from './claude-history.js';
@@ -12,11 +13,34 @@ import { claudeQuota, readQuota } from './quota.js';
 export type ClaudeSessionOptions = {
   threadId: string; cwd: string; binary: string; projection: string; resume?: boolean;
   prompt?: string | null; model?: string | null; instructions?: string | null; settings?: string; addDirs?: string[];
+  /** Task-scoped MCP servers. Registered alongside the user's own, never instead of them. */
+  mcpServers?: McpServerSpec[];
   // Only trusted native fixtures inject SDK options. Launch files never load these.
   testOptions?: Partial<Options>;
 };
 type Factory = typeof query;
 const json = (v: unknown) => JSON.stringify(v, null, 2) || '';
+
+/**
+ * The SDK's stdio shape for the task's declared servers. Returned as a spread so
+ * an absent list changes nothing — the user's own servers stay untouched.
+ *
+ * A server may name its read-only tools; those are auto-allowed under the SDK's
+ * `mcp__<server>__<tool>` convention so a routine read does not become an
+ * approval prompt. Nothing else is granted: the person's own allow rules and the
+ * workbench's approval UI remain authoritative for every other call.
+ */
+export function claudeMcpOption(servers?: McpServerSpec[]): { mcpServers?: NonNullable<Options['mcpServers']>; allowedTools?: string[] } {
+  if (!servers?.length) return {};
+  const allowedTools = servers.flatMap(server => (server.allowedTools ?? []).map(tool => `mcp__${server.name}__${tool}`));
+  return {
+    mcpServers: Object.fromEntries(servers.map(server => [server.name, {
+      type: 'stdio' as const, command: server.command, args: server.args,
+      ...(server.env ? { env: server.env } : {}),
+    }])),
+    ...(allowedTools.length ? { allowedTools } : {}),
+  };
+}
 const nativeUuid = (id: string): `${string}-${string}-${string}-${string}-${string}` => { const hex = createHash('sha256').update(id).digest('hex'); return `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`; };
 const supportedSchema = (schema: any) => schema?.type === 'object' && Object.values(schema.properties || {}).every((p: any) => ['string','boolean','integer','number'].includes(p.type));
 
@@ -89,6 +113,9 @@ export class ClaudeSession implements AgentSession {
       systemPrompt: { type: 'preset', preset: 'claude_code', ...(this.options.instructions ? { append: this.options.instructions } : {}) },
       includePartialMessages: true, persistSession: true,
       extraArgs: { 'replay-user-messages': null },
+      // Added to whatever the user already configured; strictMcpConfig stays off so
+      // their own servers keep working.
+      ...claudeMcpOption(this.options.mcpServers),
       // Leave permission modes, allow rules and sandbox settings to native policy.
       canUseTool: (name, args, options) => this.permission(name, args, options),
       onElicitation: (request, options) => this.elicitation(request, options.signal),

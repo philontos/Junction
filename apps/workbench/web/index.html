@@ -49,6 +49,13 @@
         <button id="tm-live" type="button" class="on" onclick="setReadMode('live')" data-i18n="read.tabLive"></button>
       </div>
       <span id="term-title" data-i18n="term.notConnected"></span>
+      <!-- Same-panel agent switcher: the panel's agents are alternatives, so the
+           bar offers them as a list instead of making you go back to the sidebar.
+           Hidden for a task that has no panel of its own. -->
+      <button id="term-panel" class="term-panel" type="button" hidden onclick="event.stopPropagation();togglePanelSwitch()" data-i18n-title="task.panelSwitch" aria-haspopup="true" aria-expanded="false">
+        <span id="term-panel-name"></span><span id="term-panel-count" class="term-panel-count" hidden></span><span class="cs-caret" aria-hidden="true"></span>
+      </button>
+      <div id="term-panel-menu" class="panel-menu" hidden role="listbox"></div>
       <span id="term-status" class="term-status" role="status" aria-live="polite"></span>
       <button id="term-attach" class="attach-btn" type="button" data-i18n="term.attach" data-i18n-title="term.attachCopy"></button>
       <code id="term-claude" class="term-claude" style="display:none"></code>
@@ -126,12 +133,13 @@
 <div id="task-modal" class="modal-bg" style="display:none">
   <div class="modal">
     <h2 style="margin-bottom:12px"><span data-i18n="task.modalTitle"></span> · <span id="tm-repo" style="color:var(--accent-text)"></span></h2>
+    <!-- A panel is what gets created here. Its own fields sit above the agents:
+         title + optional description, then the repository it belongs to. A bare
+         panel opened from the shell simply leaves the repository empty. -->
+    <input id="t-panel-title" maxlength="200" data-i18n-ph="task.panelTitlePh" />
+    <textarea id="t-panel-desc" rows="2" data-i18n-ph="task.panelDescPh"></textarea>
     <!-- agent axis: which coding-agent CLI runs the task. The selected node runs
          the same agent locally, whether this is the controller or a remote node. -->
-    <div id="t-agent-sec">
-      <label class="tm-lbl" data-i18n="task.agentLabel"></label>
-      <div id="t-agent-seg" class="agent-seg" role="group" aria-label="Agent"></div>
-    </div>
     <div id="t-workspace-sec">
       <label class="tm-lbl" for="t-workspace" data-i18n="task.workspaceLabel"></label>
       <select id="t-workspace" onchange="selectTaskWorkspace()"></select>
@@ -140,6 +148,12 @@
         <label class="tm-lbl" for="t-cwd" data-i18n="task.cwdLabel"></label>
         <input id="t-cwd" placeholder="~/Projects/my-project" maxlength="4096" autocomplete="off" spellcheck="false" />
       </div>
+    </div>
+    <label class="tm-agent-toggle" id="t-with-agent-row"><input type="checkbox" id="t-with-agent" checked onchange="toggleAgentFields()" /> <span data-i18n="task.withAgent"></span></label>
+    <div id="t-agent-fields">
+    <div id="t-agent-sec">
+      <label class="tm-lbl" data-i18n="task.agentLabel"></label>
+      <div id="t-agent-seg" class="agent-seg" role="group" aria-label="Agent"></div>
     </div>
     <div id="t-repo-options">
     <label class="tm-lbl" data-i18n="task.baseLabel"></label>
@@ -187,6 +201,7 @@
       <label class="tm-lbl" data-i18n="agent.modelLabel"></label>
       <input id="t-codex-model" data-i18n-ph="agent.codexModelPh" />
       <div id="t-agent-auto-note" class="hint j-icon-before" data-icon="unlock" style="margin-top:2px" data-i18n="agent.codexAutoNote"></div>
+    </div>
     </div>
     <div class="dlg-actions">
       <button class="sec" data-i18n="dialog.cancel" onclick="cancelTaskModal()"></button>

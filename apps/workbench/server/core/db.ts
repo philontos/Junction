@@ -63,6 +63,15 @@ export interface Task {
   provider_id: number | null;      // alternate model backend; NULL == default claude login
   agent: string;                   // which coding-agent CLI runs the task: claude | codex | kimi
   agent_model: string | null;      // codex/kimi: the -m model; NULL == the node's default model
+  panel_id?: number | null;        // the panel this agent belongs to; absent/NULL == a panel of its own
+}
+
+export interface Panel {
+  id: number;
+  repo_id: number | null;          // null = a bare panel opened from the shell
+  title: string;
+  description: string | null;
+  created_at: string;
 }
 
 export interface TaskReference {

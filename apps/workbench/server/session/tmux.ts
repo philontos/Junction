@@ -1,5 +1,5 @@
 import type { CommandRunner } from "../fleet/runner.js";
-import { agentAdapter, AGENT_KINDS, type AgentKind, type LaunchOpts } from "../agents/index.js";
+import { agentAdapter, AGENT_KINDS, type AgentKind, type LaunchOpts, type McpServerSpec } from "../agents/index.js";
 import { readSessionRuntimes } from "./runtime.js";
 import { randomUUID } from "node:crypto";
 import { recordSessionRelease } from '../cloud/release-usage.js';
@@ -97,6 +97,7 @@ export async function startSession(
     model?: string | null;
     addDirs?: string[];
     workspaceInstructions?: string | null;
+    mcpServers?: McpServerSpec[];
     kimiAgentFile?: string | null;
     sessionId?: string;
     claudeSettings?: string;
