@@ -69,11 +69,17 @@ export function collaborationBoundTask(id) {return (directory.bindings || []).so
 async function join() {
   joinTask({call,dialog,onJoined:async room=>{await refreshDirectory();openSpace(room.id);}});
 }
-export async function createSpace(title,description,environment) {
+export async function createSpace(title,description,environment,agent=null) {
   const device=$('cloud-device-switcher')?.dataset.deviceId;
   if(!device) throw new Error('尚未读取执行设备，请稍后重试。');
   const room=await call('/rooms',{title,description,environment:{...environment,device}});
-  await refreshDirectory();openSpace(room.id);return room;
+  // The form's checkbox promises one agent along with the space, so the choice
+  // made in the picker has to travel here. A failure still leaves the space
+  // usable — its own "＋ 新建 Agent 实例" is right there.
+  let failed=null;
+  if(agent) try { await call('/rooms/'+room.id+'/actors',{device,agent,description:'',instance:crypto.randomUUID()}); }
+  catch(error) { failed=error.message; }
+  await refreshDirectory();openSpace(room.id);if(failed)toast(failed,'error');return room;
 }
 function openSpace(id) {
   const room=directory.rooms.find(r=>r.id===id),pane='space:'+id;
