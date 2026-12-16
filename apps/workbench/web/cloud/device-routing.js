@@ -1,6 +1,5 @@
 // Browser-local routing preference, never an execution credential. Ownership
 // and one-use login are still checked by the gateway and the selected node.
-import { withContext, withView } from './context-link.js';
 // Archived direct-loopback routing is enabled only by server configuration.
 // Old browser preferences cannot opt a user back into it.
 export const legacyLocalWorkspaceEnabled = () => globalThis.document?.querySelector('meta[name="junction-legacy-local-workspace"]')?.content === 'true';
@@ -45,13 +44,13 @@ export function forgetLocalDevice(user, device) {
   remembered.delete(user);
   try { localStorage.removeItem(key(user)); } catch {}
 }
-export function beginLocalConfirmation(user, device, origin, task, context, view) {
+export function beginLocalConfirmation(user, device, origin, task) {
   if (!user || !uuid(device) || !localOrigin(origin)) return '';
   const known = localDevice(user);
   if (known?.device === device && known.origin === origin) return '';
   const nonce = crypto.randomUUID();
   try {
-    sessionStorage.setItem(pendingKey, JSON.stringify({ nonce, user, device, origin, task: validTask(task) ? task : null, context, view: view === 'contexts' ? view : undefined, expires: Date.now() + 120000 }));
+    sessionStorage.setItem(pendingKey, JSON.stringify({ nonce, user, device, origin, task: validTask(task) ? task : null, expires: Date.now() + 120000 }));
     return nonce;
   } catch { return ''; } // Storage restrictions must not block local work.
 }
@@ -61,12 +60,12 @@ export function confirmLocalDevice(nonce, device, user) {
   if (!pending || !nonce || pending.nonce !== nonce || pending.device !== device || pending.user !== user || pending.expires <= Date.now() || !uuid(device) || !localOrigin(pending.origin)) throw new Error('本机确认已失效，请重新连接这台电脑。');
   sessionStorage.removeItem(pendingKey);
   // Finish a confirmation that was already in flight when the gateway changed
-  // policy, preserving its task/Context without returning to the old listener.
-  if (!legacyLocalWorkspaceEnabled()) return withView(withContext(devicePath(device, user, pending.task), pending.context), pending.view);
+  // policy, preserving its task without returning to the old listener.
+  if (!legacyLocalWorkspaceEnabled()) return devicePath(device, user, pending.task);
   // Only the same tab that initiated the login can confirm it. The callback
   // runs after the loopback node has accepted its own device-bound login code.
   rememberLocalDevice(user, device, pending.origin);
-  return withView(withContext(pending.origin + '/local/open' + (validTask(pending.task) ? '?task=' + encodeURIComponent(pending.task) : ''), pending.context), pending.view);
+  return pending.origin + '/local/open' + (validTask(pending.task) ? '?task=' + encodeURIComponent(pending.task) : '');
 }
 
 // A navigation preference only: lists and execution still require ownership.

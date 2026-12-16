@@ -14,6 +14,7 @@ import { createApp } from "./http/app.js";
 import { attachWs } from "./http/ws.js";
 import { listOwnedTasks } from "./core/ownership.js";
 import { restoreKeepAwake } from "./onboarding/power.js";
+import { migrateLegacyWorkbench } from "./cloud/legacy-workbench.js";
 import { configureCloudNetworkFromEnv } from "./cloud/network.js";
 
 configureCloudNetworkFromEnv();
@@ -76,6 +77,7 @@ try {
   // Background work begins only after every listener is ready. A failed bind
   // therefore cannot leave a probe timer or caffeinate child keeping a broken
   // startup process alive.
+  void migrateLegacyWorkbench(db).then(() => { for (const {id} of listOwnedTasks(db)) syncTaskManifest(id); });
   startLivenessLoop();
   restoreKeepAwake(db);
 } catch (error) {

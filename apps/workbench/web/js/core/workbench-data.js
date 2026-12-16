@@ -46,7 +46,7 @@ export function warmWorkbenchData(user, device) {
       const ok = warming === entry && results.every(result => result.status === 'fulfilled');
       if (!ok && warming === entry) warming = null;
       return ok;
-    } catch { return false; } // Optional warmup never blocks Context or entry.
+    } catch { return false; } // Optional warmup never blocks device management or entry.
   })();
   return entry.promise;
 }

@@ -94,10 +94,9 @@ test('rejected one-use credentials show the error and are never automatically re
   assert.equal(ready, true);
 });
 
-test('local recovery retains the Context surface as well as the selected task', async () => {
-  url.search = '?task=48&view=contexts';
+test('local recovery retains the selected task and discards retired Context navigation', async () => {
+  url.search = '?task=48&view=contexts&context=old-context&revision=old-revision';
   await run();
   const target = new URL(redirects[0]);
-  assert.equal(target.searchParams.get('view'), 'contexts');
-  assert.equal(target.searchParams.get('task'), '48');
+  assert.deepEqual([...target.searchParams], [['task', '48']]);
 });

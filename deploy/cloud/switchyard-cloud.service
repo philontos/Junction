@@ -1,6 +1,6 @@
 [Unit]
 Description=Switchyard cloud web and node gateway
-After=network-online.target junction.service
+After=network-online.target
 Wants=network-online.target
 [Service]
 User=switchyard-cloud

@@ -11,10 +11,9 @@ import { createBranchLoader, renderBranchError } from "../core/branches.js";
 import { $, api } from "../core/dom.js";
 import { requireDirectoryTasks, populateWorkspaceOptions, workspaceSelection } from "../core/directory-tasks.js";
 import { toast, showLoading, hideLoading } from "../core/feedback.js";
-import { confirmDialog, confirmDialogWithCheckbox } from "../core/dialog.js";
+import { promptDialog, confirmDialog, confirmDialogWithCheckbox } from "../core/dialog.js";
 import { Selects } from "../core/select.js";
 import { state } from "../core/state.js";
-import { collaborationAvailable, createSpace } from './collaboration.js';
 import { taskLifecycle, taskRuntimePresentation } from "../core/task-lifecycle.js";
 import { openPty, disposePty, prunePanes, setClaudeSession, setTaskReferences,
          openPending, updatePending, failPending, closePending, pendingIsActive, showPending } from "./terminal.js";
@@ -267,14 +266,6 @@ export function openTaskModal(repoId = null, options = {}) {
   refreshAgentChoices(nodeTask?.hostId ?? null);
   sheetOpened();   // claim the mobile history entry BEFORE the sheet paints (list still on the glass)
   $("task-modal").style.display = "flex";
-  $("task-modal").classList.toggle("space-create", collaborationAvailable());
-  if (collaborationAvailable()) {
-    $("t-prompt").placeholder = "任务原则、目标与约束（可选）";
-    const existing = $("t-workspace").querySelector('option[value="directory"]');
-    // A repo-less panel's agents are directory tasks, so that mode stays open
-    // when the panel is fixed — only a free-standing space is repo-only.
-    if (existing) existing.disabled = !boundPanel;
-  }
   if (modalProviderAvailable) refreshProviders();      // fill the target node's backend picker
   setTimeout(() => $("t-title").focus(), 30);
 }
@@ -311,7 +302,6 @@ export function toggleAgentFields() {
 // here. Branches are listed live by the node itself (its mirror is over there);
 // title and prompt behave exactly like a local dispatch.
 export function openNodeTaskModal(hostId, repoId) {
-  $("task-modal").classList.remove("space-create");
   const repo = state.fleet[hostId]?.repos?.find(r => r.id === repoId && (!r.status || r.status === "ready"));
   if (!repo) return toast(t("toast.repoNotReady"), "error");
   nodeTask = { hostId, repo };
@@ -453,20 +443,6 @@ export async function addTask() {
   if (directoryCheckPending) return;
   if ((nodeTask || taskRepoId) && !taskBranchLoader.ready) return toast(t("task.branchesRequired"), "error");
   if (nodeTask) return addNodeTask();
-  if (collaborationAvailable()) {
-    const references=referencePayload();
-    if(references==null)return toast(t("toast.taskFieldsRequired"),"error");
-    // Same form, cloud side: the checkbox creates the space's first agent, so
-    // the picker above it has to be the one that decides which CLI runs.
-    const withAgent=$("t-with-agent").checked;
-    directoryCheckPending = true;
-    try {
-      await createSpace($("t-title").value.trim(), $("t-prompt").value, {references,repo_id:taskRepoId,base_branch:taskRepoId?Selects["t-base"].value:null}, withAgent?selectedAgent:null);
-      closeTaskModal();
-    } catch(error) { toast(error.message,"error"); }
-    finally { directoryCheckPending = false; }
-    return;
-  }
   // The panel is what this form creates; the agent under it is optional. Every
   // check that can refuse the submission runs FIRST: writing the panel before
   // them leaves an empty panel behind on a typo, and the retry then collides with
@@ -512,7 +488,7 @@ export async function addTask() {
   }
   if (!withAgent) {
     closeTaskModal();
-    await loadPanels();
+    await loadTasks();
     return toast(t("task.panelCreate"), "success");
   }
   // provider_id belongs to the target node's own provider catalog. A hidden picker
@@ -694,6 +670,18 @@ function rejectPending(tmpId, message) {
 let panelsCache = [], panelCap = 10;
 export async function loadPanels(options = {}) {
   const payload = await readWorkbenchData("/api/panels", options).catch(() => null);
+  let notice=document.getElementById('migration-notice');
+  if (!notice) { notice=document.createElement('div'); notice.id='migration-notice'; notice.className='migration-notice'; document.querySelector('.wrap').prepend(notice); }
+  notice.hidden=!['pending','checking'].includes(payload?.migration?.state);
+  notice.replaceChildren();
+  if (!notice.hidden) {
+    const message=document.createElement('span'); message.textContent=payload.migration.error || '正在恢复旧任务分组，本机会话可继续使用…'; notice.append(message);
+    if (payload.migration.state==='pending') {
+      const retry=document.createElement('button'); retry.className='sec'; retry.textContent='重试';
+      retry.onclick=async()=>{retry.disabled=true;try{await api('/api/migration/retry',{method:'POST'});await loadTasks();}catch(e){toast(e.message,'error');}finally{retry.disabled=false;}};
+      notice.append(retry);
+    }
+  }
   if (Array.isArray(payload?.panels)) panelsCache = payload.panels;
   if (Number.isSafeInteger(payload?.max_agents) && payload.max_agents > 0) panelCap = payload.max_agents;
   return panelsCache;
@@ -716,6 +704,7 @@ function panelRow(panel, members, pending) {
       ? `<span class="sdot live" aria-hidden="true"></span>`
       : `<span class="sdot" aria-hidden="true"></span>`;
   const add = fill.full ? "" : `<button class="grp-act panel-add" title="${I18N.t("task.panelAdd")}" aria-label="${I18N.t("task.panelAdd")}" onclick="event.stopPropagation();openTaskModal(${panel.repo_id ?? "null"},{panelId:${panel.id}})"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></button>`;
+  const legacy = panel.legacy ? `<button class="sec panel-legacy" onclick="event.stopPropagation();showLegacyPanel(${panel.id})">旧记录</button>` : "";
   const del = `<button class="grp-act panel-del" title="${I18N.t("task.panelDelete")}" aria-label="${I18N.t("task.panelDelete")}" onclick="event.stopPropagation();deletePanelConfirm(${panel.id})"><span class="j-icon" data-icon="trash" aria-hidden="true"></span></button>`;
   const meta = pending.length
     ? I18N.t("task.panelCreating")
@@ -725,7 +714,7 @@ function panelRow(panel, members, pending) {
         ? I18N.t("task.panelMeta", { agents: members.length, running })
         : I18N.t(fill.archived ? "task.panelArchived" : "task.panelEmpty");
   return `<div class="card panel-row${pending.length ? " is-creating" : ""}" data-panel="${panel.id}" onclick="openPanel(${panel.id})">
-    <div class="p-head">${dot}<span class="p-name" title="${I18N.t("task.panelRenameHint")}" ondblclick="renamePanel(event,${panel.id})">${escapeText(panel.title)}</span><span class="p-count">${fill.total}/${fill.cap}</span>${add}${del}</div>
+    <div class="p-head">${dot}<span class="p-name" title="${I18N.t("task.panelRenameHint")}" ondblclick="renamePanel(event,${panel.id})">${escapeText(panel.title)}</span><span class="p-count">${fill.total}/${fill.cap}</span>${legacy}${add}${del}</div>
     <div class="p-meta">${meta}</div>
   </div>`;
 }
@@ -748,6 +737,44 @@ export function panelLayout(repoId, tasks, orderKey) {
 // otherwise-empty repo group still has something to show.
 export function hasPanelsFor(repoId) {
   return panelsCache.some(panel => panel.repo_id === repoId);
+}
+
+// A one-time import preserves unsent material as read-only records. Reusing a
+// draft opens the ordinary node form; it never replays a cloud request.
+export async function showLegacyPanel(panelId) {
+  let record;
+  try { record=await api(`/api/panels/${panelId}/legacy`); } catch(e){return toast(e.message,'error');}
+  const panel=panelsCache.find(p=>p.id===panelId);
+  const dialog=document.createElement('dialog'); dialog.className='modal confirmation-dialog legacy-dialog';
+  const title=document.createElement('h2'); title.textContent='旧记录 · '+(panel?.title || record.title);
+  const note=document.createElement('p'); note.textContent='这些记录已保存在此设备。未发送的消息不会自动发送；未启动的实例可重新填写创建。';
+  const close=document.createElement('button'); close.className='sec'; close.textContent='关闭'; close.onclick=()=>dialog.close();
+  dialog.append(title,note,close);
+  for(const issue of record.issues || []) {const line=document.createElement('p');line.textContent=issue;dialog.append(line);}
+  for(const actor of record.actors || []) {
+    const row=document.createElement('section'); row.className='legacy-record';
+    const name=document.createElement('strong');name.textContent=(actor.name || '未命名实例')+' · '+actor.agent;
+    const desc=document.createElement('p'); desc.textContent=actor.description || '';
+    if(actor.pending_configuration)desc.textContent+='\n带入名称与 Agent；工作区和初始消息请在新建表单中核对。';
+    row.append(name,desc);
+    if (actor.pending_configuration===true && ['claude','codex','kimi','pi'].includes(actor.agent)) {
+      const create=document.createElement('button');create.className='sec';create.textContent='填写新实例';
+      create.onclick=()=>{
+        dialog.close();openTaskModal(panel?.repo_id ?? null,{panelId});selectAgent(actor.agent);
+        $('t-title').value=actor.name || ''; $('t-prompt').value=record.description || '';
+      };
+      row.append(create);
+    }
+    dialog.append(row);
+  }
+  const states={ready:'原待发送',dispatching:'原发送中',unknown:'原结果待核对',delivered:'原已投递',failed:'原投递失败',rejected:'原已拒绝'};
+  for(const request of record.requests || []) {
+    const row=document.createElement('section');row.className='legacy-record';
+    const heading=document.createElement('strong');heading.textContent=states[request.state] || '旧消息';
+    const text=document.createElement('p');text.textContent=request.text || '';
+    row.append(heading,text);dialog.append(row);
+  }
+  dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
 }
 
 // Which agent of a panel the user last looked at, so a panel row reopens where
@@ -905,6 +932,7 @@ function paintPanelMenu(panel, members, currentId) {
       <span class="sdot ${runtime.dot}" title="${escapeText(runtime.label)}" aria-hidden="true"></span>
       <span class="panel-opt-name">#${tk.id} ${escapeText(tk.title)}</span>
       <span class="panel-opt-agent">${escapeText(tk.agent || "claude")}</span>
+      <button type="button" class="panel-opt-act" data-op="rename" data-id="${tk.id}" aria-label="重命名 ${escapeText(tk.title)}">重命名</button>
       <button type="button" class="panel-opt-act" data-op="${action.op}" data-id="${tk.id}" title="${action.label}" aria-label="${action.label}">${action.glyph}</button>
     </div>`;
   }).join("");
@@ -944,8 +972,16 @@ export function panelMentionOptions(taskId, query = "") {
   return mentionOptions(panelMembers(task.panel_id), task.id, query);
 }
 const panelOps = { archive, resume, removeWt, delete: deleteTask };
-function runPanelOption(op, id) {
+async function runPanelOption(op, id) {
   closePanelSwitch();
+  if (op==='rename') {
+    const current=tasksById[id]?.title || '';
+    const next=await promptDialog('实例名称', {title:'重命名实例',value:current});
+    if (!next?.trim() || next.trim()===current) return;
+    try { const result=await api(`/api/tasks/${id}`,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:next.trim()})}); if(state.selectedTaskId===id)$('term-title').textContent=`#${id} ${result.title}`; await loadTasks(); paintPanelBar(); }
+    catch(e){toast(e.message,'error');}
+    return;
+  }
   panelOps[op]?.(id);
 }
 export function initPanelSwitch() {

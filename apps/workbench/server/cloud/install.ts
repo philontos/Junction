@@ -85,7 +85,6 @@ if (!config) {
 if(config.instance_id!==instance)throw new Error('设备标识与现有配置不一致，请保留节点目录并联系维护者。');
 await progress('running');
 const tokenFile=path.join(dir,'device.token');save(tokenFile,config.device_token+'\n');
-save(path.join(dir,'junction.json'),JSON.stringify({url:origin,default_account:'device',accounts:[{id:'device',label:config.user_id,token_file:tokenFile}]},null,2)+'\n');
 // Separate profile and service label: no existing Switchyard installation or
 // task namespace is adopted, stopped, or overwritten.
 const id=crypto.createHash('sha256').update(origin).digest('hex').slice(0,16);
@@ -137,7 +136,7 @@ const verify=async(expectedRoot:string,since:number,complete=false)=>{
       const runtime=JSON.parse(fs.readFileSync(path.join(dir,'runtime.json'),'utf8'));
       if(runtime.device_id===config.device_id && runtime.root===expectedRoot && runtime.started_at>=since && runtime.state==='online'){
         process.kill(runtime.pid,0);
-        const response=await fetch(`http://127.0.0.1:${runtime.port}/api/junction/connection`,{signal:AbortSignal.timeout(1500)});
+        const response=await fetch(`http://127.0.0.1:${runtime.port}/api/tasks/options`,{signal:AbortSignal.timeout(1500)});
         if(response.ok){if(complete)await progress('succeeded','complete',1);return;}
       }
     }catch{}

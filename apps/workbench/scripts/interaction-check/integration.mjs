@@ -139,16 +139,12 @@ try {
   assert.equal(test.writes.filter(x=>x.text==='next draft while remote is pending').length,1,'no reconnect replay');
   assert.equal(await cdp.evaluate(`document.getElementById('ti-field').value`),'survives lost receipt');
   console.log('lost receipt recovery without replay passed');
-  await cdp.evaluate(`document.getElementById('junction-nav').click();true`);
-  // Let watch/unwatch frames already in transit reach the simulated node.
-  await pause(Number(process.env.INTERACTION_LATENCY_MS || 800)+100);
-  await until(()=>test.watches===0);
-  const stoppedReads=test.reads;
-  await pause(Number(process.env.INTERACTION_LATENCY_MS || 800)+1700);
-  assert.equal(test.reads,stoppedReads,'hidden transcript must not poll');
-  test.append(48,'arrived while Context was open');
-  await cdp.evaluate(`document.getElementById('workbench-nav').click();document.getElementById('read-jump').click();true`);
-  await wait(`document.querySelector('#term-read').innerText.includes('arrived while Context was open')`);
+  const pageOrigin=await cdp.evaluate('performance.timeOrigin');
+  await cdp.evaluate(`document.getElementById('workbench-nav').click();true`);
+  assert.equal(await cdp.evaluate('performance.timeOrigin'),pageOrigin,'home preserves the active workspace');
+  test.append(48,'arrived in the node workspace');
+  await cdp.evaluate(`document.getElementById('read-jump').click();true`);
+  await wait(`document.querySelector('#term-read').innerText.includes('arrived in the node workspace')`);
   assert.equal(await cdp.evaluate(`document.getElementById('ti-field').value`),'survives lost receipt');
   test.disconnect();
   await wait(`document.getElementById('term-status').textContent==='连接中…'`);
@@ -156,7 +152,7 @@ try {
   assert.equal(await cdp.evaluate(`document.getElementById('ti-field').value`),'survives lost receipt','offline submit retains the draft');
   test.reconnect();
   await wait(`document.getElementById('term-status').textContent===''`);
-  console.log('hidden page suspension, resume and disconnected drafts passed');
+  console.log('workspace navigation and disconnected drafts passed');
   await cdp.evaluate(`document.getElementById('read-jump').click();true`);await pause(200);
   await shot('desktop-verified');
   await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});

@@ -31,7 +31,7 @@ const geometry = () => cdp.evaluate(`(() => {
 async function checkMobile() {
   const g = await geometry();
   assert.equal(await cdp.evaluate("document.querySelector('.primary-nav > a').id"),
-    await cdp.evaluate("document.getElementById('junction-nav') ? 'junction-nav' : 'context-nav'"), 'default Context tab is first');
+    'workbench-nav', 'the workspace is the only primary surface');
   assert.equal(g.overflow, false);
   assert.ok(g.header.height <= 60, 'one compact header row');
   assert.ok(Math.abs(g.nav.bottom - 844) <= 1, 'primary navigation stays at the bottom');
@@ -100,8 +100,8 @@ try {
   await wait("typeof connect==='function' && document.querySelectorAll('.task').length>0");
   for (const width of [320,390,760]) { await resize(width); await checkMobile(); }
   await resize(390);
-  await cdp.evaluate("window.headerIdentity=document.querySelector('.wrap');document.getElementById('junction-nav').click();true");
-  assert.equal(await cdp.evaluate("document.querySelector('.workspace-surfaces').dataset.view"), 'contexts');
+  await cdp.evaluate("window.headerIdentity=document.querySelector('.wrap');document.getElementById('workbench-nav').click();true");
+  assert.equal(await cdp.evaluate("document.querySelector('.workspace-surfaces').dataset.view"), 'workbench');
   await cdp.evaluate("document.getElementById('workbench-nav').click();true");
   assert.equal(await cdp.evaluate("headerIdentity===document.querySelector('.wrap')"), true, 'navigation preserves the workbench');
   await cdp.evaluate("document.querySelector('.cloud-current').click();true"); await pause(100);
@@ -144,7 +144,7 @@ try {
   assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('.app-menu')).display"), 'none');
   assert.notEqual(await cdp.evaluate("getComputedStyle(document.querySelector('.mh-local')).display"), 'none', 'desktop keeps its task toolbar');
   await mouse(await point('.cloud-current'));
-  await mouse(await point('#junction-nav'));
+  await mouse(await point('#workbench-nav'));
   assert.equal(await cdp.evaluate("document.querySelector('.cloud-switcher').open"),false,'desktop device backdrop dismisses');
   assert.equal(await cdp.evaluate("document.querySelector('.workspace-surfaces').dataset.view"),'workbench','desktop outside click does not switch views');
   await resize(390); await checkMobile();
@@ -155,29 +155,6 @@ try {
   await cdp.evaluate('mobileBack();true');
   await wait("!document.body.classList.contains('view-terminal')");
   await checkMobile();
-  // The account/Context portal uses the same compact header, including hidden
-  // account state and original navigation handlers after moving its controls.
-  await cdp.send('Page.navigate', { url: test.url + '/contexts' });
-  await wait("!document.getElementById('primary-nav').hidden && !document.getElementById('portal-device-switcher').hidden && document.getElementById('portal-device-name').textContent.includes('Wangde')");
-  await checkMobile();
-  await cdp.evaluate("document.querySelector('.app-menu > summary').click();true"); await pause(100);
-  assert.equal(await cdp.evaluate("document.getElementById('logout').getBoundingClientRect().height>=44"), true);
-  await fs.writeFile('.local/interaction-check/mobile-context-header.png', Buffer.from((await cdp.send('Page.captureScreenshot')).data, 'base64'));
-  const portalOrigin=await cdp.evaluate('performance.timeOrigin');
-  const searchPoint=await cdp.evaluate("(()=>{const r=document.getElementById('jx-search').getBoundingClientRect();return {x:r.left+8,y:r.top+r.height/2}})()");
-  assert.equal(await cdp.evaluate(`document.elementFromPoint(${searchPoint.x},${searchPoint.y}).className`),
-    'header-menu-backdrop', 'the Context collection stays under the menu backdrop');
-  await touch(searchPoint);
-  assert.equal(await cdp.evaluate("document.activeElement.id==='jx-search'"), false, 'dismissal cannot focus the covered search input');
-  await touch(await point('.app-menu > summary'));
-  await touch(await point('#workbench-nav'));
-  assert.equal(await cdp.evaluate("document.querySelector('.app-menu').open"),false);
-  assert.equal(await cdp.evaluate('performance.timeOrigin'),portalOrigin,'portal dismissal does not navigate');
-  assert.equal(await cdp.evaluate('location.pathname'),'/contexts');
-  await touch(await point('.app-menu > summary'));
-  await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-  assert.equal(await cdp.evaluate("document.querySelector('.app-menu').open"),false,'Escape still dismisses');
-  await checkImmersiveChrome('context');
   assert.deepEqual(browser.errors, []);
-  console.log(JSON.stringify({ mobile_one_row:true,full_width_content:true,navigation_preserved:true,reload:true,desktop_restored:true,cloud_portal:true,outside_touch_consumed:true,backdrop_scroll_blocked:true,inside_actions:true,desktop_device_dismissal:true,immersive_chrome:true,widths:[320,390,760,1440] }));
+  console.log(JSON.stringify({ mobile_one_row:true,full_width_content:true,navigation_preserved:true,reload:true,desktop_restored:true,outside_touch_consumed:true,backdrop_scroll_blocked:true,inside_actions:true,desktop_device_dismissal:true,immersive_chrome:true,widths:[320,390,760,1440] }));
 } finally { await browser.close(); await test.close(); }

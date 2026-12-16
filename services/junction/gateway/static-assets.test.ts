@@ -16,7 +16,7 @@ test('only content-addressed public code is immutable; account data and HTML rem
   fs.writeFileSync(path.join(web,'vendor/xterm.js'),code);
   fs.writeFileSync(path.join(web,'cloud/index.html'),'<!doctype html><title>Fixture</title>');
   fs.writeFileSync(path.join(web,'cloud/workbench-assets.json'),'{}');
-  const gateway=createGateway({root:dir,data:path.join(dir,'data'),origin:'http://127.0.0.1',junctionPort:1});
+  const gateway=createGateway({root:dir,data:path.join(dir,'data'),origin:'http://127.0.0.1'});
   t.after(()=>{gateway.close();fs.rmSync(dir,{recursive:true,force:true});});
   gateway.server.listen(0,'127.0.0.1'); await once(gateway.server,'listening');
   const origin='http://127.0.0.1:'+(gateway.server.address() as any).port;

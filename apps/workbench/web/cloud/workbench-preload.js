@@ -1,6 +1,8 @@
 let started = false;
 
-// Fetch/compile assets while the user browses Context. These hints never execute
+// Fetch/compile assets while the user manages devices. Automatic workspace entry
+// loads its own assets directly so navigation cannot cancel duplicate preloads.
+// These hints never execute
 // the workbench, establish a PTY, or open a device's authenticated document.
 export async function preloadWorkbenchAssets() {
   if (started || navigator.connection?.saveData) return;

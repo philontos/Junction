@@ -10,14 +10,12 @@ import { WebSocketServer } from 'ws';
 import { CloudError, CloudStore, digest } from './store.js';
 import { TunnelBroker } from './tunnel.js';
 import { fail, proxyHttp, proxyUpgrade } from '../../../packages/node-transport/proxy.js';
-import { junctionProvisioner } from './registration.js';
-import { readContext } from './context-read.js';
 import { localEntryHtml, workspaceHtml, withLegacyLocalWorkspace } from '../../../apps/workbench/server/cloud/workspace.js';
 import { publicAssetHeaders } from '../../../apps/workbench/server/http/static-assets.js';
-import { registerCollaboration } from './collaboration.js';
+import { legacyRooms, legacyRequests } from './legacy-workbench.js';
 import { publishedRelease } from './releases.js';
 
-export interface GatewayConfig { root: string; data: string; origin: string; junctionPort: number; bundle?: string; registrationTokenFile?: string; legacyLocalWorkspace?: boolean }
+export interface GatewayConfig { root: string; data: string; origin: string; bundle?: string; registrationOpen?: boolean; legacyLocalWorkspace?: boolean }
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const bearer = (authorization = '') => /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization)?.[1] || '';
 const cookie = (header = '') => /(?:^|;\s*)sw_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(header)?.[1] || '';
@@ -25,7 +23,7 @@ const cookie = (header = '') => /(?:^|;\s*)sw_session=([A-Za-z0-9_-]{43})(?:;|$)
 export function createGateway(config: GatewayConfig) {
   const origin = new URL(config.origin).origin, secure = origin.startsWith('https:');
   const legacyLocalWorkspace = config.legacyLocalWorkspace === true;
-  const provision = config.registrationTokenFile ? junctionProvisioner(config.junctionPort,config.registrationTokenFile) : null;
+  const registrationOpen = config.registrationOpen === true;
   const store = new CloudStore(config.data), broker = new TunnelBroker((device, release) => store.recordRelease(device, release));
   let revision:string|null=null;
   try { const source=JSON.parse(fs.readFileSync(path.resolve(config.root,'../../release-source.json'),'utf8'));
@@ -68,24 +66,35 @@ export function createGateway(config: GatewayConfig) {
     next();
   });
   app.get('/healthz', (_req,res) => res.json({status:'ok',service:'switchyard-cloud',protocol:'switchyard-tunnel/1',revision}));
-  registerCollaboration(app,store,broker,origin,req=>{
-    const token=bearer(req.headers.authorization);
-    if(token) {
-      const device=store.deviceByToken(token);
-      if(!device) throw new CloudError(401,'设备凭证无效。');
-      return device.user_id;
-    }
-    csrf(req);return user(req).id;
+  app.use(['/hub/collaboration', '/hub/context', '/v1'], (_req,res) => {
+    res.status(410).json({error:'云端协作与 Context 接口已退役。请从设备工作台使用本机会话。'});
+  });
+  const migrationDevice = (req: express.Request) => {
+    const device=store.deviceByToken(bearer(req.headers.authorization));
+    if (!device) throw new CloudError(401,'设备凭证无效。');
+    return device;
+  };
+  const cursor = (value: unknown) => {
+    const n = value == null ? 0 : Number(value);
+    if (!Number.isSafeInteger(n) || n < 0) throw new CloudError(400,'迁移游标无效。');
+    return n;
+  };
+  app.get('/hub/node/legacy-workbench', (req,res) => {
+    const device=migrationDevice(req);
+    res.json({owner:device.user_id,device:device.id,...legacyRooms(store.db,device.user_id,device.id,cursor(req.query.after))});
+  });
+  app.get('/hub/node/legacy-workbench/:room/requests', (req,res) => {
+    const device=migrationDevice(req);
+    res.json(legacyRequests(store.db,device.user_id,device.id,req.params.room,cursor(req.query.after)));
   });
   app.use('/hub', express.json({limit:'8kb'}));
   app.post('/hub/register', async (req,res) => {
     try {
       csrf(req);
-      if (!provision) throw new CloudError(403,'暂未开放注册。');
+      if (!registrationOpen) throw new CloudError(403,'暂未开放注册。');
       rate('register:'+clientIp(req),5); rate('register-total',100);
       if (typeof req.body?.user !== 'string' || typeof req.body?.password !== 'string') throw new CloudError(400,'请填写账号和密码。');
       const account = store.reserveRegistration(req.body.user,req.body.password);
-      await provision(account);
       const result = store.completeRegistration(account.id);
       session(res,result.token); res.status(201).json({user_id:result.user_id,username:result.username});
     } catch (error) { fail(res,error instanceof CloudError ? error : new CloudError(503,'注册暂时不可用，请稍后重试。')); }
@@ -98,7 +107,7 @@ export function createGateway(config: GatewayConfig) {
     csrf(req); rate('activate:'+clientIp(req));
     const result=store.activate(String(req.body.code || ''),String(req.body.password || '')); session(res,result.token); res.json({user_id:result.user_id,username:result.username});
   });
-  app.get('/hub/session', (req,res) => { const u=store.session(cookie(req.headers.cookie));res.json({user_id:u?.id || null,username:u?.username || null,registration_open:!!provision}); });
+  app.get('/hub/session', (req,res) => { const u=store.session(cookie(req.headers.cookie));res.json({user_id:u?.id || null,username:u?.username || null,registration_open:registrationOpen}); });
   app.post('/hub/logout', (req,res) => {
     csrf(req); const token=cookie(req.headers.cookie); store.logout(token);
     for (const [socket,binding] of terminals) if(digest(binding.session)===digest(token)) socket.destroy();
@@ -176,21 +185,6 @@ export function createGateway(config: GatewayConfig) {
   });
   app.delete('/hub/devices/:id', (req,res) => {csrf(req);store.revoke(req.params.id,user(req).id);broker.disconnect(req.params.id);res.json({ok:true});});
 
-  app.use('/hub/context', async (req,res) => {
-    try { if (req.method === 'DELETE') csrf(req); await readContext(req, res, config.junctionPort, store.user(user(req).id)!); }
-    catch (error) { fail(res, error); }
-  });
-
-  // Device credentials are scoped at this gateway. Junction retains its own
-  // identity/authorization model; owner credentials never leave the gateway.
-  app.use('/v1', (req,res) => {
-    const device=store.deviceByToken(bearer(req.headers.authorization));
-    if (!device) throw new CloudError(401,'设备凭证无效。');
-    const account=store.user(device.user_id)!;
-    const token=fs.readFileSync(account.junction_token_file,'utf8').trim();
-    proxyHttp(req,res,req.originalUrl,net.connect(config.junctionPort,'127.0.0.1'),{authorization:'Bearer '+token});
-  });
-
   app.use('/nodes', async (req,res) => {
     try {
       const match=new RegExp(`^/(${uuid})(/.*)?$`).exec(req.url);
@@ -225,7 +219,8 @@ export function createGateway(config: GatewayConfig) {
   // Public shell only: the browser checks its same-tab nonce and authenticated
   // account before remembering a routing preference. This grants no API access.
   app.get('/local/connected', (_req,res) => res.type('html').send(localEntryHtml(config.root,origin,'','confirm',legacyLocalWorkspace)));
-  app.get(['/', '/contexts', '/devices', '/workbench'], (_req,res) => res.type('html').send(withLegacyLocalWorkspace(fs.readFileSync(path.join(config.root,'web/cloud/index.html'),'utf8'),legacyLocalWorkspace)));
+  app.get('/contexts', (_req,res) => res.redirect('/workbench'));
+  app.get(['/', '/devices', '/workbench'], (_req,res) => res.type('html').send(withLegacyLocalWorkspace(fs.readFileSync(path.join(config.root,'web/cloud/index.html'),'utf8'),legacyLocalWorkspace)));
   app.get('/install.sh', (_req,res) => {
     const script=fs.readFileSync(path.join(config.root,'scripts/cloud-install.sh'),'utf8').replaceAll('__SWITCHYARD_ORIGIN__',origin);
     res.type('text/plain').send(script);

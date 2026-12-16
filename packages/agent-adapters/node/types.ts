@@ -68,7 +68,7 @@ export interface AgentAdapter {
   id: AgentKind;
   name: string;
   version: number;
-  /** Null means native sharing is not implemented, even if the CLI can run. */
+  /** Null means no portable native-format parser is registered. */
   nativeFormat: string | null;
   installCommand?: string;
   writableGitDirs?: boolean;

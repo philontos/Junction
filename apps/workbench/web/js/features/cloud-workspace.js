@@ -2,7 +2,6 @@ import { $, nodeBase } from "../core/dom.js";
 import { state } from "../core/state.js";
 import { duringAutoFollow } from "./mobile.js";
 import { devicePath, rememberWorkspace, configureDeviceLink } from "../../cloud/device-routing.js";
-import { withView } from "../../cloud/context-link.js";
 import { watchLocalSession } from "../../cloud/local-session.js";
 
 let switcher, panel, list, advanced, hostList, hooks;
@@ -247,7 +246,7 @@ export function initCloudWorkspace(callbacks) {
   if (direct) watchLocalSession(switcher.dataset.deviceId, () => {
     remember();
     const task = validTask(state.selectedTaskId) ? '?task=' + encodeURIComponent(state.selectedTaskId) : '';
-    location.replace(Theme.url(withView('/local/open' + task, new URLSearchParams(location.search).get('view'))));
+    location.replace(Theme.url('/local/open' + task));
   });
 }
 

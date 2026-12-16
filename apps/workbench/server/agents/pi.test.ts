@@ -9,7 +9,7 @@ import type { Runner } from "../fleet/runner.js";
 import type { Task } from "../core/db.js";
 import { startSession } from "../session/tmux.js";
 import { readTranscript, locateNativeJsonl } from "../session/transcript.js";
-import { agentCatalog, canShareAgent } from "./index.js";
+import { agentCatalog } from "./index.js";
 import { piAdapter, piSessionDir, locatePiSession } from "./pi.js";
 
 const exec = promisify(execFile);
@@ -22,9 +22,6 @@ test("Pi launches interactively and resumes an exact file without resending a pr
   assert.deepEqual(launch, ["pi", "--session-dir", "/private sessions", "--append-system-prompt", "read refs.json", "--model", "provider/model", "--", "--continue"]);
   const resume = piAdapter.launch({ resume: true, sessionFile: "/private sessions/one.jsonl", prompt: "never repeat" });
   assert.deepEqual(resume, ["pi", "--session", "/private sessions/one.jsonl"]);
-  assert.equal(canShareAgent("pi"), true);
-  assert.equal(canShareAgent("kimi"), false);
-  assert.equal(canShareAgent("__proto__"), false);
   assert.equal(agentCatalog().find(a => a.id === "pi")?.native_format, "pi-session.jsonl");
 });
 

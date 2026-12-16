@@ -44,7 +44,7 @@ export function startVisualPreview({ port = 0, host = '127.0.0.1' } = {}) {
     app.get('/hub/session', (_req, res) => res.json({ user_id: 'preview-user', username: '视觉预览' }));
     app.get(['/hub/devices', '/local/devices'], (_req, res) => res.json({ items: devices }));
     app.get('/local/status', (_req, res) => res.json({ authenticated: true }));
-    app.get('/api/tasks/options', (_req, res) => res.json({ agents: [{ id: 'claude', name: 'Claude Code', sharing: true }, { id: 'codex', name: 'Codex', sharing: true }, { id: 'kimi', name: 'Kimi Code' }], directory_tasks: true }));
+    app.get('/api/tasks/options', (_req, res) => res.json({ agents: [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }, { id: 'kimi', name: 'Kimi Code' }], directory_tasks: true }));
     for (const prefix of ['/api/junction', '/hub/context']) {
       app.get(prefix + '/connection', (_req, res) => res.json({ configured: true }));
       app.get(prefix + '/status', (_req, res) => res.json({ connected: true, user_id: 'preview-user' }));

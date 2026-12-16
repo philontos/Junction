@@ -4,7 +4,12 @@ import { CloudStore } from './store.js';
 const [command,user,tokenFile,output]=process.argv.slice(2);
 const store=new CloudStore(process.env.SWITCHYARD_CLOUD_DATA || '/srv/switchyard-cloud/data');
 try {
-  if(command==='activate' && user && tokenFile && output){
+  if(command==='activate' && user && tokenFile && !output){
+    if(fs.existsSync(tokenFile))throw new Error('Output already exists');
+    const token=store.activation(user);
+    fs.writeFileSync(tokenFile,token+'\n',{flag:'wx',mode:0o600});
+    console.log(JSON.stringify({user,activation_file:tokenFile,expires_in:86400}));
+  }else if(command==='activate' && user && tokenFile && output){
     if(fs.existsSync(output))throw new Error('Output already exists');
     if(!/^[A-Za-z0-9_-]{20,256}$/.test(fs.readFileSync(tokenFile,'utf8').trim()))throw new Error('Invalid Junction credential');
     const token=store.activation(user,path.resolve(tokenFile));
@@ -19,5 +24,5 @@ try {
   }else if(command==='backup' && user){
     if(fs.existsSync(user))throw new Error('Backup already exists');
     await store.db.backup(user);fs.chmodSync(user,0o600);console.log(JSON.stringify({backup:user}));
-  }else throw new Error('Usage: admin.ts activate USER JUNCTION_TOKEN_FILE OUTPUT | reset-password USER OUTPUT | backup OUTPUT');
+  }else throw new Error('Usage: admin.ts activate USER OUTPUT | reset-password USER OUTPUT | backup OUTPUT');
 }finally{store.db.close();}

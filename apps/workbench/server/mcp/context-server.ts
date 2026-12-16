@@ -5,6 +5,7 @@
 // Every tool is read-only. Nothing here can start, stop or steer another task.
 import readline from 'node:readline';
 import { db } from '../core/db.js';
+import { listOwnedTasks } from '../core/ownership.js';
 import type { Task } from '../core/db.js';
 import { localRunner } from '../fleet/runner.js';
 import type { Runner } from '../fleet/runner.js';
@@ -219,18 +220,24 @@ export function createServer(context: ToolContext, output: (line: string) => voi
 }
 
 function taskRows(): Task[] {
-  return db.prepare('SELECT * FROM tasks ORDER BY id DESC').all() as Task[];
+  return listOwnedTasks(db);
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop() ?? ' ')) {
   const identity = Number(process.env.JUNCTION_TASK_ID);
   const selfTaskId = Number.isSafeInteger(identity) && identity > 0 ? identity : null;
-  const server = createServer({ runner: localRunner, selfTaskId, tasks: taskRows });
-  const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-  // Drain before exiting: a client that sends a request and closes stdin must
-  // still receive the answer, and a half-finished read must not be mistaken for
-  // an empty result.
-  let pending: Promise<void> = Promise.resolve();
-  input.on('line', line => { pending = pending.then(() => server.handle(line)); });
-  input.on('close', () => { void pending.then(() => process.exit(0)); });
+  const context={ runner: localRunner, selfTaskId, tasks: taskRows };
+  if (process.argv[2]==='--tool') {
+    try { console.log(JSON.stringify(await callTool(process.argv[3],JSON.parse(process.argv[4] || '{}'),context))); }
+    catch(error) { console.error(error instanceof Error ? error.message : '读取失败。'); process.exitCode=1; }
+  } else {
+    const server = createServer(context);
+    const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+    // Drain before exiting: a client that sends a request and closes stdin must
+    // still receive the answer, and a half-finished read must not be mistaken for
+    // an empty result.
+    let pending: Promise<void> = Promise.resolve();
+    input.on('line', line => { pending = pending.then(() => server.handle(line)); });
+    input.on('close', () => { void pending.then(() => process.exit(0)); });
+  }
 }

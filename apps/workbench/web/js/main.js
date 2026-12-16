@@ -5,14 +5,11 @@
 //   2. wire language-switch re-rendering;
 //   3. run the boot sequence (init terminal + selects, first data load);
 //   4. register global listeners (modal backdrop / Esc) and pollers.
-import { closeJunction, junctionIsOpen, openPinnedContext } from "./features/junction.js";
 import { showTaskHandoff } from "./features/handoff-report.js";
 import { initWorkspaceNavigation } from "./features/workspace-navigation.js";
 import { initCompactHeader } from "./features/compact-header.js";
-import { contextReference } from "../cloud/context-link.js";
 import { initCloudWorkspace, repaintCloudWorkspace, restoreCloudWorkspace } from "./features/cloud-workspace.js";
 import { $ } from "./core/dom.js";
-import { initCollaboration } from './features/collaboration.js';
 import { toast } from "./core/feedback.js";
 import { Selects, csMount } from "./core/select.js";
 import { initTerm, showTermEmpty, applyTermTheme, setViewHooks, setCodeViewOpener, setReferenceOpener } from "./features/terminal.js";
@@ -22,7 +19,7 @@ import { initTaskView, activateTaskView, deactivateTaskView, resumeTaskView, sus
 import { state } from "./core/state.js";
 import { loadRepos, openRepoModal, closeRepoModal, addRepo, delRepo, openRepoDetails, openRepoDetailsKey, closeRepoDetails, repaintRepoDetails } from "./features/repos.js";
 import { rerender, loadHosts, selectHost, openHostModal, closeHostModal, addHost, delHost, toggleRepo, toggleArchived, toggleHostMenu, initHostMenuDismiss, loadFleet, bootstrapHost, connectNode, stopNodeTask, removeNodeWt, resumeNodeTask, deleteNodeTask, delNodeRepo, updateHost, updateSelf, openDiscoveryModal, closeDiscoveryModal, openManualHostModal, discoverNodes, connectDiscoveredAt } from "./features/hosts.js";
-import { loadTasks, addTask, archive, removeWt, deleteTask, resume, connect, openTaskModal, closeTaskModal, cancelTaskModal, addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace, addNodeShell, allTasks, addTaskReference, repaintTaskReferences, paintSelection, togglePanelSwitch, initPanelSwitch, renamePanel, deletePanelConfirm, openPanel, toggleAgentFields } from "./features/tasks.js";
+import { loadTasks, showLegacyPanel, addTask, archive, removeWt, deleteTask, resume, connect, openTaskModal, closeTaskModal, cancelTaskModal, addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace, addNodeShell, allTasks, addTaskReference, repaintTaskReferences, paintSelection, togglePanelSwitch, initPanelSwitch, renamePanel, deletePanelConfirm, openPanel, toggleAgentFields } from "./features/tasks.js";
 import { initCodeView, openRepoCode, openTaskCode, closeCodeView, repaintCodeView, isCodeViewOpen } from "./features/codeview.js";
 import {
   initRuntimeReferences,
@@ -54,7 +51,7 @@ import {
 Object.assign(window, {
   showTaskHandoff,
   // tasks
-  addTask, addTaskReference, openTaskModal, cancelTaskModal, connect, archive, removeWt, deleteTask, resume,
+  showLegacyPanel, addTask, addTaskReference, openTaskModal, cancelTaskModal, connect, archive, removeWt, deleteTask, resume,
   addLocalTask, renameTask, focusPending, openNodeTaskModal, selectAgent, selectTaskWorkspace, toggleAgentFields,
   togglePanelSwitch, renamePanel, deletePanelConfirm, openPanel,
   // repos
@@ -156,7 +153,6 @@ setViewHooks(
 initMobile({ closeSheet: closeTaskModal });
 initReading();
 initTaskView();
-initCollaboration({onDirectory:rerender,onSelection:paintSelection});
 showTermEmpty();
 initHostMenuDismiss();   // close the machine ⚙ menu on any outside click
 initPanelSwitch();       // close the dock's panel switcher on any outside click
@@ -174,25 +170,14 @@ Promise.all([loadRepos(initialRequest), loadHosts(initialRequest), loadTasks(ini
   if (loaded.some(ok => !ok)) { navigation.ready(t("workspace.failed")); return; }
   navigation.ready();
   syncReadWaiting();
-  const reference = contextReference(new URLSearchParams(location.search));
-  if (reference) {
-    const opening = openPinnedContext(reference);
-    window.PageLoad.ready();
-    if (await opening) {
-      const url = new URL(location.href); url.searchParams.delete('context'); url.searchParams.delete('revision');
-      history.replaceState(null, '', url.pathname + url.search);
-    }
-  } else restoreCloudWorkspace(firstFleet).catch(e => console.warn("workspace restore failed", e));
+  restoreCloudWorkspace(firstFleet).catch(e => console.warn("workspace restore failed", e));
   window.PageLoad.ready();
-  // Warm summaries after the first workbench render; never block navigation.
-  void navigation.warm();
 }).catch(() => navigation.ready(t("workspace.failed")));
 refreshProviders().catch(() => {});
 const navigation = initWorkspaceNavigation({ allTasks, loadTasks, loadRepos, connect, loadFleet, connectNode,
   onView: view => view === "workbench" ? resumeTaskView() : suspendTaskView(),
 });
-// The shell and cached Context are usable immediately; task preparation stays
-// inside the workbench surface and cannot delay navigation to the library.
+// Show the shell while the selected node loads its authoritative task catalog.
 window.PageLoad.ready();
 initOnboarding();             // independent: slow VPN/DNS checks never block the local dashboard
 setInterval(async () => { await loadTasks(); syncReadWaiting(); }, 4000);
@@ -208,7 +193,6 @@ $("onboarding-modal").addEventListener("click", e => { if (e.target.id === "onbo
 $("discovery-modal").addEventListener("click", e => { if (e.target.id === "discovery-modal") closeDiscoveryModal(); });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
-  if (junctionIsOpen()) { closeJunction(); return; }
   if (document.querySelector(".cs.open")) { Object.values(Selects).forEach(s => s.close()); return; }
   if (isCodeViewOpen()) { closeCodeView(); return; }
   if (runtimeReferenceIsOpen()) { closeRuntimeReference(); return; }

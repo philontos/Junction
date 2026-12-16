@@ -67,8 +67,9 @@ try {
   await wait("document.querySelector('.device-manager')?.open && document.querySelectorAll('.device-manager .device').length===3");
   assert.equal(await cdp.evaluate(`document.querySelector('.device-manager [data-device-id="${remote.id}"] a').target`),'_blank');
   await cdp.evaluate("document.querySelector('.device-manager').close();true");
-  await cdp.send('Page.navigate',{url:test.url+'/contexts'});
-  await wait("document.querySelectorAll('#portal-device-list a').length===3");
+  await cdp.send('Page.navigate',{url:test.url+'/devices'});
+  await wait("document.querySelectorAll('#portal-device-list a').length===3 && document.querySelector('.device-manager')?.open");
+  await cdp.evaluate("document.querySelector('.device-manager').close();true");
   assert.equal(await cdp.evaluate("document.querySelector('#portal-device-list a:not(.current):not([aria-disabled])').target"),'_blank');
   // Phones and desktop-UA iPads keep their existing same-tab navigation.
   for (const [userAgent,platform,width,mobile,touches] of [

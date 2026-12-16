@@ -8,8 +8,7 @@
     "dev": "tsx watch server/index.ts",
     "start": "tsx server/index.ts",
     "tdsp": "tsx server/tdsp.ts",
-    "test": "node --import tsx --test \"server/**/*.test.ts\" \"web/**/*.test.mjs\"",
-    "screenshots:readme": "node scripts/readme-demo/capture.mjs"
+    "test": "node --import tsx --test \"server/**/*.test.ts\" \"web/**/*.test.mjs\""
   },
   "dependencies": {
     "@highlightjs/cdn-assets": "11.11.1",

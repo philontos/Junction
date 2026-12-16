@@ -6,11 +6,9 @@ import express from "express";
 import path from "node:path";
 import { ROOT, WEB_DIR } from "../core/paths.js";
 import { registerRoutes } from "./routes.js";
-import { registerJunctionRoutes } from "../junction/routes.js";
 import { permitsNodeRequest } from "./nodeguard.js";
 import { browserAssets } from "@junction/agent-adapters/browser";
 import { publicAssetHeaders } from './static-assets.js';
-import { registerCollaborationRoutes } from '../collaboration/routes.js';
 
 export function createApp() {
   const app = express();
@@ -26,7 +24,6 @@ export function createApp() {
   app.use(express.static(WEB_DIR, { setHeaders: publicAssetHeaders }));
   app.use("/packages/agent-adapters/node/browser", express.static(browserAssets, { dotfiles: "deny", setHeaders: publicAssetHeaders }));
   registerRoutes(app);
-  registerCollaborationRoutes(app);
-  registerJunctionRoutes(app);
+  app.use(["/api/collaboration", "/api/collaboration-runtime", "/api/junction"], (_req, res) => res.status(410).json({error:"此旧接口已停用。请使用节点工作台与本机会话读取工具。"}));
   return app;
 }

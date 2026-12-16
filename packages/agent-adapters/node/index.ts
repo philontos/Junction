@@ -16,6 +16,5 @@ export const asAgentKind = (value: unknown): AgentKind => isAgentKind(value) ? v
 export function agentAdapter(agent: AgentKind): AgentAdapter { return adapters[agent]; }
 export function agentArgv(agent: AgentKind, opts: LaunchOpts = {}): string[] { return agentAdapter(agent).launch(opts); }
 export function agentCatalog() {
-  return Object.values(adapters).map(({ id, name, version, nativeFormat }) => ({ id, name, version, native_format: nativeFormat, sharing: !!nativeFormat }));
+  return Object.values(adapters).map(({ id, name, version, nativeFormat }) => ({ id, name, version, native_format: nativeFormat }));
 }
-export function canShareAgent(agent: unknown): boolean { return isAgentKind(agent) && !!adapters[agent].nativeFormat; }

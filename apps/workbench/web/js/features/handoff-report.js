@@ -49,7 +49,7 @@ export async function showTaskHandoff(taskId, nodeId = null) {
   const epoch = surface(L("任务启动结果", "Task startup report"));
   const loading = el("div", null, "jx-preparation-loading"); loading.append(el("span", null, "spinner"), el("span", L("读取记录…", "Loading report…"))); content.append(loading); closeButton();
   try {
-    const report = await api(nodeId ? `/api/nodes/${Number(nodeId)}/tasks/${Number(taskId)}/handoff` : `/api/junction/tasks/${Number(taskId)}/report`);
+    const report = await api(nodeId ? `/api/nodes/${Number(nodeId)}/tasks/${Number(taskId)}/handoff` : `/api/tasks/${Number(taskId)}/handoff`);
     if (epoch === generation && dialog.open) showHandoffReport(report);
   } catch (error) { if (epoch === generation && dialog.open) content.replaceChildren(el("p", error.message, "jx-note")); }
 }
@@ -57,20 +57,4 @@ export function handoffReportButton(task, nodeId = null) {
   if (!task.handoff) return "";
   const label = L("查看启动与环境记录", "View startup and environment report");
   return `<button class="task-handoff-report" title="${label}" aria-label="${label}" onclick="event.stopPropagation();showTaskHandoff(${Number(task.id)},${nodeId == null ? "null" : Number(nodeId)})"><span class="j-icon" data-icon="report" aria-hidden="true"></span></button>`;
-}
-export function confirmShareCheck(check) {
-  surface(L("共享前检查", "Before sharing"));
-  content.append(el("p", [check.branch, check.commit?.slice(0, 12)].filter(Boolean).join(" · "), "jx-preparation-summary"));
-  for (const note of check.notes || []) content.append(el("p", note, "jx-note"));
-  if (check.changed_files?.length) {
-    const files = el("details"), label = el("summary", L(`查看 ${check.changed_count} 个变更文件`, `View ${check.changed_count} changed files`));
-    files.append(label, el("pre", check.changed_files.join("\n"))); content.append(files);
-  }
-  return new Promise(resolve => {
-    pendingDecision = resolve;
-    const back = el("button", L("返回任务处理", "Return to task"), "sec"); back.type = "button"; back.onclick = () => dismiss();
-    const proceed = el("button", L("仍然共享 Context", "Share context anyway"), "primary"); proceed.type = "button";
-    proceed.onclick = () => dismiss(true);
-    footer.append(back, proceed);
-  });
 }

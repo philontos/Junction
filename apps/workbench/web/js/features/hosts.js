@@ -1,4 +1,3 @@
-import {collaborationCards,collaborationBoundTask,collaborationTaskMenu,joinedCollaborationTasks} from "./collaboration.js";
 import { handoffReportButton } from "./handoff-report.js";
 // Machines (hosts): col1 icon rail + col2 list. Loads the host list, renders the
 // rail (renderRail) and the active machine's repos+tasks (renderList, via
@@ -380,7 +379,7 @@ function followHostTask(hostId) {
     return;
   }
 
-  const tasks = allTasks().filter(t=>!collaborationBoundTask(t.id));
+  const tasks = allTasks();
   const connectable = tk => tk.status !== "cleaned" && tk.alive;
 
   const remembered = tasks.find(tk => tk.id === state.lastTaskByHost[hostId]);
@@ -439,12 +438,12 @@ function renderListHtml() {
   if (isEditingTask() || isEditingPanel() || isDraggingTask()) { lastListHtml = null; return; }
   const h = state.hostsById[state.activeHostId];
   if (!h) {
-    const html=`<div class="mh mh-local"><span class="mh-name">${t('workspace.tasks')}</span>${collaborationTaskMenu()}</div>`+joinedCollaborationTasks();
+    const html=`<div class="mh mh-local"><span class="mh-name">${t('workspace.tasks')}</span></div>`;
     if(lastListHtml!==html)$("m-list").innerHTML=html;lastListHtml=html;lastListHost=null;return;
   }
   const isLocal = h.kind === "local";
   const online = isLocal || h.status === "online";
-  const tasks = allTasks().filter(t=>!collaborationBoundTask(t.id));
+  const tasks = allTasks();
   const fl = state.fleet[h.id];
   const remoteReady = !isLocal && fl?.ok && !fl.needsUpdate;
 
@@ -489,7 +488,7 @@ function renderListHtml() {
     </div>` : "";
   const cloud=!!nodeBase() || document.body.classList.contains('cloud-workspace');
   const title=isLocal ? t(cloud ? "workspace.tasks" : "host.local") : cloud ? `SSH · ${h.name}` : h.name;
-  const header = `<div class="mh${isLocal ? " mh-local" : ""}">${cloud && isLocal ? "" : `<span class="mh-ic">${isLocal ? `<span class="j-icon" data-icon="monitor" aria-hidden="true"></span>` : `<span class="j-icon" data-icon="server" aria-hidden="true"></span>`}</span>`}<span class="mh-name" title="${esc(title)}">${esc(title)}</span>${gear}${selfUpdate}${newTask}${newRepo}${collaborationTaskMenu()}${menu}</div>`;
+  const header = `<div class="mh${isLocal ? " mh-local" : ""}">${cloud && isLocal ? "" : `<span class="mh-ic">${isLocal ? `<span class="j-icon" data-icon="monitor" aria-hidden="true"></span>` : `<span class="j-icon" data-icon="server" aria-hidden="true"></span>`}</span>`}<span class="mh-name" title="${esc(title)}">${esc(title)}</span>${gear}${selfUpdate}${newTask}${newRepo}${menu}</div>`;
   let content = "";
   if (isLocal) {
     const repoBlocks = state.repos.map(r => {
@@ -499,14 +498,14 @@ function renderListHtml() {
       const pend = pendingRepoCards(r.id).map(pendingCard).join("");
       // Agents are laid out by panel: one heading per panel with its agents under
       // it, and a panel with no agents still gets its row.
-      const cards = pend + collaborationCards(r.id) + panelLayout(r.id, mine, orderKey);
+      const cards = pend + panelLayout(r.id, mine, orderKey);
       const body = collapsed ? pend : (cards || `<div class="grp-empty">${t("repo.noTasks")}</div>`);
       return `<div class="grp${collapsed ? "" : " open"}" data-list-key="repo:${r.id}">${repoGroupHead(r, true, collapsed, mine)}${body}</div>`;
     }).join("") || `<div class="muted mempty">${t("host.noRepos")}<button class="sec mobile-empty-action" onclick="openRepoModal(${h.id})">${t("repo.modalTitle")}</button></div>`;
     const directoryTasks = tasks.filter(tk => tk.kind === "directory" && tk.status !== "cleaned" && !isShadowedByPending(tk));
     // A panel opened from the shell has no repo, and the agents created in it are
     // directory tasks — so the directory group is where their panel headings live.
-    const directoryCards = collaborationCards() + pendingDirectoryCards(h.id).map(pendingCard).join("")
+    const directoryCards = pendingDirectoryCards(h.id).map(pendingCard).join("")
       + panelLayout(null, directoryTasks, null);
     const directoryBlock = directoryCards ? `<div class="grp open" data-list-key="directory"><div class="grp-head static"><span class="grp-name">${t("task.directoryTasks")}</span></div>${directoryCards}</div>` : "";
     const shells = tasks.filter(tk => tk.kind === "local" && tk.status !== "cleaned" && !isShadowedByPending(tk));
@@ -558,7 +557,7 @@ function renderListHtml() {
     content = `<div class="grp open"><div class="grp-head static"><span class="grp-name"><span class="j-icon" data-icon="server" aria-hidden="true"></span> ${t("node.group")}</span></div><div class="grp-empty"><span class="j-icon" data-icon="warning" aria-hidden="true"></span> ${t("host." + reason)}</div></div>`;
   }
 
-  const html = header + joinedCollaborationTasks() + content;
+  const html = header + content;
   // Buffer: nothing changed since the last write → leave the DOM alone. The markup
   // is a pure function of the render state (host, tasks, fleet, selection, collapse/
   // menu flags), so identical markup means an identical list; rewriting it would only

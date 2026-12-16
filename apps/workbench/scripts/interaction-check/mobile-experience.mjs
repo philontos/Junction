@@ -47,7 +47,6 @@ async function checkScrolling(mode, id) {
   await resize(390, 540); await pause(150); await resize(390, 844); await pause(150);
   assert.ok(Math.abs((await info(mode)).top - held) <= 1, `${mode}: typing and keyboard resize do not jump to the end`);
   assert.equal((await info(mode)).paused, true);
-  await cdp.evaluate("document.getElementById('junction-nav').click();true"); await pause(100);
   await cdp.evaluate("document.getElementById('workbench-nav').click();true"); await pause(150);
   assert.ok(Math.abs((await info(mode)).top - held) <= 1, `${mode}: navigation retains reading position`);
 

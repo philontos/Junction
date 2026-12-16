@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { callTool, createServer, toolCatalog } from './context-server.js';
 import type { Runner } from '../fleet/runner.js';
 import type { Task } from '../core/db.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const context = { runner: {} as Runner, selfTaskId: 7, tasks: () => [] };
 
@@ -45,6 +49,20 @@ test('the task server pre-approves exactly the tools it advertises', async () =>
   // side-effecting tool (sessions.create) stays behind the normal prompt.
   assert.deepEqual(spec.allowedTools, toolCatalog().map(tool => tool.name));
   assert.equal(spec.env?.JUNCTION_TASK_ID, '7');
+  assert.ok(path.isAbsolute(spec.env!.TASK_DISPATCHER_DATA_DIR), 'MCP does not rely on the Agent inheriting the node profile');
+});
+
+test('non-MCP CLI reads use the same node profile and reject unknown operations', async t => {
+  const { contextServerSpec } = await import('./registration.js');
+  const spec=contextServerSpec(7), dir=fs.mkdtempSync(path.join(os.tmpdir(),'junction-read-cli-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const run=(tool:string)=>spawnSync(spec.command,[...spec.args,'--tool',tool,'{}'],{
+    cwd:dir,encoding:'utf8',env:{...process.env,...spec.env,TASK_DISPATCHER_DATA_DIR:dir},
+  });
+  const result=run('sessions_list');assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).sessions,[]);
+  const invalid=run('sessions_create');assert.equal(invalid.status,1);
+  assert.match(invalid.stderr,/未知工具|不支持/);
 });
 
 test('an agent lists only the agents on its own panel', async () => {
