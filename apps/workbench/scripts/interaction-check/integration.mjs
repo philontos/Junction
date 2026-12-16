@@ -140,7 +140,7 @@ try {
   assert.equal(await cdp.evaluate(`document.getElementById('ti-field').value`),'survives lost receipt');
   console.log('lost receipt recovery without replay passed');
   const pageOrigin=await cdp.evaluate('performance.timeOrigin');
-  await cdp.evaluate(`document.getElementById('workbench-nav').click();true`);
+  await cdp.evaluate(`document.querySelector('header .brand').click();true`);
   assert.equal(await cdp.evaluate('performance.timeOrigin'),pageOrigin,'home preserves the active workspace');
   test.append(48,'arrived in the node workspace');
   await cdp.evaluate(`document.getElementById('read-jump').click();true`);

@@ -24,7 +24,7 @@ try {
   for (const width of [320,390,1440]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width <= 760 });
     await pause(180);
-    await cdp.evaluate("document.getElementById('workbench-nav').click();connect(48);true");
+    await cdp.evaluate("document.querySelector('header .brand').click();connect(48);true");
     await pause(150);
     for (const theme of ['light','dark']) {
       await cdp.evaluate(`Theme.set(${JSON.stringify(theme)});true`);
@@ -73,7 +73,7 @@ try {
   }
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await pause(150);
-  await cdp.evaluate("document.getElementById('workbench-nav').click();connect(48);true");
+  await cdp.evaluate("document.querySelector('header .brand').click();connect(48);true");
   await pause(180);
   await cdp.evaluate("document.querySelector('[data-item=disclosure-4] summary').click();true");
   await pause(100);

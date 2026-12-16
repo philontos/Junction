@@ -100,7 +100,7 @@ try {
   for (const width of [320, 390, 1440]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width <= 760 });
     await pause(150);
-    await cdp.evaluate("document.getElementById('workbench-nav').click();connect(48);true"); await pause(150);
+    await cdp.evaluate("document.querySelector('header .brand').click();connect(48);true"); await pause(150);
     const layout = await cdp.evaluate(`(() => { const panel=document.querySelector('.ag-session:not([hidden]) .ag-panel');
       const table=panel.querySelector('table'), viewport=document.querySelector('.ag-session:not([hidden]) .ag-scroll');
       return { page:document.documentElement.scrollWidth, width:innerWidth, panel:panel.clientWidth, content:panel.scrollWidth,

@@ -1,7 +1,7 @@
 import { handoffReportButton } from "./handoff-report.js";
 import { readWorkbenchData } from "../core/workbench-data.js";
 import { panelRows, unclaimedPanels, panelCounts, mentionOptions } from "../core/panel-groups.js";
-import { agentCatalog, loadAgentCatalog, requireAgent } from "../core/agents.js";
+import { agentCatalog, agentName, loadAgentCatalog, requireAgent } from "../core/agents.js";
 // Tasks: the dispatch-task modal, the live/archived card lists, task lifecycle
 // (archive / remove-worktree / delete), and connect() which attaches the dock
 // to a task's tmux session. paintSelection() reflects the currently-open card
@@ -895,7 +895,7 @@ export async function deletePanelConfirm(id) {
 // The open task's panel, and its other agents, right where you are working. The
 // switcher only navigates (connect) — it never starts, stops or re-points anything,
 // so it stays safe to use mid-conversation.
-let panelMenuOpen = false;
+let panelMenuOpen = false, panelMenuMarkup = "";
 const panelMembers = panelId => taskOrder.map(id => tasksById[id])
   .filter(tk => tk && tk.panel_id === panelId && tk.status !== "cleaned");
 export function paintPanelBar() {
@@ -917,7 +917,7 @@ export function paintPanelBar() {
 // agent you are looking at, not on a card.
 function panelOptionOp(tk) {
   const lifecycle = taskLifecycle(tk);
-  if (lifecycle.active) return { op: "archive", label: I18N.t("task.stopTitle"), glyph: `<span class="stop-ico" aria-hidden="true"></span>` };
+  if (lifecycle.active) return { op: "archive", label: I18N.t("task.stopTitle"), glyph: `<span class="j-icon" data-icon="stop" aria-hidden="true"></span>` };
   if (lifecycle.resumable) return { op: "resume", label: I18N.t("task.resumeTitle"), glyph: `<span class="j-icon" data-icon="refresh" aria-hidden="true"></span>` };
   if (tk.hasWorktree) return { op: "removeWt", label: I18N.t("task.removeWorktree"), glyph: `<span class="j-icon" data-icon="trash" aria-hidden="true"></span>` };
   return { op: "delete", label: I18N.t("task.deleteRecord"), glyph: `<span class="j-icon" data-icon="trash" aria-hidden="true"></span>` };
@@ -928,17 +928,30 @@ function paintPanelMenu(panel, members, currentId) {
   const options = members.map(tk => {
     const runtime = taskRuntimePresentation(tk, I18N.t);
     const action = panelOptionOp(tk);
-    return `<div role="option" aria-selected="${tk.id === currentId}" class="panel-opt${tk.id === currentId ? " on" : ""}" data-id="${tk.id}">
-      <span class="sdot ${runtime.dot}" title="${escapeText(runtime.label)}" aria-hidden="true"></span>
-      <span class="panel-opt-name">#${tk.id} ${escapeText(tk.title)}</span>
-      <span class="panel-opt-agent">${escapeText(tk.agent || "claude")}</span>
-      <button type="button" class="panel-opt-act" data-op="rename" data-id="${tk.id}" aria-label="重命名 ${escapeText(tk.title)}">重命名</button>
-      <button type="button" class="panel-opt-act" data-op="${action.op}" data-id="${tk.id}" title="${action.label}" aria-label="${action.label}">${action.glyph}</button>
+    const title = escapeText(tk.title);
+    const meta = escapeText(`#${tk.id} · ${agentName(tk.agent || "claude")} · ${runtime.label}`);
+    const rename = escapeText(I18N.t("task.rename"));
+    const actionLabel = escapeText(action.label);
+    return `<div class="panel-opt${tk.id === currentId ? " on" : ""}">
+      <button type="button" class="panel-opt-select" data-id="${tk.id}" aria-current="${tk.id === currentId}">
+        <span class="sdot ${runtime.dot}" aria-hidden="true"></span>
+        <span class="panel-opt-info">
+          <span class="panel-opt-name" title="${title}">${title}</span>
+          <span class="panel-opt-meta" title="${meta}">${meta}</span>
+        </span>
+      </button>
+      <span class="panel-opt-actions">
+        <button type="button" class="panel-opt-act" data-op="rename" data-id="${tk.id}" title="${rename}" aria-label="${rename} ${title}"><span class="j-icon" data-icon="edit" aria-hidden="true"></span></button>
+        <button type="button" class="panel-opt-act${action.op === "resume" ? "" : " panel-opt-danger"}" data-op="${action.op}" data-id="${tk.id}" title="${actionLabel}" aria-label="${actionLabel} ${title}">${action.glyph}</button>
+      </span>
     </div>`;
   }).join("");
-  const add = fill.full ? "" : `<button type="button" class="panel-opt panel-opt-add" data-add="1">
-      <span class="panel-opt-name">＋ ${I18N.t("task.panelAdd")}</span></button>`;
-  menu.innerHTML = (options || `<div class="panel-empty-note">${I18N.t("task.panelEmpty")}</div>`) + add;
+  const add = fill.full ? "" : `<button type="button" class="panel-opt-add" data-add="1">
+      <span class="j-icon" data-icon="plus" aria-hidden="true"></span>${I18N.t("task.newInstance")}</button>`;
+  const markup = (options || `<div class="panel-empty-note">${I18N.t("task.panelEmpty")}</div>`) + add;
+  menu.setAttribute("aria-label", I18N.t("task.panelSwitch"));
+  // Polling unchanged tasks must not replace the button being used by the keyboard.
+  if (markup !== panelMenuMarkup) { menu.innerHTML = markup; panelMenuMarkup = markup; }
 }
 export function togglePanelSwitch() {
   if (panelMenuOpen) return closePanelSwitch();
@@ -976,7 +989,7 @@ async function runPanelOption(op, id) {
   closePanelSwitch();
   if (op==='rename') {
     const current=tasksById[id]?.title || '';
-    const next=await promptDialog('实例名称', {title:'重命名实例',value:current});
+    const next=await promptDialog(I18N.t('task.instanceName'), {title:I18N.t('task.renameInstance'),value:current});
     if (!next?.trim() || next.trim()===current) return;
     try { const result=await api(`/api/tasks/${id}`,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:next.trim()})}); if(state.selectedTaskId===id)$('term-title').textContent=`#${id} ${result.title}`; await loadTasks(); paintPanelBar(); }
     catch(e){toast(e.message,'error');}
@@ -996,11 +1009,18 @@ export function initPanelSwitch() {
       if (panel) openTaskModal(panel.repo_id ?? null, { panelId: panel.id });
       return;
     }
-    const option = event.target.closest(".panel-opt");
+    const option = event.target.closest(".panel-opt-select");
     if (option) switchPanelAgent(option.dataset.id);
   });
   document.addEventListener("click", event => {
     if (panelMenuOpen && !event.target.closest("#term-panel, #term-panel-menu")) closePanelSwitch();
+  });
+  document.addEventListener("keydown", event => {
+    if (panelMenuOpen && event.key === "Escape") {
+      event.preventDefault();
+      closePanelSwitch();
+      $("term-panel")?.focus();
+    }
   });
 }
 

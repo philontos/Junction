@@ -13,7 +13,7 @@ export function initWorkspaceNavigation(hooks) {
   history.replaceState(history.state, '', url.pathname + url.search + url.hash);
   const device = document.getElementById('cloud-device-switcher');
   document.title = (device ? device.dataset.deviceName + ' · ' : '') + I18N.t('workspace.home') + ' · Junction';
-  for (const link of [document.getElementById('workbench-nav'), document.querySelector('header .brand')].filter(Boolean)) {
+  for (const link of [document.querySelector('header .brand')].filter(Boolean)) {
     link.addEventListener('click', event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       if (new URL(link.href).pathname !== location.pathname) return;

@@ -66,7 +66,7 @@ try {
   assert.equal(await cdp.evaluate("document.getElementById('ti-field').value"), '旁支尚未发送的草稿');
   assert.ok(await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await pause(150);
-  await cdp.evaluate("document.getElementById('workbench-nav').click();connect(48);true"); await pause(150);
+  await cdp.evaluate("document.querySelector('header .brand').click();connect(48);true"); await pause(150);
   assert.ok(await cdp.evaluate(`!!document.querySelector('${visible} .ag-side-header')`));
   assert.ok(await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await shot('side-desktop');
