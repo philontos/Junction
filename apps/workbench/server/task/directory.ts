@@ -18,7 +18,7 @@ import { managedTaskDirectory } from "./workspace-layout.js";
 import { addTaskReference, type AddTaskReferenceEnv } from "./addreference.js";
 import { resolveReferenceInputs, listTaskReferences, TASK_WORKSPACE_INSTRUCTIONS, TASK_REFERENCE_MANIFEST, type TaskReferenceInput } from "./references.js";
 import { addReferenceSnapshotFromBranch, removeWorktree } from "../repo/git.js";
-import { contextServerSpec } from "../mcp/registration.js";
+import { contextServerSpec, contextReadInstructions } from "../mcp/registration.js";
 
 export type DirectoryMode = "managed" | "existing";
 
@@ -45,7 +45,7 @@ export interface DirectoryEnv {
   home?: string;
   setupReference?: AddTaskReferenceEnv["setupReference"];
   removeReference?: AddTaskReferenceEnv["removeReference"];
-  // Exposed for isolated integration tests and for pinning a Junction handoff
+  // Exposed for isolated integration tests and for preparing task-specific files
   // before the first agent process starts.
   prepare?(task: Task): Promise<void>;
   start(task: Task, options: DirectoryOptions): Promise<void>;
@@ -161,7 +161,7 @@ export async function startDirectorySession(runner: Runner, task: Task, options:
     "This directory is not necessarily a repository. Follow its applicable instructions and verify the current environment before continuing historical work. " +
     TASK_WORKSPACE_INSTRUCTIONS.replace("The primary repository in the current working directory is editable.", "The current working directory is editable.")
       .replace(TASK_REFERENCE_MANIFEST, JSON.stringify(path.join(control, TASK_REFERENCE_MANIFEST))) +
-      (options.workspaceInstructions ? '\n\n' + options.workspaceInstructions : '');
+      '\n\n' + contextReadInstructions(task.id) + (options.workspaceInstructions ? '\n\n' + options.workspaceInstructions : '');
   const kimiFile = path.join(control, "kimi-agent.md");
   await fs.writeFile(kimiFile, `---\nname: switchyard-directory\ndescription: Switchyard directory task\n---\n\n\${base_prompt}\n\n${instructions}\n`, { mode: 0o600 });
   let sessionId = task.claude_session || undefined;
@@ -169,7 +169,7 @@ export async function startDirectorySession(runner: Runner, task: Task, options:
   if (resume && resumeId) {
     sessionId = await resumeId(runner, task) || undefined;
     if (!sessionId || !/^[a-zA-Z0-9_-]{1,128}$/.test(sessionId)) {
-      throw new Error("未找到此任务自己的会话记录，无法安全恢复。请新建任务或从共享 Context 接续。");
+      throw new Error("未找到此任务自己的会话记录，无法安全恢复。请新建任务。");
     }
   }
   await startSession(runner, task.session, taskCwd(task), options.prompt, {

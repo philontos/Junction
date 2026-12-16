@@ -1,6 +1,5 @@
 import { devicePath, localDevice, legacyLocalWorkspaceEnabled } from './device-routing.js';
 import { discoverLocalDevice, canHostLocalNode } from './local-discovery.js';
-import { contextReference, withContext, withView } from './context-link.js';
 import { preloadWorkbenchData } from '../js/core/workbench-data.js';
 
 const workspace = document.getElementById('cloud-device-switcher');
@@ -16,7 +15,7 @@ try {
     // Resolve the device before importing the app: a bookmarked cloud URL must
     // never briefly render or attach a relayed terminal for this computer.
     const params = new URLSearchParams(location.search);
-    location.replace(Theme.url(withView(withContext(devicePath(workspace.dataset.deviceId, workspace.dataset.userId, params.get('task')), contextReference(params)), params.get('view'))));
+    location.replace(Theme.url(devicePath(workspace.dataset.deviceId, workspace.dataset.userId, params.get('task'))));
   } else {
     preloadWorkbenchData();
     await import('../js/main.js');

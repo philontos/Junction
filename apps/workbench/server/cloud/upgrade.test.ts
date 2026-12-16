@@ -23,7 +23,7 @@ test('guided upgrades pin owner, device and release and complete only after that
   };
   publish(target);
   const origin='http://127.0.0.1';
-  const gateway=createGateway({root:path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..'),data:path.join(dir,'db'),origin,junctionPort:1,bundle:path.join(downloads,'node.tar.gz')});
+  const gateway=createGateway({root:path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..'),data:path.join(dir,'db'),origin,bundle:path.join(downloads,'node.tar.gz')});
   gateway.server.listen(0,'127.0.0.1');await once(gateway.server,'listening');
   t.after(()=>gateway.close());
   const url=origin+':'+(gateway.server.address() as any).port;

@@ -6,7 +6,7 @@ import { startSession } from "../session/tmux.js";
 import { readSessionRuntimes } from "../session/runtime.js";
 import { providerEnv } from "../provider/providers.js";
 import { startDirectorySession } from "./directory.js";
-import { contextServerSpec } from "../mcp/registration.js";
+import { contextServerSpec, contextReadInstructions } from "../mcp/registration.js";
 import { externalReferenceWorktreePaths, TASK_WORKSPACE_INSTRUCTIONS, kimiWorkspaceAgentPath } from "./references.js";
 
 /** Shared by HTTP and tdsp: resume history, or retry a startup that recorded none. */
@@ -33,7 +33,7 @@ export async function restartTaskSession(db: Database.Database, runner: Runner, 
     ...options, continue: resume,
     ...(sessionId ? { sessionId } : {}),
     addDirs: externalReferenceWorktreePaths(db, task),
-    workspaceInstructions: TASK_WORKSPACE_INSTRUCTIONS,
+    workspaceInstructions: TASK_WORKSPACE_INSTRUCTIONS + "\n\n" + contextReadInstructions(task.id),
     kimiAgentFile: kimiWorkspaceAgentPath(task.worktree_path),
     mcpServers: [contextServerSpec(task.id)],
   });

@@ -90,7 +90,6 @@ async function daemon(configPath:string) {
   const port=(listener.address() as net.AddressInfo).port;await new Promise<void>(resolve=>listener.close(()=>resolve()));
   const child=spawn(process.execPath,['--import','tsx','server/index.ts'],{cwd:root,stdio:['ignore','inherit','inherit'],env:{...process.env,
     HOST:'127.0.0.1',HOSTS:'127.0.0.1',PORT:String(port),TASK_DISPATCHER_DATA_DIR:path.join(dir,'data'),SWITCHYARD_CLOUD_MANAGED:'1',
-    SWITCHYARD_JUNCTION_CONFIG:path.join(dir,'junction.json'),
     SWITCHYARD_NODE_CONFIG:configPath,
     ...(typeof config.workspace_root === 'string' ? {JUNCTION_WORKSPACE_ROOT:config.workspace_root} : {}),
     SWITCHYARD_CLOUD_NETWORK_ORIGIN:config.server,SWITCHYARD_CLOUD_NETWORK_INTERFACE:outboundInterface}});
@@ -102,7 +101,7 @@ async function daemon(configPath:string) {
   child.on('exit',()=>{tunnel?.close();local?.close();process.exit(stopping?0:1);});
   let ready=false;
   for(let i=0;i<120 && !stopping;i++){
-    try{const r=await fetch(`http://127.0.0.1:${port}/api/junction/connection`,{signal:AbortSignal.timeout(1000)});if(r.ok){ready=true;break;}}catch{}
+    try{const r=await fetch(`http://127.0.0.1:${port}/api/tasks/options`,{signal:AbortSignal.timeout(1000)});if(r.ok){ready=true;break;}}catch{}
     await new Promise(r=>setTimeout(r,250));
   }
   if(!ready){stop();throw new Error('Local Switchyard startup timeout');}

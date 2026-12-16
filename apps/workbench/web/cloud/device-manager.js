@@ -2,12 +2,11 @@ import { installationView } from './install-progress.js';
 import { devicePath, forgetLocalDevice, legacyLocalWorkspaceEnabled, configureDeviceLink, preferredDevice } from './device-routing.js';
 import { discoverLocalDevice } from './local-discovery.js';
 import { reconcileChildren } from '../js/core/keyed-list.js';
-import { withContext } from './context-link.js';
 import { releaseLabel, releaseView } from './release-view.js';
 
 // Account changes stay on the authenticated cloud origin. Local workbenches
 // open this dialog in a separate cloud tab, leaving their PTY session mounted.
-export function createDeviceManager(user, { onDevices, onEnter, getReference } = {}) {
+export function createDeviceManager(user, { onDevices, onEnter } = {}) {
   const dialog = document.createElement('dialog'); dialog.className = 'device-manager';
   dialog.setAttribute('aria-labelledby', 'device-manager-title');
   dialog.innerHTML = `
@@ -37,13 +36,12 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
         <div id="version-confirm" class="version-confirm" hidden><span id="version-confirm-text"></span><div><button id="delete-version" class="sec" type="button">确认删除</button><button id="cancel-delete-version" class="text" type="button">取消</button></div></div>
         <div id="versions-list" class="versions-list"></div>
       </section>
-      <p class="footnote">任务在所选设备执行，共享 Context 保存在 Junction。</p>
+      <p class="footnote">任务、会话和工作文件保存在所选设备，云端负责登录和中转。</p>
     </section>
 <p id="device-manager-error" class="error" role="alert" hidden></p>`;
   document.body.append(dialog);
   const $ = id => dialog.querySelector('#' + id);
-  const reference = () => getReference?.() || null;
-  const installedPath = device => withContext(legacyLocalWorkspaceEnabled() ? '/local/open/' + encodeURIComponent(device) : devicePath(device, user), reference());
+  const installedPath = device => legacyLocalWorkspaceEnabled() ? '/local/open/' + encodeURIComponent(device) : devicePath(device, user);
   const enter = url => { if (onEnter) onEnter(url); else location.assign(Theme.url(url)); };
   const openDevice = (url, id) => { if (onEnter) onEnter(url, id); else enter(url); };
   const currentUser = user, installationKey = 'switchyard-install:' + user;
@@ -153,7 +151,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     $('install').hidden = items.some(d => d.id === local);
     $('local-detection').hidden = !discovery.blocked;
     const busy=installation && setupAutomatic && !installationView(installation).complete && ['pending','running','waiting'].includes(installation.status) && installation.expires>Date.now() ? installation.target?.device_id : null;
-    const signature = JSON.stringify([local, reference(), latest, busy, items.map(d => [d.id, d.name, !!d.online, d.release?.revision, d.release_management,d.automatic_upgrade])]);
+    const signature = JSON.stringify([local, latest, busy, items.map(d => [d.id, d.name, !!d.online, d.release?.revision, d.release_management,d.automatic_upgrade])]);
     if (signature === lastDevices) return;
     lastDevices = signature;
     const existing = new Map([...$('devices').children].map(card => [card.dataset.deviceId, card]));
@@ -165,7 +163,7 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
     }
     for (const d of items) {
       const version = releaseView(d, latest);
-      const key = JSON.stringify([d.name, !!d.online, d.id === local, reference(), version, d.release_management,d.automatic_upgrade,d.id===busy]);
+      const key = JSON.stringify([d.name, !!d.online, d.id === local, version, d.release_management,d.automatic_upgrade,d.id===busy]);
       const previous = existing.get(d.id);
       if (previous?.dataset.version === key) { cards.push(previous); continue; }
       const card = document.createElement('article'); card.className = 'device';
@@ -187,9 +185,8 @@ export function createDeviceManager(user, { onDevices, onEnter, getReference } =
       }
       const enter = card.querySelector('a'); enter.dataset.themeLink = '';
       if (d.online) {
-        enter.href = withContext(devicePath(d.id, currentUser), reference());
+        enter.href = devicePath(d.id, currentUser);
         configureDeviceLink(enter, d.id, document.getElementById('cloud-device-switcher')?.dataset.deviceId || preferredDevice(items, currentUser)?.id);
-        if (reference()) enter.textContent = '在此设备继续';
         enter.onclick = event => { if (enter.target === '_blank' || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); openDevice(enter.getAttribute('href'), d.id); };
       }
       else { enter.setAttribute('aria-disabled', 'true'); enter.textContent = '设备离线'; }

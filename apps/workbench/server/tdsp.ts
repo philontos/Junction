@@ -9,7 +9,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "./task/cli.js";
-import { runContextCommand } from "./junction/cli.js";
+import { readContinuationReport } from "./task/preparation-report.js";
 import { db, type Provider, type Task } from "./core/db.js";
 import { NS, DATA_DIR, ROOT } from "./core/paths.js";
 import { ServeLifecycle, serveOptionsToArgs } from "./core/serve-lifecycle.js";
@@ -112,7 +112,16 @@ const serveLifecycle = new ServeLifecycle({
 });
 
 process.exitCode = await runCli(process.argv.slice(2), {
-  context: args => runContextCommand(args, message => console.error(message)),
+  // The legacy spelling is kept for older SSH clients reading saved reports.
+  context: async args => {
+    const [action, id, ...flags] = args;
+    if (action !== 'report' || !/^\d+$/.test(id || '') || flags.some(flag => flag !== '--json')) throw new Error('Usage: tdsp context report <task-id> [--json]');
+    const task=getOwnedTask(db,Number(id));
+    if (!task) throw new Error('Task not found on this node');
+    const report=readContinuationReport(db,task.id);
+    if (!report) throw new Error('This task has no preparation report');
+    return report;
+  },
   db,
   out: (s) => process.stdout.write(s + "\n"),
   err: (s) => process.stderr.write(s + "\n"),

@@ -77,15 +77,6 @@ try {
     await cdp.evaluate('document.querySelector("#t-base .cs-opt").click();true');
     assert.equal(await cdp.evaluate('document.querySelector("#t-base").classList.contains("open")'), false);
 
-    await go('/contexts', theme);
-    await wait('document.querySelectorAll(".jx-context-card").length===6');
-    await fits(`contexts ${theme}`); await shot(`contexts-${theme}`);
-    await cdp.evaluate('document.getElementById("jx-search").value="移动端";document.getElementById("jx-search").dispatchEvent(new Event("input"));true');
-    await wait('document.querySelectorAll(".jx-context-card").length===1');
-    await cdp.evaluate('document.querySelector(".jx-card").click();true');
-    await wait('document.getElementById("jx-context-continue")');
-    await shot(`context-detail-${theme}`);
-
     for (const width of [390, 320]) {
       await size(width, 844);
       await go('/', theme);
@@ -98,12 +89,8 @@ try {
       await wait('document.querySelector("#t-base .cs-trigger")?.textContent.includes("main")');
       await fits(`dispatch ${theme} ${width}`);
       if (width === 390) await shot(`mobile-dispatch-${theme}`);
-      await go('/contexts', theme);
-      await wait('document.querySelectorAll(".jx-context-card").length===6');
-      await fits(`contexts ${theme} ${width}`);
-      if (width === 390) await shot(`mobile-contexts-${theme}`);
     }
-    console.log(`${theme}: original warm palette, theme sync, vector sizes, selectors, Context search, desktop and 320/390px layouts passed`);
+    console.log(`${theme}: original warm palette, theme sync, vector sizes, selectors, desktop and 320/390px layouts passed`);
   }
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await go('/design/gallery.html', 'light');

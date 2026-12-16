@@ -12,7 +12,6 @@ import { taskControlDir } from "./workspace.js";
 import { adoptTaskManifests, readTaskManifests, removeTaskManifest, writeTaskManifestFromDb } from "./taskmanifest.js";
 import { cleanupTask, deleteTaskRecord, resumeTask } from "./lifecycle.js";
 import { agentArgv } from "../session/agent.js";
-import { writeHandoff, handoffPrompt } from "../junction/handoff.js";
 
 function fixture(t: any) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "switchyard-directory-"));
@@ -173,24 +172,7 @@ test("managed work survives agent failure, resume, cleanup and metadata deletion
   assert.equal(fs.readFileSync(path.join(task.cwd!, "work.txt"), "utf8"), "keep");
 });
 
-test("Context continuation pins the source revision while using its newly allocated destination", async t => {
-  const f = fixture(t);
-  const snapshot = { meta: { id: "source-context", revision: { id: "source-version", source_sha256: "sha" } },
-    normalized: { schema_version: "1", session: { messages: [], turns: [] },
-      extensions: { "switchyard.capture/1": { cwd: "/another-device/work" } } } };
-  f.env.prepare = async task => {
-    const control = taskControlDir(f.dataDir, task);
-    const manifest = writeHandoff(control, snapshot, "https://example.test", task.cwd!);
-    assert.equal(manifest.working_directory, task.cwd);
-    assert.equal(manifest.context_id, "source-context");
-    assert.equal(manifest.revision_id, "source-version");
-    assert.deepEqual(fs.readdirSync(task.cwd!), []);
-  };
-  const a = await createDirectoryTask(f.env, { agent: "claude" });
-  const b = await createDirectoryTask(f.env, { agent: "codex" });
-  assert.notEqual(a.cwd, b.cwd);
-  assert.equal(f.started.length, 2);
-});
+
 
 test("launch failure records an error, stops only its session and leaves user files intact", async t => {
   const f = fixture(t);
@@ -238,25 +220,4 @@ test("explicit session ids replace cwd-based latest on resume", () => {
   const argv = agentArgv("claude", { sessionId: "new-id", claudeSettings: "/private/task/settings.json" });
   assert.ok(argv.includes("--session-id"));
   assert.ok(argv.includes("/private/task/settings.json"));
-});
-
-test("two Context handoffs into one cwd have independent archives and check the selected directory", async t => {
-  const f = fixture(t);
-  const a = await createDirectoryTask(f.env, { agent: "claude", cwd: f.cwd });
-  const b = await createDirectoryTask(f.env, { agent: "codex", cwd: f.cwd });
-  const normalized = { schema_version: "1", session: { messages: [], turns: [] }, extensions: {} };
-  const snapshot = { meta: { id: "context", revision: { id: "revision", source_sha256: "sha" } }, normalized };
-  for (const result of [a, b]) {
-    const task = getOwnedTask(f.db, result.id)!;
-    const control = taskControlDir(f.dataDir, task);
-    const manifest = writeHandoff(control, snapshot, "https://example.test", task.cwd!);
-    assert.equal(manifest.working_directory, task.cwd);
-    const reader = path.join(control, ".tdsp/context/read.mjs");
-    const info = JSON.parse(execFileSync(process.execPath, [reader, "info"], { cwd: f.cwd, encoding: "utf8" }));
-    assert.equal(info.message_count, 0);
-    assert.ok(handoffPrompt("", path.dirname(reader)).includes(path.dirname(reader)));
-    const skill = fs.readFileSync(path.join(path.dirname(reader), "SKILL.md"), "utf8");
-    assert.ok(skill.includes(reader));
-  }
-  assert.deepEqual(fs.readdirSync(f.cwd), ["keep.txt"]);
 });

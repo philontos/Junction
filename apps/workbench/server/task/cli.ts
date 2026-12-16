@@ -1,5 +1,5 @@
 import { agentCatalog, isAgentKind } from "../agents/index.js";
-import { readContinuationReport, reportSummary } from "../junction/report.js";
+import { readContinuationReport, reportSummary } from "./preparation-report.js";
 // The `tdsp` node-local API: pure functions that take a DB handle (like tasks.ts
 // / schema.ts), so they're testable against an in-memory sqlite and reusable by
 // both the HTTP server (tdsp serve) and the one-shot CLI verbs. A node is the
@@ -327,7 +327,7 @@ export async function aggregateNodes<T extends NodeRef>(
         ok: true,
         schema_version: payload.schema_version,
         capabilities,
-        agents: Array.isArray(payload.agents) ? payload.agents.filter((a: any) => a && typeof a.id === "string" && typeof a.name === "string").map((a: any) => ({ id: a.id, name: a.name, version: a.version, native_format: a.native_format, sharing: a.sharing === true })) : undefined,
+        agents: Array.isArray(payload.agents) ? payload.agents.filter((a: any) => a && typeof a.id === "string" && typeof a.name === "string").map((a: any) => ({ id: a.id, name: a.name, version: a.version, native_format: a.native_format })) : undefined,
         // Older list payloads exposed the full task row. Re-project at the
         // controller boundary so those owner-private fields never reach its UI.
         tasks: (Array.isArray(payload.tasks) ? payload.tasks : [])

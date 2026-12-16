@@ -29,7 +29,7 @@ test('local workbench: cloud ownership, one-use login, direct HTTP/PTY, offline 
   t.after(() => { for (const ws of pty.clients) ws.terminate(); pty.close(); backend.closeAllConnections(); backend.close(); });
   const probe = http.createServer(); const cloudPort = await listen(probe); await new Promise<void>(r => probe.close(() => r()));
   const cloud = 'http://127.0.0.1:' + cloudPort;
-  const gateway = createGateway({ root, data: path.join(dir, 'gateway'), origin: cloud, junctionPort: 1, legacyLocalWorkspace: true });
+  const gateway = createGateway({ root, data: path.join(dir, 'gateway'), origin: cloud, legacyLocalWorkspace: true });
   gateway.server.listen(cloudPort, '127.0.0.1'); await once(gateway.server, 'listening'); t.after(() => gateway.close());
   const alice = gateway.store.activate(gateway.store.activation('alice', '/unused'), 'local-test-password');
   const bob = gateway.store.activate(gateway.store.activation('bob', '/unused'), 'local-test-password');

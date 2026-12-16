@@ -22,12 +22,12 @@ test('default routing ignores archived local identity while retaining the chosen
   document.querySelector = () => ({ content: 'true' });
   assert.equal(devicePath(a, 'alice'), '/local/open/' + a, 'explicit rollback can reuse the saved identity');
 });
-test('an in-flight legacy confirmation returns to the unified workspace with its task and Context', t => {
+test('an in-flight legacy confirmation returns to its task and drops retired Context navigation', t => {
   storage(t);
   const context = { context: a, revision: b };
   const nonce = beginLocalConfirmation('alice', a, origin, 'n2:3', context, 'contexts');
   document.querySelector = () => null;
-  assert.equal(confirmLocalDevice(nonce, a, 'alice'), `/workspace/${a}/?task=n2%3A3&context=${a}&revision=${b}&view=contexts`);
+  assert.equal(confirmLocalDevice(nonce, a, 'alice'), `/workspace/${a}/?task=n2%3A3`);
   assert.equal(localStorage.getItem('switchyard-local-device:alice'), null);
   assert.throws(() => confirmLocalDevice(nonce, a, 'alice'));
 });

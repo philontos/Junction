@@ -1,3 +1,4 @@
+import { legacyPanelIds, legacyPanelRecord, legacyMigrationStatus, migrateLegacyWorkbench } from "../cloud/legacy-workbench.js";
 // Every JSON API route, registered onto the shared express app. Pure HTTP glue:
 // validate the request, call into a domain module (repo/task/fleet/…), shape the
 // response. Bodies are lifted verbatim from index.ts; only this header + the
@@ -10,7 +11,7 @@ import { spawn as spawnChild } from "node:child_process";
 import QRCode from "qrcode";
 import { db, Repo, Task, Host, Provider } from "../core/db.js";
 import { renameTask } from "../task/tasks.js";
-import { readContinuationReport, reportSummary } from "../junction/report.js";
+import { readContinuationReport, reportSummary } from "../task/preparation-report.js";
 import { removeWorktree } from "../repo/git.js";
 import { startShellSession, hasSession, killSession, listSessions } from "../session/tmux.js";
 import { asAgentKind, isAgentKind, agentCatalog } from "../session/agent.js";
@@ -58,6 +59,7 @@ import {
 } from "./context.js";
 import {
   clearProviderFromOwnedTasks,
+  getOwnedTask,
   listOwnedRepos,
   listOwnedTasks,
   localHostId,
@@ -571,7 +573,7 @@ app.delete("/api/repos/:id", async (req, res) => {
 });
 
 // ---------- tasks ----------
-app.get("/api/tasks/options", (_req, res) => res.json({ collaboration_runtime: true, collaboration_images: true, collaboration_contexts: true, collaboration_tools: true, directory_tasks: true, managed_workspaces: true, context_repository_setup: true, context_preparation_report: true, context_references: true, directory_references: true, workspace: workspaceLayout(DATA_DIR, localRunner.workspaceRoot), agents: agentCatalog(), home: os.homedir() }));
+app.get("/api/tasks/options", (_req, res) => res.json({ node_authority: true, local_context_tools: true, directory_tasks: true, managed_workspaces: true, context_preparation_report: true, directory_references: true, workspace: workspaceLayout(DATA_DIR, localRunner.workspaceRoot), agents: agentCatalog(), home: os.homedir() }));
 app.get("/api/tasks", async (_req, res) => {
   const tasks = listOwnedTasks(db);
   const live = await taskLiveness(localRunner, tasks);
@@ -609,6 +611,16 @@ app.get("/api/tasks", async (_req, res) => {
   res.json(withLive);
 });
 
+// Read-only access to reports already owned by this node. This does not enable
+// Context creation, uploading or continuation.
+app.get('/api/tasks/:id/handoff', (req,res) => {
+  const task=getOwnedTask(db,Number(req.params.id));
+  if (!task) return res.status(404).json({error:'任务不存在。'});
+  const report=readContinuationReport(db,task.id);
+  if (!report) return res.status(404).json({error:'此任务没有环境准备记录。'});
+  res.json(report);
+});
+
 // Bind createRepoTask to this owning node's local runner and manifest writer.
 function repoTaskEnvFor(): RepoTaskEnv {
   return buildRepoTaskEnv({ db, ns: NS, runner: localRunner, writeManifest: (tid) => syncTaskManifest(tid) });
@@ -630,7 +642,20 @@ async function addReferenceOnThisNode(taskId: number, input: any) {
 // carrying panel_id. Agents outside a panel see only themselves.
 // `max_agents` travels with the list so the UI can render "3/10" and hide the add
 // button itself — a client-side copy of the cap would drift from the real check.
-app.get("/api/panels", (_req, res) => res.json({ panels: listPanels(db), max_agents: MAX_AGENTS_PER_PANEL }));
+app.get("/api/panels", (_req, res) => {
+  const legacy=legacyPanelIds(db);
+  res.json({panels:listPanels(db).map(panel=>({...panel,legacy:legacy.has(panel.id)})),max_agents:MAX_AGENTS_PER_PANEL,migration:legacyMigrationStatus});
+});
+app.get("/api/panels/:id/legacy", (req,res) => {
+  const record=legacyPanelRecord(db,Number(req.params.id));
+  if (!record) return res.status(404).json({error:'没有旧记录。'});
+  res.json(record);
+});
+app.post("/api/migration/retry", async (_req,res) => {
+  await migrateLegacyWorkbench(db);
+  for (const {id} of listOwnedTasks(db)) syncTaskManifest(id);
+  res.json(legacyMigrationStatus);
+});
 
 app.post("/api/panels", (req, res) => {
   try {

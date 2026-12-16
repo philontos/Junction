@@ -26,14 +26,13 @@
 <link rel="stylesheet" href="/css/navigation.css" />
 <link rel="modulepreload" href="/js/main.js" />
 <link rel="modulepreload" href="/js/core/workbench-data.js" />
-<link rel="stylesheet" href="/css/junction.css" />
 <script defer src="/page-load.js"></script>
 </head>
 <body data-page-loading>
 <div id="boot" role="status" aria-label="加载中"><div class="spinner"></div></div>
 <header><a class="brand" href="/" aria-label="Junction"><img class="brand-logo brand-logo-dark" src="/assets/junction-wordmark.svg" alt="" aria-hidden="true"><img class="brand-logo brand-logo-light" src="/assets/junction-wordmark-light.svg" alt="" aria-hidden="true"></a><span style="flex:1"></span><button id="onboarding-btn" class="sec onboarding-nav" onclick="openOnboardingModal()"><span id="onboarding-nav-dot" class="onboarding-nav-dot pending" aria-hidden="true"></span><span class="onboarding-nav-label" data-i18n="onboarding.nav"></span></button><button id="theme-toggle" class="sec" onclick="Theme.toggle()"></button><button id="lang-toggle" class="sec" onclick="I18N.setLang(I18N.lang === 'zh' ? 'en' : 'zh')"></button></header>
 <div class="product-layout">
-<nav class="primary-nav" aria-label="主导航"><a id="workbench-nav" href="/" aria-current="page"><span class="j-icon" data-icon="workbench" aria-hidden="true"></span><span class="primary-nav-label" data-i18n="workspace.home">工作台</span></a><a id="junction-nav" href="/?view=contexts"><span class="j-icon" data-icon="context" aria-hidden="true"></span><span class="primary-nav-label">Context</span></a></nav>
+<nav class="primary-nav" aria-label="主导航"><a id="workbench-nav" href="/" aria-current="page"><span class="j-icon" data-icon="workbench" aria-hidden="true"></span><span class="primary-nav-label" data-i18n="workspace.home">工作台</span></a></nav>
 <div class="wrap">
   <div id="m-rail" class="rail"></div>
   <div id="m-list" class="list"></div>
@@ -60,7 +59,6 @@
       <button id="term-attach" class="attach-btn" type="button" data-i18n="term.attach" data-i18n-title="term.attachCopy"></button>
       <code id="term-claude" class="term-claude" style="display:none"></code>
       <span class="termbar-spacer" style="flex:1"></span>
-      <button id="term-share-context" class="sec" type="button" title="共享当前 Context">共享</button>
       <button id="term-ref" class="term-ref" type="button" data-i18n-title="runtimeRef.open" aria-label="Add reference" hidden>
         <span class="term-ref-plus" aria-hidden="true"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></span><span class="term-ref-label" data-i18n="runtimeRef.short"></span><span id="term-ref-count" class="term-ref-count" hidden></span>
       </button>

@@ -1,3 +1,4 @@
+import { contextReadInstructions } from "../mcp/registration.js";
 // Per-task manifest: <dataDir>/tasks/<id>/task.json on the machine the task runs
 // on. THIS is the durable, edge-resident truth — co-located with the tmux session
 // and worktree it describes, so a node can reconstruct its own catalog and adopt
@@ -164,7 +165,7 @@ function writeTaskWorkspaceFiles(
     taskReferenceManifestPath(control),
     JSON.stringify(taskReferenceIndex(task, references, primaryName), null, 2) + "\n",
   );
-  if (task.kind === "repo") writeAtomic(kimiWorkspaceAgentPath(control), kimiWorkspaceAgentContent());
+  if (task.kind === "repo") writeAtomic(kimiWorkspaceAgentPath(control), kimiWorkspaceAgentContent(contextReadInstructions(task.id)));
 }
 
 /** Write (or overwrite) a task's manifest — the single durable record of it. */

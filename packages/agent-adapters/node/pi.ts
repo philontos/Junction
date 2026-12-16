@@ -73,7 +73,7 @@ export const piAdapter: AgentAdapter = {
     if (!path.isAbsolute(binary)) throw new Error("本机未找到 Pi，请先安装：npm install -g @earendil-works/pi-coding-agent，然后在本机运行 pi 完成认证。");
     const sessionDir = piSessionDir(runner.dataDir, session);
     const sessionFile = opts.resume ? await locatePiSession(runner.dataDir, session, cwd) : undefined;
-    if (opts.resume && !sessionFile) throw new Error("未找到此任务的 Pi 会话，无法安全恢复。请新建任务或从共享 Context 接续。");
+    if (opts.resume && !sessionFile) throw new Error("未找到此任务的 Pi 会话，无法安全恢复。请新建任务。");
     await fs.mkdir(sessionDir, { recursive: true, mode: 0o700 });
     return { binary, sessionDir, sessionFile: sessionFile || undefined };
   },

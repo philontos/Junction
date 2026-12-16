@@ -7,7 +7,7 @@ import path from "node:path";
 import { writeTaskManifestFromDb } from "./taskmanifest.js";
 import { repositoryTaskDirectory } from "./workspace-layout.js";
 import { resolveCwd } from "../fleet/local.js";
-import { contextServerSpec } from "../mcp/registration.js";
+import { contextServerSpec, contextReadInstructions } from "../mcp/registration.js";
 import type { AgentKind } from "../session/agent.js";
 import type { McpServerSpec } from "../agents/index.js";
 import type Database from "better-sqlite3";
@@ -295,7 +295,7 @@ export async function createRepoTask(env: RepoTaskEnv, repo: RepoRef, opts: Crea
       env: opts.env,
       agent,
       model: opts.model,
-      workspaceInstructions: TASK_WORKSPACE_INSTRUCTIONS,
+      workspaceInstructions: TASK_WORKSPACE_INSTRUCTIONS + "\n\n" + contextReadInstructions(id),
       kimiAgentFile: kimiWorkspaceAgentPath(worktree),
       mcpServers: [contextServerSpec(id)],
     });

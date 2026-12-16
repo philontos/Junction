@@ -1,28 +1,31 @@
 # Runtime boundaries
 
-The repository is unified; the applications remain independently deployable.
+The selected local/development node is authoritative for panels, task identities,
+native sessions, workspaces, runtime status and input receipts. The cloud owns
+accounts, enrollment, device routing, release metadata and authenticated HTTP /
+WebSocket relay. It has no task store or execution queue in the active runtime.
 
 ```text
-Browser ── Cloud gateway ── outbound tunnel ── selected node ── Agent, Git, tmux
-                │                                  │
-                │         share / retrieve Context │
-                ▼                                  │
-        Junction Context service ◄─────────────────┘
-                │
-        SQLite + raw archives
+Browser -> Cloud gateway -> outbound tunnel -> selected node -> Agent / Git / tmux
+                                                    |
+                                      local session list / manifest / search / read
 ```
 
-`apps/workbench` owns task execution and the shared web interface. `services/junction/gateway` owns browser accounts, node enrollment and remote relay. The Python service owns Context identity, immutable versions, normalization and storage. Account provisioning connects these two cloud services without sharing browser credentials with nodes.
+All normal browser entry points use the same device-pinned cloud URL, including
+access to the browser's own computer. Offline input is rejected, never held by a
+cloud queue. Direct browser loopback remains archived behind explicit opt-ins.
 
-The Node adapter package depends on structural task/runner interfaces. The Python adapter package owns portable context models and native JSONL parsers; it depends only on Pydantic. The Context service consumes those models and parsers. Neither adapter package depends on workbench databases or cloud services. The small `node-transport` module contains shared HTTP/WebSocket forwarding, protocol types and errors.
+The browser uses `/api/panels`, `/api/tasks` and the node's native session protocol
+through `/nodes/<device>/`. There is no cloud-specific create/send branch.
+Read tools are registered with the owning node's data directory and task ID.
+They resolve native records locally within one panel. Adapter packages implement
+provider-specific parsing and transport and import neither node databases nor
+cloud services.
 
-The gateway renders the workbench's web assets, but never launches Agents. Existing workbench import paths delegate to the shared modules. This compatibility layer is intentional and contains no duplicated provider implementation.
-
-Public contracts retain their existing versions: `junction.context/1`, optional environment metadata, and `switchyard-tunnel/1`. The monorepo move did not alter Context IDs, database schemas, device IDs or existing data locations. All normal browser entry points now use the cloud workspace and the same relay, including the browser's own computer. Browser-owned input and reading remain local; execution stays on the selected device.
-
-Direct browser loopback support (`local-workspace/1`, `local-discovery/1`) is archived behind explicit gateway and node opt-ins, documented in [cloud workspace](../apps/workbench/docs/cloud-workspace.md#本机直连已封存). Default pages ignore old local preferences, never probe loopback or request local-network permission, and redirect old cloud local-entry links to the same device workspace. The gateway hides local capability advertisements even from older nodes and issues no local grants. Upgraded nodes do not start the extra browser listener by default; their private backend listener and outbound tunnel are unchanged. Existing tasks, IDs, evidence and data paths are retained. Cloud connectivity is required for browser execution requests; raw TUI round trips still incur network latency.
-
-The merge contains both original Git histories. `git log --all` exposes their commits; `git log --follow -- <file>` tracks moved files. New development happens in Junction; the old Switchyard checkout is retained for rollback/reference and is not the ongoing source of release builds.
+Cloud Context and collaboration HTTP routes are retired. The isolated Python archive
+maintenance library and import/export primitives remain for historical data,
+but are neither started by normal development nor required for signup/execution.
+See [node authority migration](node-authority.md) for compatibility and rollback.
 
 ## Local interaction and asynchronous execution
 
@@ -129,27 +132,16 @@ file windows, preserving complete UTF-8 lines and byte cursors. Provider parsing
 stays in `packages/agent-adapters`; original evidence is never rewritten by local
 echoes or transport state.
 
-## Task workspaces and Context lifecycle
+## Task workspaces and retained archives
 
-The node allocates execution directories; Junction owns shared Context identities and revisions. Private node data and visible working files have separate roots, both independent of release installations:
+Repository tasks own independent worktrees; directory tasks retain their
+selected user directory or managed workspace. Panels group tasks without owning
+sessions or directories. Removing a panel detaches its tasks; it does not stop
+or delete them. Unassigned older tasks stay isolated until a verified migration
+binding places them in their original same-owner, same-device panel.
 
-```text
-<node data>/
-  mirrors/<repo-id>-<name>.git              shared Git objects
-  tasks/<task-id>/                         durable task metadata
-    task.json, workspace.json              identity, workspace and reference paths
-    context.json                          pinned handoff provenance, when present
-~/Junction/workspaces/<node-instance>/
-  tasks/<task-id>/                         independent directory task output
-  repos/<repo-id>-<name>/<task-id>/         repository task worktree
-```
-
-Node configuration may override the workspace root with `workspace_root`; standalone services use `JUNCTION_WORKSPACE_ROOT`. Isolated dev/test profiles retain their own work files under the profile data root. Root changes affect new tasks only. Repository fetch/checkout is bounded; an unavailable remote does not silently turn into a missing-branch error or an outdated tracking-branch checkout. Explicit local branches and pinned Context commits remain valid starting points. Per-repository `core.sshCommand` is honored so local network/identity configuration can be applied without altering global routing or transferring it through Context.
-
-Creation without `cwd` defaults to a managed workspace. `cwd_mode: existing` requires an explicit existing directory; legacy requests with an explicit `cwd` retain that behavior. `GET /api/tasks/options` advertises `managed_workspaces` and the destination node's layout. A new UI must check that capability before sending a managed request to an older node. Once assigned, the absolute path in the task record is authoritative; resume never recomputes it, and upgrades never relocate old tasks.
-
-Sharing snapshots the conversation and environment description, not the working directory. Repeated shares of one node/task identity map to one Context with immutable revisions. Continuation creates a new task with its own directory, session and fixed source revision. With a recorded repository URL, the default `workspace_mode: context` resolves the repository on the executing node, matching SSH and HTTPS identities. Missing repositories are registered through the existing owner-local service, using that device's Git authentication. Concurrent requests do not create duplicate repositories; failures remain retryable. Only network Git URLs may be registered automatically, never historical local paths or remote helpers. A recorded commit must be available or fetched before creating the worktree; there is no fallback to the default branch if that commit is unavailable. Partial records without a commit use the recorded branch, then the repository default, with this limitation shown before starting. Contexts without repository information default to a managed directory; explicit directory/repository choices remain supported.
-
-`/api/tasks/options` advertises `context_repository_setup` so a newer UI cannot accidentally dispatch automatic setup to an older node as a directory task. `/api/junction/continue?stream=1` returns NDJSON preparation stages and a completion receipt; the existing JSON response remains available. Context download and Git preparation have bounded, cancellable operations. A local handoff archive is placed under the task control directory's `.tdsp/context/`; it is separate from the new Agent's native session and must be treated as historical evidence. Republishing a continuation retains `derived_from` and uses the new task's own Context identity.
-
-Directory task output is retained after task metadata deletion; it is never placed under `tasks/<id>` because that directory is disposable control metadata. Repository worktrees keep their existing explicit cleanup flow. Context does not transfer tools, credentials or execution permissions.
+Native JSONL is immutable evidence. Existing continuation reports and private
+handoff archives remain readable for already-created tasks. Creating, copying,
+uploading, sharing or inheriting cloud Context is outside the current product
+flow. The node upload/continuation runtime has been removed; only read access to
+previous preparation reports and one-time migration remain.

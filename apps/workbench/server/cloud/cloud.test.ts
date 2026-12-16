@@ -54,10 +54,7 @@ test('cloud-managed loopback listener refuses direct browser origins and rebindi
 });
 
 test('gateway relays HTTP, progress and terminal to the owned, URL-pinned node; reconnect and revoke', {timeout:30000}, async t=>{
-  const dir=temp(t),junctionToken=crypto.randomBytes(32).toString('hex');
-  const tokenFile=path.join(dir,'junction.token');fs.writeFileSync(tokenFile,junctionToken);
-  const junction=http.createServer((req,res)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({user_id:'alice',authorized:req.headers.authorization==='Bearer '+junctionToken,path:req.url}));});
-  const junctionPort=await listen(junction);t.after(()=>junction.close());
+  const dir=temp(t);
   async function local(name:string) {
     let calls=0;
     const server=http.createServer(async(req,res)=>{
@@ -72,13 +69,13 @@ test('gateway relays HTTP, progress and terminal to the owned, URL-pinned node; 
   }
   const a=await local('A'),b=await local('B');
   const origin='http://127.0.0.1';
-  const gateway=createGateway({root,data:path.join(dir,'db'),origin,junctionPort});
+  const gateway=createGateway({root,data:path.join(dir,'db'),origin});
   const port=await listen(gateway.server),url='http://127.0.0.1:'+port;
   t.after(()=>gateway.close());
   async function request(route:string,token='',body?:any,withOrigin=true) {
     return fetch(url+route,{method:body===undefined?'GET':'POST',headers:{...(token?{cookie:'sw_session='+token}:{}),...(withOrigin?{Origin:origin}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(6000)});
   }
-  const activation=gateway.store.activation('alice',tokenFile);
+  const activation=gateway.store.activation('alice');
   const activated=await request('/hub/activate','',{code:activation,password:'test-long-password'});
   assert.equal(activated.status,200);const session=activated.headers.get('set-cookie')!.match(/sw_session=([^;]+)/)![1];
   assert.equal((await request('/hub/devices')).status,401);
@@ -91,7 +88,7 @@ test('gateway relays HTTP, progress and terminal to the owned, URL-pinned node; 
   assert.equal((await request('/hub/installations/progress','',{code:pairing.code,instance_id:'aaaaaaaa',step:'complete',status:'succeeded',issue:'none'})).status,409);
   const na=await (await request('/hub/enroll','',{code:pairing.code,instance_id:'aaaaaaaa',name:'A'})).json() as any;
   const nb=gateway.store.enroll(gateway.store.pair('alice'),'bbbbbbbb','B');
-  const other=gateway.store.activate(gateway.store.activation('bob',tokenFile),'test-other-password');
+  const other=gateway.store.activate(gateway.store.activation('bob'),'test-other-password');
   assert.equal((await request('/hub/installations/'+pairing.installation_id,other.token)).status,404);
   assert.equal((await request('/hub/node')).status,401);
   const recovered=await fetch(url+'/hub/node',{headers:{Authorization:'Bearer '+na.device_token}});
@@ -122,9 +119,9 @@ test('gateway relays HTTP, progress and terminal to the owned, URL-pinned node; 
   const route='/nodes/'+na.device_id;
   assert.equal((await request(route+'/api/test',other.token)).status,404);
   assert.equal((await request(route+'/api/test',session,{},false)).status,403);
-  assert.equal((await request('/v1/me')).status,401);
+  assert.equal((await request('/v1/me')).status,410);
   const identity=await fetch(url+'/v1/me',{headers:{Authorization:'Bearer '+na.device_token}});
-  assert.deepEqual(await identity.json(),{user_id:'alice',authorized:true,path:'/v1/me'});
+  assert.equal(identity.status,410);
   const forwarded=await request(route+'/api/test?value=1',session);
   assert.equal(forwarded.status,200);assert.deepEqual(await forwarded.json(),{name:'A',path:'/api/test?value=1',size:0});
   const second=await request('/nodes/'+nb.device_id+'/api/test',session);assert.equal((await second.json() as any).name,'B');
@@ -153,7 +150,7 @@ test('gateway relays HTTP, progress and terminal to the owned, URL-pinned node; 
   const revoke=await fetch(url+'/hub/devices/'+na.device_id,{method:'DELETE',headers:{Cookie:'sw_session='+session,Origin:origin}});
   assert.equal(revoke.status,200);await until(()=>!gateway.broker.nodes.has(na.device_id));
   assert.equal((await request(route+'/api/test',session)).status,404);
-  assert.equal((await fetch(url+'/v1/me',{headers:{Authorization:'Bearer '+na.device_token}})).status,401);
+  assert.equal((await fetch(url+'/v1/me',{headers:{Authorization:'Bearer '+na.device_token}})).status,410);
   const remaining=new WebSocket(url.replace('http','ws')+'/nodes/'+nb.device_id+'/pty?session=test',{headers:{Cookie:'sw_session='+session,Origin:origin}});
   t.after(()=>remaining.terminate());await once(remaining,'open');
   const closed=once(remaining,'close');

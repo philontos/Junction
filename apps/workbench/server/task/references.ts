@@ -151,7 +151,7 @@ export function kimiWorkspaceAgentPath(taskWorktree: string): string {
   return path.join(taskWorktree, KIMI_WORKSPACE_AGENT);
 }
 
-export function kimiWorkspaceAgentContent(): string {
+export function kimiWorkspaceAgentContent(instructions = ''): string {
   return [
     "---",
     "name: switchyard-task",
@@ -160,7 +160,7 @@ export function kimiWorkspaceAgentContent(): string {
     "",
     "${base_prompt}",
     "",
-    TASK_WORKSPACE_INSTRUCTIONS,
+    TASK_WORKSPACE_INSTRUCTIONS + (instructions ? "\n\n" + instructions : ""),
     "",
   ].join("\n");
 }

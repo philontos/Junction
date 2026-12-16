@@ -75,30 +75,23 @@ export class CloudStore {
       return existing; // Only the original password can resume an interrupted signup.
     }
     const id = crypto.randomUUID(), hash = passwordHash(password);
-    const dir = path.join(this.dir, 'user-credentials');
-    fs.mkdirSync(dir, {recursive:true, mode:0o700});
-    const tokenFile = path.join(dir, id+'.token');
-    const fd = fs.openSync(tokenFile, 'wx', 0o600);
-    try { fs.writeFileSync(fd, secret()+'\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    const directory = fs.openSync(dir, 'r');
-    try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
-    try {
-      this.db.prepare('INSERT INTO users(id,username,password,junction_token_file,provisioned) VALUES (?,?,?,?,0)').run(id,username,hash,tokenFile);
-    } catch (error) { fs.unlinkSync(tokenFile); throw error; }
+    // The cloud account authenticates the relay only. Preserve the legacy
+    // column for existing accounts; new accounts need no Context credential.
+    this.db.prepare('INSERT INTO users(id,username,password,junction_token_file,provisioned) VALUES (?,?,?,?,0)').run(id,username,hash,'');
     return this.user(id)!;
   }
   completeRegistration(id: string) {
     this.db.prepare('UPDATE users SET provisioned=1 WHERE id=?').run(id);
     return this.newSession(id);
   }
-  activation(user: string, tokenFile: string) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(user) || !path.isAbsolute(tokenFile)) throw new Error('Invalid account');
+  activation(user: string, tokenFile = '') {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(user) || (tokenFile !== '' && !path.isAbsolute(tokenFile))) throw new Error('Invalid account');
     const token = secret();
     this.db.transaction(() => {
       const account = this.account(user) || this.user(user);
       if (account && !account.provisioned) throw new CloudError(409, '注册尚未完成，请先使用原密码重试注册。');
       user = account?.id || user;
-      this.db.prepare('INSERT INTO users(id,username,junction_token_file) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET junction_token_file=excluded.junction_token_file').run(user,account?.username || user,tokenFile);
+      this.db.prepare('INSERT INTO users(id,username,junction_token_file) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET junction_token_file=excluded.junction_token_file').run(user,account?.username || user,tokenFile || account?.junction_token_file || '');
       this.db.prepare('DELETE FROM activations WHERE user_id=?').run(user);
       this.db.prepare('INSERT INTO activations VALUES (?,?,?)').run(digest(token), user, Date.now() + 86400_000);
     })();
