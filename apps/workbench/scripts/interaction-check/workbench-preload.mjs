@@ -38,7 +38,7 @@ try {
     assert.equal(await cdp.evaluate('location.pathname'),destination);
     assert.equal(test.writes.length,0,'landing never executes a task');
     if(width<760) {
-      assert.equal(await cdp.evaluate("document.querySelector('.primary-nav > a').id"),'workbench-nav');
+      assert.equal(await cdp.evaluate("!!document.querySelector('.primary-nav')"),false);
       assert.match(await cdp.evaluate("document.querySelector('meta[name=viewport]').content"), /viewport-fit=cover/);
     }
     for(let i=0;i<lists.length;i++)assert.equal(count(lists[i])-before[i],fail && i===1?2:1,'warm lists are consumed once; only a failed list retries');
@@ -50,7 +50,7 @@ try {
     const modules=test.requests.slice(navigation).filter(r=>r.path.startsWith('/built/')).map(r=>r.path);
     assert.equal(new Set(modules).size,modules.length,'content-addressed modules are not downloaded twice across entry');
     const origin=await cdp.evaluate('performance.timeOrigin');
-    await cdp.evaluate("document.getElementById('workbench-nav').click();true");
+    await cdp.evaluate("document.querySelector('header .brand').click();true");
     assert.equal(await cdp.evaluate('performance.timeOrigin'),origin,'home retains the current workspace');
     await fs.mkdir('.local/interaction-check',{recursive:true});
     await fs.writeFile(`.local/interaction-check/workbench-preload-${name}.png`,Buffer.from((await cdp.send('Page.captureScreenshot')).data,'base64'));

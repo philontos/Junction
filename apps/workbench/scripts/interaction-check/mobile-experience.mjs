@@ -47,7 +47,7 @@ async function checkScrolling(mode, id) {
   await resize(390, 540); await pause(150); await resize(390, 844); await pause(150);
   assert.ok(Math.abs((await info(mode)).top - held) <= 1, `${mode}: typing and keyboard resize do not jump to the end`);
   assert.equal((await info(mode)).paused, true);
-  await cdp.evaluate("document.getElementById('workbench-nav').click();true"); await pause(150);
+  await cdp.evaluate("document.querySelector('header .brand').click();true"); await pause(150);
   assert.ok(Math.abs((await info(mode)).top - held) <= 1, `${mode}: navigation retains reading position`);
 
   // Sending explicitly resumes follow, before the slow remote receipt arrives.
@@ -125,7 +125,7 @@ async function checkCards() {
     await resize(width, 844, width <= 760); await pause(180);
     // Crossing the desktop breakpoint consumes the mobile history entry. Pick
     // the workbench explicitly after that navigation has finished.
-    await cdp.evaluate("document.getElementById('workbench-nav').click();connect(48);true"); await pause(150);
+    await cdp.evaluate("document.querySelector('header .brand').click();connect(48);true"); await pause(150);
     const cards = await cdp.evaluate(`['command-card', 'thinking-card', 'long-title-card'].map(id => {
       const card = document.querySelector('[data-item="' + id + '"] .rd-blk'), header = card.querySelector('summary');
       const title = header.querySelector('.rd-tname'), preview = header.querySelector('.rd-targ'), status = header.querySelector('.rd-tstatus');
@@ -148,7 +148,7 @@ async function checkCards() {
     if (width === 390) await shot('mobile-stable-cards');
   }
   await resize(390, 844); await pause(150);
-  await cdp.evaluate("document.getElementById('workbench-nav').click();connect(48);true"); await pause(150);
+  await cdp.evaluate("document.querySelector('header .brand').click();connect(48);true"); await pause(150);
   await cdp.evaluate("document.querySelector('[data-item=command-card] summary').click();true"); await pause(150);
   const bodyInfo = () => cdp.evaluate(`(() => { const b = document.querySelector('[data-item=command-card] .rd-blk-content');
     return { height: b.clientHeight, total: b.scrollHeight, top: b.scrollTop, width: b.clientWidth, totalWidth: b.scrollWidth }; })()`);

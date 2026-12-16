@@ -33,9 +33,10 @@ const originalWorkspace = async () => {
       inHeader: !!switcher?.closest('header'),
       visible: !!switcher?.getClientRects().length,
       railHidden: getComputedStyle(document.getElementById('m-rail')).display === 'none',
+      taskListLeft: document.getElementById('m-list').getBoundingClientRect().left,
     };
   })()`);
-  assert.deepEqual(layout, { inHeader: true, visible: true, railHidden: true }, 'device selection stays in the original header, without an extra rail');
+  assert.deepEqual(layout, { inHeader: true, visible: true, railHidden: true, taskListLeft: 0 }, 'device selection stays in the header and tasks use the left edge');
 };
 
 try {

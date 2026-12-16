@@ -23,21 +23,20 @@ const resize = async width => {
 };
 const geometry = () => cdp.evaluate(`(() => {
   const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
-  return { width: innerWidth, header: rect('body > header'), nav: rect('.primary-nav'),
+  return { width: innerWidth, header: rect('body > header'), list: rect('#m-list'),
     device: rect('.cloud-current'), body: rect('.product-layout'),
     overflow: document.documentElement.scrollWidth > innerWidth,
     namesTruncated: document.querySelector('.cloud-current-name').scrollWidth > document.querySelector('.cloud-current-name').clientWidth };
 })()`);
 async function checkMobile() {
   const g = await geometry();
-  assert.equal(await cdp.evaluate("document.querySelector('.primary-nav > a').id"),
-    'workbench-nav', 'the workspace is the only primary surface');
+  assert.equal(await cdp.evaluate("!!document.querySelector('.primary-nav')"), false, 'a single workspace needs no navigation rail or tabs');
   assert.equal(g.overflow, false);
   assert.ok(g.header.height <= 60, 'one compact header row');
-  assert.ok(Math.abs(g.nav.bottom - 844) <= 1, 'primary navigation stays at the bottom');
-  assert.ok(g.body.bottom <= g.nav.y + 1, 'content ends above the tabs instead of being covered');
-  assert.ok(g.nav.height >= 44 && g.device.height >= 44, 'touch targets remain usable');
+  assert.ok(Math.abs(g.body.bottom - 844) <= 1, 'the workspace uses the height previously taken by bottom navigation');
+  assert.ok(g.device.height >= 44, 'device touch target remains usable');
   assert.ok(g.body.width >= g.width - 1, 'no navigation column takes content width');
+  assert.ok(Math.abs(g.list.left) <= 1, 'task list starts at the left edge');
   if (g.width <= 390) assert.equal(g.namesTruncated, true, 'long device names truncate inside their slot');
   if (await cdp.evaluate("!!document.querySelector('.mh-local')")) {
     assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('.mh-local')).display"), 'none', 'no standalone task title/action row');
@@ -100,9 +99,9 @@ try {
   await wait("typeof connect==='function' && document.querySelectorAll('.task').length>0");
   for (const width of [320,390,760]) { await resize(width); await checkMobile(); }
   await resize(390);
-  await cdp.evaluate("window.headerIdentity=document.querySelector('.wrap');document.getElementById('workbench-nav').click();true");
+  await cdp.evaluate("window.headerIdentity=document.querySelector('.wrap');document.querySelector('header .brand').click();true");
   assert.equal(await cdp.evaluate("document.querySelector('.workspace-surfaces').dataset.view"), 'workbench');
-  await cdp.evaluate("document.getElementById('workbench-nav').click();true");
+  await cdp.evaluate("document.querySelector('header .brand').click();true");
   assert.equal(await cdp.evaluate("headerIdentity===document.querySelector('.wrap')"), true, 'navigation preserves the workbench');
   await cdp.evaluate("document.querySelector('.cloud-current').click();true"); await pause(100);
   await cdp.evaluate("document.querySelector('.app-menu > summary').click();true"); await pause(100);
@@ -139,19 +138,21 @@ try {
   await checkMobile();
   await fs.writeFile('.local/interaction-check/mobile-header.png', Buffer.from((await cdp.send('Page.captureScreenshot')).data, 'base64'));
   await resize(1440);
-  assert.equal(await cdp.evaluate("document.querySelector('.primary-nav').parentElement.className"), 'product-layout');
+  const desktop = await geometry();
+  assert.ok(Math.abs(desktop.list.left) <= 1, 'desktop task list starts at the left edge');
+  assert.ok(desktop.body.width >= 1439, 'desktop workspace uses the full page width');
   assert.equal(await cdp.evaluate("document.getElementById('theme-toggle').parentElement.tagName"), 'HEADER');
   assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('.app-menu')).display"), 'none');
   assert.notEqual(await cdp.evaluate("getComputedStyle(document.querySelector('.mh-local')).display"), 'none', 'desktop keeps its task toolbar');
   await mouse(await point('.cloud-current'));
-  await mouse(await point('#workbench-nav'));
+  await mouse(await point('header .brand'));
   assert.equal(await cdp.evaluate("document.querySelector('.cloud-switcher').open"),false,'desktop device backdrop dismisses');
   assert.equal(await cdp.evaluate("document.querySelector('.workspace-surfaces').dataset.view"),'workbench','desktop outside click does not switch views');
   await resize(390); await checkMobile();
   await checkImmersiveChrome('workbench');
   await cdp.evaluate('connect(48);true');
   await wait("document.body.classList.contains('view-terminal')");
-  assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('.primary-nav')).display"), 'none', 'task detail gives the full height to the conversation');
+  assert.ok(Math.abs((await geometry()).body.bottom - 844) <= 1, 'task detail retains the full workspace height');
   await cdp.evaluate('mobileBack();true');
   await wait("!document.body.classList.contains('view-terminal')");
   await checkMobile();

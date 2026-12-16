@@ -1,12 +1,8 @@
 // Move the existing controls, preserving their handlers, IDs and navigation
 // state. Desktop restores each element to its original place.
 export function initCompactHeader() {
-  const header = document.querySelector('body > header'), nav = document.querySelector('.primary-nav');
-  if (!header || !nav) return;
-  const desktopTabs = [...nav.children];
-  const taskLabel = document.createElement('span'); taskLabel.className = 'mobile-nav-label';
-  taskLabel.dataset.i18n = 'workspace.tasks';
-  nav.querySelector('#workbench-nav')?.append(taskLabel);
+  const header = document.querySelector('body > header');
+  if (!header) return;
   const menu = document.createElement('details'); menu.className = 'app-menu';
   const toggle = document.createElement('summary'); toggle.textContent = '⋯';
   toggle.dataset.i18nTitle = 'header.more';
@@ -48,7 +44,7 @@ export function initCompactHeader() {
   const controls = ['onboarding-btn', 'theme-toggle', 'lang-toggle', 'account'].map(id => document.getElementById(id)).filter(Boolean);
   const language = document.getElementById('lang-toggle');
   if (language) language.dataset.i18nTitle = 'header.language';
-  const places = [nav, device, ...controls].filter(Boolean).map(node => {
+  const places = [device, ...controls].filter(Boolean).map(node => {
     const marker = document.createComment('header position'); node.before(marker); return { node, marker };
   });
   header.querySelector(':scope > span[style]')?.classList.add('header-spacer');
@@ -56,13 +52,10 @@ export function initCompactHeader() {
   const layout = () => {
     menu.open = false; if (device) device.open = false;
     header.classList.toggle('compact-header', media.matches);
-    nav.classList.toggle('mobile-tabs', media.matches);
     if (media.matches) {
-      document.querySelector('.product-layout').after(nav);
       if (device) header.insertBefore(device, menu);
       for (const control of controls) panel.insertBefore(control, reload);
     } else {
-      nav.append(...desktopTabs);
       for (const { node, marker } of places) marker.after(node);
     }
     window.Theme?.syncChrome();

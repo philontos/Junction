@@ -35,7 +35,7 @@ async function api(route, body, method = 'POST') {
 function error(message = '') { $('error').textContent = message; $('error').hidden = !message; }
 function auth() {
   clearWorkbenchPreload();
-  signedIn = false; $('auth').hidden = false; $('workspace-entry').hidden = true; $('portal-device-switcher').hidden = true; $('account').hidden = true; $('primary-nav').hidden = true;
+  signedIn = false; $('auth').hidden = false; $('workspace-entry').hidden = true; $('portal-device-switcher').hidden = true; $('account').hidden = true;
   const activating=authMode==='activate', registering=authMode==='register';
   $('auth-title').textContent=activating ? '设置你的登录密码' : registering ? '创建 Junction 账号' : '登录 Junction';
   $('auth-description').textContent=activating ? '设置后，即可安装节点并进入工作台。' : registering ? '连接自己的设备，随时继续工作。' : '连接你的设备，继续工作。';
@@ -60,8 +60,7 @@ async function enterDevice(device) {
   rememberWorkspace(currentUser, device.id);
   $('portal-device-switcher').open = false;
   $('workspace-entry').hidden = false;
-  $('workbench-nav').setAttribute('aria-current', 'page');
-  $('workbench-nav').setAttribute('aria-busy', 'true');
+  $('workspace-entry').setAttribute('aria-busy', 'true');
   $('workspace-entry-status').textContent = '正在打开 ' + device.name + '…';
   $('workspace-entry-action').hidden = true;
   if (localDevice(currentUser)?.device !== device.id) await finishWorkbenchWarmup(currentUser, device.id);
@@ -88,15 +87,6 @@ function showDevices(event) {
 window.addEventListener('junction:manage-devices', showDevices);
 function renderDirectory() {
   const selected = preferredDevice(directory, currentUser);
-  // A resolved device is the destination itself, without an intermediate
-  // /workbench page. Unknown/offline routing keeps the recoverable entry view.
-  $('workbench-nav').href = directoryReady && selected?.online && !directoryError
-    ? devicePath(selected.id, currentUser) : '/workbench';
-  $('workbench-nav').onclick = event => {
-    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (!navigating) showPage('/workbench', location.search);
-  };
   $('portal-device-name').textContent = selected?.name || '选择设备';
   $('portal-device-dot').classList.toggle('online', !!selected?.online);
   const signature = JSON.stringify([directory.map(d => [d.id, d.name, !!d.online]), selected?.id, directoryReady, directoryError]);
@@ -166,11 +156,10 @@ function showPage(pathname = location.pathname, query = location.search, push = 
   const epoch = ++routeEpoch;
   if (documentPending) window.stop();
   documentPending = false;
-  navigating = false; $('workbench-nav').removeAttribute('aria-busy');
+  navigating = false; $('workspace-entry').removeAttribute('aria-busy');
   if (push) history.pushState(null, '', pathname + query);
   document.title = '工作台 · Junction';
-  $('workbench-nav').setAttribute('aria-current', 'page');
-  $('auth').hidden = true; $('account').hidden = $('primary-nav').hidden = $('portal-device-switcher').hidden = false;
+  $('auth').hidden = true; $('account').hidden = $('portal-device-switcher').hidden = false;
   $('workspace-entry').hidden = false;
   error();
   if (pathname !== '/devices') openWorkbench(epoch).catch(e => { if (epoch === routeEpoch) error(e.message); });
