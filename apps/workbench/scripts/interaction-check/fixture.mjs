@@ -78,7 +78,11 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
         upgrades.record={status:'pending',step:'check',issue:'none',online:true,expires:Date.now()+600000,updated_at:Date.now(),device_id:deviceId,device_name:devices[0].name};
         res.json({code:'a'.repeat(24),origin:fixtureOrigin,installation_id:'b'.repeat(64),target:upgrades.target});
       });
-      app.get('/hub/installations/:id',(_req,res)=>res.json({...upgrades.record,target:upgrades.target}));
+      app.get('/hub/installations/:id',(req,res)=>{
+        const failure=upgrades.installationErrors?.[req.params.id];
+        if(failure)return res.status(failure.status).json({error:failure.message});
+        res.json({...upgrades.record,target:upgrades.target});
+      });
       app.get('/api/system/upgrade',(_req,res)=>res.json({upgrade:upgrades.upgradeReceipt || null}));
       app.post('/api/system/upgrade',express.json(),(req,res)=>{
         upgrades.upgradePosts=(upgrades.upgradePosts || 0)+1;

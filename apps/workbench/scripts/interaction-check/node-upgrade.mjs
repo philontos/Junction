@@ -23,8 +23,23 @@ const capture=async name=>{
 try {
   await cdp.send('Page.addScriptToEvaluateOnNewDocument',{source:"localStorage.setItem('lang','zh');localStorage.setItem('switchyard:onboarding-seen:demo-home-studio','1');"});
   await cdp.send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  // A retained browser receipt can outlive the cloud installation record.
+  const staleId='c'.repeat(64);
+  upgrades.installationErrors={[staleId]:{status:404,message:'安装记录不存在。'}};
+  const staleScript=await cdp.send('Page.addScriptToEvaluateOnNewDocument',{source:`sessionStorage.setItem('switchyard-install:fixture-user',${JSON.stringify(staleId)});sessionStorage.setItem('switchyard-install:fixture-user:automatic',${JSON.stringify(staleId)});`});
   await cdp.send('Page.navigate',{url:test.url+'/devices'});
   await wait(visible+" && document.querySelector('.device-version')?.textContent.includes('旧节点')");
+  await cdp.send('Page.removeScriptToEvaluateOnNewDocument',{identifier:staleScript.identifier});
+  assert.equal(await cdp.evaluate("sessionStorage.getItem('switchyard-install:fixture-user')"),null);
+  assert.equal(await cdp.evaluate("sessionStorage.getItem('switchyard-install:fixture-user:automatic')"),null);
+  assert.equal(await cdp.evaluate("document.querySelector('#setup').hidden"),true);
+  assert.match(await cdp.evaluate("document.querySelector('#installation-notice').textContent"),/上次安装记录已失效/);
+  assert.match(await cdp.evaluate("document.querySelector('#latest-release').textContent"),/最新版本/);
+  assert.deepEqual(upgrades.requests,[],'missing progress never starts another installation');
+  const staleRequests=test.requests.filter(r=>r.path==='/hub/installations/'+staleId).length;
+  await click('#check-release');
+  await wait("!document.querySelector('#check-release').disabled");
+  assert.equal(test.requests.filter(r=>r.path==='/hub/installations/'+staleId).length,staleRequests,'discarded receipts are no longer polled');
   await cdp.evaluate("document.querySelector('.device-update').click();document.querySelector('.device-update').click();true");
   await wait("document.querySelector('#setup-status')?.textContent.includes('等待') && !document.querySelector('#setup').hidden");
   assert.deepEqual(upgrades.requests,[{device_id:test.deviceId}]);
@@ -32,6 +47,15 @@ try {
   assert.match(await cdp.evaluate("document.querySelector('#command').textContent"),/install\.sh/);
   assert.ok(!(await cdp.evaluate('JSON.stringify(sessionStorage)')).includes('a'.repeat(24)),'one-use installation code is not persisted');
   await capture('desktop-guide');
+  // Temporary progress failures must preserve the receipt and device controls.
+  upgrades.installationErrors['b'.repeat(64)]={status:503,message:'安装进度暂时不可用。'};
+  await cdp.send('Page.reload');
+  await wait(visible+" && !!document.querySelector('.device-update') && document.querySelector('#installation-notice')?.textContent.includes('安装进度暂时不可用')");
+  assert.equal(await cdp.evaluate("sessionStorage.getItem('switchyard-install:fixture-user')"),'b'.repeat(64));
+  assert.deepEqual(upgrades.requests,[{device_id:test.deviceId}],'retryable errors do not regenerate commands');
+  delete upgrades.installationErrors['b'.repeat(64)];
+  await click('#check-release');
+  await wait("!document.querySelector('#setup').hidden && document.querySelector('#installation-notice').hidden");
   upgrades.record={...upgrades.record,status:'failed',step:'download',issue:'network'};
   await click('#check-release');
   await wait("document.querySelector('#setup-detail').textContent.includes('网络连接失败')");
@@ -133,5 +157,5 @@ try {
   await click('#check-release');
   await wait(`location.pathname===${JSON.stringify('/workspace/'+test.deviceId+'/')}`);
   assert.deepEqual(browser.errors,[]);
-  console.log(JSON.stringify({guided_upgrade:true,copyable_command:true,manual_handoff:true,no_background_upgrade:true,first_install:true,target_version_verified:true,refresh_recovery:true,manual_cleanup:true,batch_cleanup:true,batch_progress_recovery:true,mobile_themes:true}));
+  console.log(JSON.stringify({guided_upgrade:true,copyable_command:true,manual_handoff:true,no_background_upgrade:true,first_install:true,target_version_verified:true,refresh_recovery:true,missing_installation_recovery:true,temporary_progress_failure_recovery:true,manual_cleanup:true,batch_cleanup:true,batch_progress_recovery:true,mobile_themes:true}));
 } finally {await browser.close();await test.close();}
