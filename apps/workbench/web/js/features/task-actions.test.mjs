@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 
 const css = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8");
 const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+const dialog = readFileSync(new URL("../core/dialog.js", import.meta.url), "utf8");
 const tasks = readFileSync(new URL("./tasks.js", import.meta.url), "utf8");
 const hosts = readFileSync(new URL("./hosts.js", import.meta.url), "utf8");
 const terminal = readFileSync(new URL("./terminal.js", import.meta.url), "utf8");
@@ -42,7 +43,7 @@ test("local and remote stop actions confirm before calling their APIs", () => {
   assert.match(remoteStop, /checkbox: task\?\.hasWorktree \? \{ label: t\("task\.stopRemoveWorktree"\), checked: true \}/);
   assert.match(remoteStop, /decision\.checked \? "cleanup" : "stop"/);
   assert.ok(remoteStop.indexOf("confirmDialogWithCheckbox") < remoteStop.indexOf("decision.checked"));
-  assert.match(html, /id="dlg-check-input" type="checkbox"/);
+  assert.match(dialog, /id="dlg-check-input" type="checkbox"/);
   assert.match(css, /\.dlg-check input\s*\{[^}]*accent-color:\s*var\(--red\)/s);
 });
 

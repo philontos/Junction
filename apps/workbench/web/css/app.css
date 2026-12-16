@@ -887,10 +887,13 @@ a { color: var(--accent-bar); }
 .dlg-actions button { width: auto; padding: 6px 16px; margin: 0; }
 /* global loading */
 #loading { position: fixed; inset: 0; background: var(--overlay); z-index: 200; display: none;
+  width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; outline: none; padding: 24px;
   flex-direction: column; align-items: center; justify-content: center; gap: 14px; backdrop-filter: blur(1px); }
+#loading::backdrop { background: transparent; }
 #loading.on { display: flex; }
 .spinner { width: 38px; height: 38px; border: 3px solid var(--border); border-top-color: var(--accent-bar); border-radius: 50%; animation: spin .8s linear infinite; }
-#loading-text { color: var(--text); font-size: 14px; }
+#loading-text { color: var(--text); font-size: 14px; text-align: center; }
+@media (prefers-reduced-motion: reduce) { #loading .spinner { animation: none; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* boot overlay: covers the page during first paint + load, then fades out —
    hides the CDN/FOUC gap and avoids the abrupt content pop-in */

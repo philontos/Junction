@@ -11,6 +11,7 @@ import { hideLoading, showLoading, toast } from "../core/feedback.js";
 import { confirmDialog, confirmDialogWithCheckbox } from "../core/dialog.js";
 import { Selects } from "../core/select.js";
 import { taskLifecycle, taskRuntimePresentation } from "../core/task-lifecycle.js";
+import { runTaskAction } from "../core/task-action.js";
 import { orderTasks, repoOrderKey } from "../core/task-order.js";
 import { remoteFollowTasks } from "../core/host-follow.js";
 import { replaceHostList } from "../core/host-list-scroll.js";
@@ -105,7 +106,7 @@ export async function updateSelf() {
 // Best-effort: a failed load just leaves the last fleet snapshot in place.
 export async function loadFleet() {
   const f = await api("/api/fleet").catch(() => null);
-  if (!f) return;
+  if (!f) return false;
   state.fleet = Object.fromEntries(f.nodes.map((n) => [n.node.id, n]));
   // drop any open node-task terminal whose session is no longer live on its node
   const keep = new Set();
@@ -119,6 +120,7 @@ export async function loadFleet() {
   if (pruneNodePanes(keep).includes(state.selectedTaskId)) state.selectedTaskId = null;
   renderList();
   repaintRepoDetails();
+  return true;
 }
 
 // An older node can still list its tasks, but it does not understand the newer
@@ -166,35 +168,35 @@ export function connectNode(hostId, taskId) {
 export async function stopNodeTask(hostId, taskId) {
   const task = state.fleet[hostId]?.tasks?.find((candidate) => candidate.id === taskId);
   const taskLabel = task ? `#${task.id} ${task.title}` : `#${taskId}`;
-  const decision = await confirmDialogWithCheckbox(t("task.stopConfirm", { task: taskLabel }), {
-    title: t("task.stopTitle"),
-    okText: t("common.stop"),
-    danger: true,
-    checkbox: task?.hasWorktree ? { label: t("task.stopRemoveWorktree"), checked: true } : null,
+  return runTaskAction({
+    confirm: () => confirmDialogWithCheckbox(t("task.stopConfirm", { task: taskLabel }), {
+      title: t("task.stopTitle"),
+      okText: t("common.stop"),
+      danger: true,
+      checkbox: task?.hasWorktree ? { label: t("task.stopRemoveWorktree"), checked: true } : null,
+    }),
+    message: decision => t(decision.checked ? "loading.cleaningTask" : "loading.stoppingTask"),
+    execute: async decision => {
+      const action = decision.checked ? "cleanup" : "stop";
+      await api(`/api/nodes/${hostId}/tasks/${taskId}/${action}`, { method: "POST" });
+    },
+    refresh: loadFleet,
+    success: decision => t(decision.checked ? "toast.taskCleaned" : "toast.killed"),
+    onError: error => revealNodeUpdate(hostId, error),
   });
-  if (!decision.confirmed) return;
-  try {
-    const action = decision.checked ? "cleanup" : "stop";
-    await api(`/api/nodes/${hostId}/tasks/${taskId}/${action}`, { method: "POST" });
-    await loadFleet();
-  } catch (e) {
-    revealNodeUpdate(hostId, e);
-    toast(String(e?.message || e), "error");
-  }
 }
 
 // The archived-task lifecycle mirrors tasks.js, but the controller relays each
 // operation to the node that owns the task instead of touching its own DB.
 export async function removeNodeWt(hostId, taskId) {
-  if (!(await confirmDialog(t("task.removeWtConfirm"), { title: t("task.removeWorktree"), okText: t("common.delete"), danger: true }))) return;
-  try {
-    await api(`/api/nodes/${hostId}/tasks/${taskId}/cleanup`, { method: "POST" });
-    toast(t("toast.worktreeRemoved"), "success");
-    await loadFleet();
-  } catch (e) {
-    revealNodeUpdate(hostId, e);
-    toast(String(e?.message || e), "error");
-  }
+  return runTaskAction({
+    confirm: () => confirmDialog(t("task.removeWtConfirm"), { title: t("task.removeWorktree"), okText: t("common.delete"), danger: true }),
+    message: t("loading.removingWorktree"),
+    execute: () => api(`/api/nodes/${hostId}/tasks/${taskId}/cleanup`, { method: "POST" }),
+    refresh: loadFleet,
+    success: t("toast.worktreeRemoved"),
+    onError: error => revealNodeUpdate(hostId, error),
+  });
 }
 
 const resumingNodeTasks = new Set();
@@ -218,13 +220,13 @@ export async function resumeNodeTask(hostId, taskId) {
 }
 
 export async function deleteNodeTask(hostId, taskId) {
-  try {
-    await api(`/api/nodes/${hostId}/tasks/${taskId}`, { method: "DELETE" });
-    await loadFleet();
-  } catch (e) {
-    revealNodeUpdate(hostId, e);
-    toast(String(e?.message || e), "error");
-  }
+  return runTaskAction({
+    message: t("loading.deletingTask"),
+    execute: () => api(`/api/nodes/${hostId}/tasks/${taskId}`, { method: "DELETE" }),
+    refresh: loadFleet,
+    success: t("toast.taskDeleted"),
+    onError: error => revealNodeUpdate(hostId, error),
+  });
 }
 
 // Match the local card using observations from the process's owning node.

@@ -15,6 +15,7 @@ import { promptDialog, confirmDialog, confirmDialogWithCheckbox } from "../core/
 import { Selects } from "../core/select.js";
 import { state } from "../core/state.js";
 import { taskLifecycle, taskRuntimePresentation } from "../core/task-lifecycle.js";
+import { runTaskAction } from "../core/task-action.js";
 import { openPty, disposePty, prunePanes, setClaudeSession, setTaskReferences,
          openPending, updatePending, failPending, closePending, pendingIsActive, showPending } from "./terminal.js";
 import { rerender, expandRepo, loadFleet, connectNode } from "./hosts.js";
@@ -1194,24 +1195,35 @@ export function taskById(id) { return tasksById[id] || null; }
 export async function archive(id){
   const task = tasksById[id];
   const taskLabel = task ? `#${task.id} ${task.title}` : `#${id}`;
-  const decision = await confirmDialogWithCheckbox(t("task.stopConfirm",{task:taskLabel}),{
-    title:t("task.stopTitle"),
-    okText:t("common.stop"),
-    danger:true,
-    checkbox:task?.hasWorktree ? {label:t("task.stopRemoveWorktree"),checked:true} : null,
+  return runTaskAction({
+    confirm: () => confirmDialogWithCheckbox(t("task.stopConfirm",{task:taskLabel}),{
+      title:t("task.stopTitle"),
+      okText:t("common.stop"),
+      danger:true,
+      checkbox:task?.hasWorktree ? {label:t("task.stopRemoveWorktree"),checked:true} : null,
+    }),
+    message: decision => t(decision.checked ? "loading.cleaningTask" : "loading.stoppingTask"),
+    execute: async decision => {
+      await api(`/api/tasks/${id}/${decision.checked ? "cleanup" : "archive"}`,{method:"POST"});
+      disposePty(id);
+      if (id === state.selectedTaskId) state.selectedTaskId = null;
+    },
+    refresh: loadTasks,
+    success: decision => t(decision.checked ? "toast.taskCleaned" : "toast.killed"),
   });
-  if(!decision.confirmed)return;
-  await api(`/api/tasks/${id}/${decision.checked ? "cleanup" : "archive"}`,{method:"POST"});
-  disposePty(id);                                    // session is killed → tear the pane down
-  if (id === state.selectedTaskId) state.selectedTaskId = null;
-  toast(t("toast.killed"),"success"); loadTasks();
 }
 export async function removeWt(id){
-  if(!await confirmDialog(t("task.removeWtConfirm"),{title:t("task.removeWorktree"),okText:t("common.delete"),danger:true}))return;
-  await api(`/api/tasks/${id}/cleanup`,{method:"POST"});
-  disposePty(id);
-  if (id === state.selectedTaskId) state.selectedTaskId = null;
-  toast(t("toast.worktreeRemoved"),"success"); loadTasks();
+  return runTaskAction({
+    confirm: () => confirmDialog(t("task.removeWtConfirm"),{title:t("task.removeWorktree"),okText:t("common.delete"),danger:true}),
+    message: t("loading.removingWorktree"),
+    execute: async () => {
+      await api(`/api/tasks/${id}/cleanup`,{method:"POST"});
+      disposePty(id);
+      if (id === state.selectedTaskId) state.selectedTaskId = null;
+    },
+    refresh: loadTasks,
+    success: t("toast.worktreeRemoved"),
+  });
 }
 // Resume: relaunch the dead tmux session (claude --continue, same worktree) so it
 // reattaches the prior conversation. After it reloads, the card goes live again
@@ -1233,8 +1245,15 @@ export async function resume(id){
     hideLoading();
   }
 }
-export function deleteTask(id){
-  disposePty(id);
-  if (id === state.selectedTaskId) state.selectedTaskId = null;
-  api(`/api/tasks/${id}`,{method:"DELETE"}).then(loadTasks).catch(e=>toast(e.message,"error"));
+export async function deleteTask(id){
+  return runTaskAction({
+    message: t("loading.deletingTask"),
+    execute: async () => {
+      await api(`/api/tasks/${id}`,{method:"DELETE"});
+      disposePty(id);
+      if (id === state.selectedTaskId) state.selectedTaskId = null;
+    },
+    refresh: loadTasks,
+    success: t("toast.taskDeleted"),
+  });
 }
