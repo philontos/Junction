@@ -50,10 +50,10 @@
       <!-- Same-panel agent switcher: the panel's agents are alternatives, so the
            bar offers them as a list instead of making you go back to the sidebar.
            Hidden for a task that has no panel of its own. -->
-      <button id="term-panel" class="term-panel" type="button" hidden onclick="event.stopPropagation();togglePanelSwitch()" data-i18n-title="task.panelSwitch" aria-haspopup="true" aria-expanded="false">
+      <button id="term-panel" class="term-panel" type="button" hidden onclick="event.stopPropagation();togglePanelSwitch()" data-i18n-title="task.panelSwitch" aria-controls="term-panel-menu" aria-expanded="false">
         <span id="term-panel-name"></span><span id="term-panel-count" class="term-panel-count" hidden></span><span class="cs-caret" aria-hidden="true"></span>
       </button>
-      <div id="term-panel-menu" class="panel-menu" hidden role="listbox"></div>
+      <div id="term-panel-menu" class="panel-menu" hidden role="group"></div>
       <span id="term-status" class="term-status" role="status" aria-live="polite"></span>
       <button id="term-attach" class="attach-btn" type="button" data-i18n="term.attach" data-i18n-title="term.attachCopy"></button>
       <code id="term-claude" class="term-claude" style="display:none"></code>

@@ -8,7 +8,7 @@
 | --- | --- |
 | `tokens.css` | 色彩、字体、间距、圆角、阴影与动效参数的公共入口 |
 | `brand.mjs` | 词标和浏览器图标的共用几何母版，生成兼容的 `/assets/junction-*.svg` |
-| `icons.mjs` | 36 个原创图标的几何母版 |
+| `icons.mjs` | 原创图标的几何母版 |
 | `icons.css`、`icons.svg` | 自动生成的 CSS mask 与 SVG symbol 文件 |
 | `foundation.css` | 原有按钮尺寸与状态，以及减少动态效果 |
 | `index.css` | 完整视觉模块入口 |
@@ -49,7 +49,7 @@ npm run design:build
 ```sh
 npm run design:preview
 # http://127.0.0.1:14614/design/gallery.html
-# / 为工作台，/contexts 为 Context 页面
+# / 为工作台
 
 npm run test:design
 npm run test:agent-presentation
@@ -58,4 +58,4 @@ npm run typecheck
 
 预览复用正式工作台的 `workspaceHtml` 与顶部设备切换入口，使用内存示例数据，不连接数据库或启动 Agent；写操作返回预览提示。需要指定内网接口时设置 `PREVIEW_HOST` 和 `PORT`。截图写入 Git 忽略的 `.local/design-preview/`。
 
-设计检查覆盖顶部设备切换与隐藏的旧机器栏、明暗主题的原有配色与浏览器地址栏同步、图标缩放、选择器、Context 搜索、320/390px 手机布局和减少动态效果；Agent 展示检查继续验证阅读与输入的既有行为。
+设计检查覆盖顶部设备切换与隐藏的旧机器栏、明暗主题的原有配色与浏览器地址栏同步、图标缩放、选择器、320/390px 手机布局和减少动态效果；Agent 展示检查继续验证阅读与输入的既有行为。

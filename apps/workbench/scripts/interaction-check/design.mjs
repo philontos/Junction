@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { startVisualPreview } from '../design-preview.mjs';
 import { launchBrowser } from './browser.mjs';
+import { icons } from '../../web/design/icons.mjs';
 
 const preview = await startVisualPreview();
 const browser = await launchBrowser().catch(async error => { await preview.close(); throw error; });
@@ -44,7 +45,7 @@ try {
   for (const theme of ['light', 'dark']) {
     await size(1440, 1000);
     await go('/design/gallery.html', theme);
-    await wait('document.querySelectorAll(".icon-cell").length === 36');
+    await wait(`document.querySelectorAll(".icon-cell").length === ${Object.keys(icons).length}`);
     const colors = await cdp.evaluate(`(() => {
       const style=getComputedStyle(document.documentElement), token=name=>style.getPropertyValue('--'+name).trim();
       return { theme:Theme.theme, chrome:document.querySelector('meta[name="theme-color"]').content, bg:token('bg'),
@@ -95,7 +96,7 @@ try {
   }
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await go('/design/gallery.html', 'light');
-  await wait('document.querySelectorAll(".icon-cell").length===36');
+  await wait(`document.querySelectorAll(".icon-cell").length === ${Object.keys(icons).length}`);
   const motion = await cdp.evaluate('getComputedStyle(document.getElementById("sample-action")).transitionDuration');
   assert.ok(motion.split(',').every(value => parseFloat(value) === 0), 'reduced motion disables transitions');
   await fits('mobile gallery');
