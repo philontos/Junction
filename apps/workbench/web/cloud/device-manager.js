@@ -27,6 +27,7 @@ export function createDeviceManager(user, { onDevices, onEnter } = {}) {
         <div class="setup-actions"><button id="check-install" class="text" type="button" hidden>检查进度</button><button id="manual-upgrade" class="sec" type="button" hidden>终端升级</button></div>
         <p id="setup-resume" class="note">中断后再次执行即可继续。系统授权在本机确认；Agent 安装和登录由你选择。</p>
       </section>
+      <p id="installation-notice" class="note" role="status" hidden></p>
       <section id="versions" class="setup" hidden>
         <div class="setup-heading"><h2 id="versions-title">本地版本</h2><button id="close-versions" class="text" type="button">关闭</button></div>
         <p class="note">自动检查运行中的任务、节点和回滚版本。删除只清理所选程序版本，任务与工作文件保留。</p>
@@ -58,12 +59,20 @@ export function createDeviceManager(user, { onDevices, onEnter } = {}) {
     installationId=id;setupAutomatic=automatic;
     try {sessionStorage.setItem(installationKey,id);if(automatic)sessionStorage.setItem(installationKey+':automatic',id);else sessionStorage.removeItem(installationKey+':automatic');}catch{}
   }
+  function forgetInstallation() {
+    installationId='';setupAutomatic=false;setupDevice=null;
+    try {sessionStorage.removeItem(installationKey);sessionStorage.removeItem(installationKey+':automatic');}catch{}
+  }
+  function installationNotice(message = '') {
+    $('installation-notice').textContent=message;
+    $('installation-notice').hidden=!message;
+  }
   async function api(route, body, method = 'POST') {
     let response;
     try { response = await fetch('/hub/' + route, {signal:AbortSignal.timeout(15000), ...(body === undefined ? {} : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })}); }
     catch { throw new Error('网络连接失败，请检查网络后重试。'); }
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || '请求失败，请稍后再试。');
+    if (!response.ok) throw Object.assign(new Error(result.error || '请求失败，请稍后再试。'), {status:response.status});
     return result;
   }
   function error(message = '') { $('device-manager-error').textContent = message; $('device-manager-error').hidden = !message; }
@@ -117,8 +126,7 @@ export function createDeviceManager(user, { onDevices, onEnter } = {}) {
     // Only continue the installation initiated in this tab. Normal entry needs
     // an online device; the archived direct route also needs its local listener.
     if (record.target?.device_id || !dialog.open || document.hidden || !installationView(record).complete || !items.some(d => d.id === record.device_id && d.online && (!legacyLocalWorkspaceEnabled() || d.local_workspace))) return;
-    installationId = '';
-    try { sessionStorage.removeItem(installationKey); } catch {}
+    forgetInstallation();
     $('setup-status').textContent = '连接成功 · 正在打开工作台';
     navigating = true;
     enter(installedPath(record.device_id));
@@ -129,7 +137,25 @@ export function createDeviceManager(user, { onDevices, onEnter } = {}) {
     refreshing=true;
     try {
     const id=installationId;
-    const [{items, latest_release:latest}, installation] = await Promise.all([api('devices'),id ? api('installations/'+id) : null]);
+    // An old installation receipt must not block the device directory. Only a
+    // confirmed missing record is discarded; temporary failures keep polling.
+    const [directory, progress] = await Promise.allSettled([api('devices'),id ? api('installations/'+encodeURIComponent(id)) : null]);
+    let installation=null;
+    if(id && installationId===id){
+      if(progress.status==='fulfilled'){
+        installation=progress.value;
+        installationNotice();
+      }else if(progress.reason.status===404){
+        forgetInstallation();
+        $('setup').hidden=true;
+        $('command').textContent='';
+        installationNotice('上次安装记录已失效。可选择设备的「终端升级」，或点击「连接这台电脑」重新生成命令。');
+      }else{
+        installationNotice('暂时无法读取上次安装进度：'+progress.reason.message+' 页面会继续重试。');
+      }
+    }
+    if(directory.status==='rejected')throw directory.reason;
+    const {items, latest_release:latest}=directory.value;
     knownDevices=items;
     $('latest-release').textContent = latest ? '最新版本：' + releaseLabel(latest) : '正式版本暂不可用';
     if(installation && installationId===id){
@@ -209,7 +235,7 @@ export function createDeviceManager(user, { onDevices, onEnter } = {}) {
   async function startInstallation(device = null) {
     if (startingInstallation) return;
     startingInstallation = true;
-    error(); $('install').disabled = true;
+    error(); installationNotice(); $('install').disabled = true;
     try {
       const { code, origin, installation_id } = await api('pairings', device ? { device_id:device.id } : {});
       rememberInstallation(installation_id,false);
@@ -364,7 +390,7 @@ export function createDeviceManager(user, { onDevices, onEnter } = {}) {
   }
   $('keep-binding').onclick=()=>decideBinding('keep-account');
   $('switch-binding').onclick=()=>decideBinding('rebind');
-  $('close-setup').onclick = () => { $('setup').hidden = true; installationId=''; try { sessionStorage.removeItem(installationKey); } catch {} };
+  $('close-setup').onclick = () => { $('setup').hidden = true; forgetInstallation(); installationNotice(); };
   $('copy').onclick = async () => {
     try { await navigator.clipboard.writeText($('command').textContent); $('copy').textContent = '已复制'; setTimeout(() => { $('copy').textContent = '复制命令'; }, 1500); }
     catch { error('请选中命令复制到本机终端。'); }
