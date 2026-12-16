@@ -22,5 +22,12 @@ export function toast(msg, type = "info", ms = 3500) {
 }
 
 // ---- global loading overlay ----
-export function showLoading(text) { $("loading-text").textContent = text || t("loading.default"); $("loading").classList.add("on"); }
-export function hideLoading() { $("loading").classList.remove("on"); }
+export function showLoading(text) {
+  const loading = $("loading");
+  $("loading-text").textContent = text || t("loading.default");
+  loading.oncancel = event => event.preventDefault();
+  loading.onkeydown = event => event.stopPropagation();
+  loading.classList.add("on");
+  if (!loading.open) loading.showModal();
+}
+export function hideLoading() { const loading = $("loading"); loading.close(); loading.classList.remove("on"); }
