@@ -57,10 +57,10 @@ try {
   assert.equal(await cdp.evaluate("document.querySelector('.ag-notice').hidden"),true);
   // Real transport failure retains the reading surface and catches up once.
   test.agent.disconnect(48);
-  await wait("document.querySelector('.ag-notice').textContent.includes('恢复连接')");
+  await wait("document.querySelector('.ag-activity[data-phase=reconnecting]')");
   assert.ok(await cdp.evaluate(`!!${viewport}.querySelector('[data-item]')`));
   await type('网络恢复期间继续写');
-  await wait("document.querySelector('.ag-notice').hidden"); await pause(latency+100);
+  await wait("!document.querySelector('.ag-activity[data-phase=reconnecting]')"); await pause(latency+100);
   assert.equal(test.agent.connections.length,2); assert.equal(test.agent.historyRequests.length,3);
   assert.equal(await cdp.evaluate("document.getElementById('ti-field').value"),'网络恢复期间继续写');
   await sameAnchor(reading);

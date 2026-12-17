@@ -1,0 +1,22 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { foregroundPoll } from './foreground-poll.js';
+const flush = () => new Promise(resolve => setImmediate(resolve));
+test('polls pause in background and foreground events coalesce while a read is pending', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const doc = new EventTarget(), win = new EventTarget();
+  doc.hidden = false;
+  let reads = 0, finish;
+  const stop = foregroundPoll(() => { reads++; return new Promise(resolve => { finish = resolve; }); }, 1000, { doc, win });
+  t.after(stop);
+  t.mock.timers.tick(1000); assert.equal(reads, 1);
+  t.mock.timers.tick(10000); assert.equal(reads, 1, 'slow reads cannot overlap');
+  doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange'));
+  finish(); await flush(); t.mock.timers.tick(10000); assert.equal(reads, 1);
+  doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange'));
+  win.dispatchEvent(new Event('pageshow')); assert.equal(reads, 2);
+  win.dispatchEvent(new Event('pagehide')); win.dispatchEvent(new Event('pageshow'));
+  assert.equal(reads, 2, 'a pending read also satisfies resume');
+  finish(); await flush(); t.mock.timers.tick(1000); assert.equal(reads, 3);
+  stop(); finish(); await flush(); t.mock.timers.tick(10000); assert.equal(reads, 3);
+});

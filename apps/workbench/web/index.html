@@ -19,7 +19,6 @@
      is dark (existing users unchanged). theme.js re-derives the same value. -->
 <link rel="stylesheet" href="/design/tokens.css">
 <script src="/theme.js"></script>
-<link rel="stylesheet" href="/vendor/xterm.css" />
 <link rel="stylesheet" href="/css/app.css" />
 <link rel="stylesheet" href="/css/task-view.css" />
 <link rel="stylesheet" href="/css/agent-view.css" />
@@ -376,12 +375,12 @@
 <script src="/i18n.js"></script>
 
 <script>I18N.init(); Theme.init(); I18N.applyStatic();</script>
-<script src="/vendor/xterm.js"></script>
-<script src="/vendor/addon-fit.js"></script>
-<!-- Official @xterm/addon-canvas@0.7.0 browser bundle, compatible with xterm 5.5. -->
-<script src="/vendor/addon-canvas.js"></script>
-<!-- App logic, split into ES modules under /js (no build step; main.js wires
-     everything and bridges inline-onclick handlers onto window). -->
+<template id="terminal-assets">
+  <link rel="stylesheet" href="/vendor/xterm.css" />
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/vendor/addon-canvas.js"></script>
+</template>
 <script type="module" src="/js/main.js"></script>
 </body>
 </html>

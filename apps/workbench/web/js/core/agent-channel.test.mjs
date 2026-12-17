@@ -12,6 +12,46 @@ function fixture(t) {
   return { channel, writes, receipts, ready, reply };
 }
 const item = (id, text = id) => ({ id, text, turnId: "turn", kind: "assistant" });
+test('discarding failed messages is local, cancels queued retry and retains native evidence', async t => {
+  for (const operation of ['submit', 'side']) {
+    const f = fixture(t); f.ready(); f.reply({ items: [item('existing')], cursor: null }); await turn();
+    f.channel.close();
+    const id = f.channel.command(operation, { text: 'unsent', images: [] });
+    await f.channel.retrySubmit(id);
+    assert.equal(f.channel.commands.get(id).retryOnConnect, true);
+    const before = f.writes.length;
+    assert.equal(f.channel.removeFailedMessage(id), true);
+    assert.equal(f.channel.removeFailedMessage(id), false);
+    assert.deepEqual(f.channel.state.rows.map(r => r.id), ['existing']);
+    assert.equal(f.writes.length, before);
+    f.channel.open(raw => f.writes.push(JSON.parse(raw))); f.ready();
+    f.reply({ items: [item('existing')], cursor: null }); await turn();
+    assert.equal(f.writes.filter(w => w.type === 'command').length, 0);
+    f.channel.receive({ type: 'receipt', id, state: 'failed' });
+    assert.equal(f.channel.state.rows.length, 1);
+    f.channel.receive({ type: 'item', item: { ...item('native', 'unsent'), kind: 'user', clientId: id } });
+    assert.deepEqual(f.channel.state.rows.map(r => r.id), ['existing', 'native']);
+  }
+});
+test('only confirmed failed message rows can be discarded; retry owns the row until settled', async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [], cursor: null }); await turn();
+  const id = f.channel.command('submit', { text: 'hello', images: [] });
+  assert.equal(f.channel.removeFailedMessage(id), false);
+  f.channel.receive({ type: 'receipt', id, state: 'unknown' });
+  assert.equal(f.channel.removeFailedMessage(id), false);
+  const retry = f.channel.retrySubmit(id);
+  f.channel.receive({ type: 'receipt', id, state: 'failed' });
+  assert.equal(f.channel.removeFailedMessage(id), false, 'cannot race the pending history check');
+  f.reply({ items: [], cursor: null }); await retry;
+  assert.equal(f.channel.removeFailedMessage(id), false, 'retry replaced the row command ID');
+  const latest = f.writes.filter(w => w.type === 'command').at(-1).id;
+  f.channel.receive({ type: 'receipt', id: latest, state: 'delivered' });
+  assert.equal(f.channel.removeFailedMessage(latest), false);
+  assert.equal(f.channel.state.rows.length, 1);
+  const other = f.channel.command('interrupt', {});
+  f.channel.receive({ type: 'receipt', id: other, state: 'failed' });
+  assert.equal(f.channel.removeFailedMessage(other), false);
+});
 test("initial history cannot overwrite a newer streaming item; echo matches client id only", async t => {
   const f = fixture(t); f.ready(); f.channel.receive({ type: "item", item: item("last", "new live text") });
   f.reply({ items: [item("first"), item("last", "stale")], cursor: null }); await turn();

@@ -54,7 +54,9 @@ try {
     assert.equal(await cdp.evaluate('performance.timeOrigin'),origin,'home retains the current workspace');
     await fs.mkdir('.local/interaction-check',{recursive:true});
     await fs.writeFile(`.local/interaction-check/workbench-preload-${name}.png`,Buffer.from((await cdp.send('Page.captureScreenshot')).data,'base64'));
-    measurements.push({scenario:name,elapsed_ms:elapsed,entry_script_requests:test.requests.slice(navigation).filter(r=>r.path.startsWith('/built/')).length});
+    const terminalAssets = test.requests.slice(navigation).filter(r=>/\/vendor\/(xterm|addon-)/.test(r.path));
+    assert.equal(terminalAssets.length, 0, 'conversation shell never loads terminal scripts or styles');
+    measurements.push({scenario:name,elapsed_ms:elapsed,entry_script_requests:test.requests.slice(navigation).filter(r=>r.path.startsWith('/built/')).length,terminal_asset_requests:terminalAssets.length});
   }
   // Installation completion no longer depends on local-workspace/1, even with
   // an old local preference. Exercise the actual dialog and automatic entry.

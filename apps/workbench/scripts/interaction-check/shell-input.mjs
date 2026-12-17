@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fixture } from './fixture.mjs';
 import { launchBrowser } from './browser.mjs';
 
-const test = await fixture();
+const test = await fixture({ built:true });
 const task = test.tasks.find(task => task.id === 48);
 Object.assign(task, { kind: 'local', repo_id: 0, title: 'Shell input regression', cwd: '/fixture' });
 const browser = await launchBrowser().catch(async error => { await test.close(); throw error; });
@@ -22,8 +22,11 @@ try {
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await cdp.send('Page.navigate', { url: test.url });
   await wait(`typeof connect === 'function' && document.querySelectorAll('.task').length > 0`);
+  assert.equal(await cdp.evaluate("typeof Terminal==='undefined'"), true, 'terminal runtime starts unloaded');
   await cdp.evaluate('closeOnboardingModal(); connect(48); true');
   await wait(`document.getElementById('term-status').textContent === ''`);
+  assert.equal(await cdp.evaluate("typeof Terminal==='function' && !!document.querySelector('.xterm')"), true);
+  assert.match(await cdp.evaluate("document.getElementById('term-title').textContent"), /Shell input regression/);
   assert.equal(await cdp.evaluate(`document.body.classList.contains('mode-live') && document.body.classList.contains('no-read')`), true);
   await draft('codex');
   await cdp.evaluate(`document.getElementById('ti-field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); true`);

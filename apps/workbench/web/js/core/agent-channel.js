@@ -242,6 +242,17 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     } catch (error) { value.error = error.message; }
     finally { value.retrying = false; receipt(value); notify("receipt"); }
   }
+  function removeFailedMessage(id) {
+    const value = commands.get(id), row = state.rows.find(row => row.local && row.commandId === id);
+    if (!row || !messageOperation(value?.operation) || value.state !== "failed" || value.retrying) return false;
+    // This only discards an unsent browser row. Native history stays
+    // authoritative, including a later echo carrying this exact client ID.
+    value.retryOnConnect = false;
+    commands.delete(id);
+    state.rows = state.rows.filter(candidate => candidate !== row);
+    notify("content"); poll();
+    return true;
+  }
   function close() {
     clearTail();
     generation++; write = null; state.connected = false; state.loading = false; state.loadingOlder = false; state.olderRequested = false; state.backgroundLoading = false; clearTimeout(timer);
@@ -252,7 +263,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     for (const c of commands.values()) if (c.state === "pending") mark(c, { state: "unknown", error: "连接中断，结果尚未确认。" });
     notify("offline");
   }
-  return { state, commands, interactions, receive, command, retrySubmit, request, history, close,
+  return { state, commands, interactions, receive, command, retrySubmit, removeFailedMessage, request, history, close,
     prefetch() {
       if (state.recentPending && state.connected && !state.loading && !state.error) return history(true, { limit: 36, background: true });
     },

@@ -16,8 +16,13 @@ export function initAgentViews(callbacks) {
   menu = createAgentMenu($("term-input"), field);
   window.addEventListener("online", () => { for (const s of allSessions()) disconnect(s); if (active) connect(active); });
   document.addEventListener("visibilitychange", () => {
-    // A tab switch is not a disconnect. Keep receipts and output flowing while
-    // rendering sleeps; reconnect only if the transport actually went away.
+    // Mobile WebKit may suspend a socket without delivering its close event.
+    // Retain the reading surface and drafts, but stop accumulating hidden output;
+    // resume queries node receipts/history and never replays a command.
+    if (document.hidden && document.body.classList.contains("mobile")) {
+      for (const s of allSessions()) { s.activity.pause(); disconnect(s); }
+    }
+    // Desktop tab switching keeps healthy transports; rendering still sleeps.
     if (document.visibilityState !== "hidden" && active) { schedule(active); connect(active); }
   });
   window.addEventListener("pagehide", () => { for (const s of allSessions()) disconnect(s); });
@@ -45,6 +50,9 @@ function create(id, target, parent = null, sideId = null) {
     retrySubmit(commandId) {
       void s.channel.retrySubmit(commandId);
       if (!s.channel.state.connected) { disconnect(s); connect(s); }
+    },
+    removeFailedMessage(commandId) {
+      if (s.channel.removeFailedMessage(commandId) && s === active) field.focus({ preventScroll: true });
     },
     interactionNodes: new Map(), deliveryNodes: new Map(), ws: null, timer: null, timeout: null, warmTimer: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
   s.channel = createAgentChannel({ change: (_state, kind) => {
