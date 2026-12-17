@@ -36,6 +36,7 @@
     "test:markdown-tables": "node --test apps/workbench/web/js/core/markdown-table.test.mjs && node --import tsx apps/workbench/scripts/interaction-check/markdown-tables.mjs",
     "test:agent-view": "node --import tsx apps/workbench/scripts/interaction-check/unified.mjs",
     "test:mobile-experience": "node --import tsx apps/workbench/scripts/interaction-check/mobile-experience.mjs",
+    "test:mobile-lifecycle": "node --test apps/workbench/web/js/core/foreground-poll.test.mjs && node --import tsx apps/workbench/scripts/interaction-check/mobile-lifecycle.mjs",
     "test:history-stability": "node --import tsx apps/workbench/scripts/interaction-check/history-stability.mjs",
     "test:auto-history": "node --import tsx apps/workbench/scripts/interaction-check/auto-history.mjs",
     "test:mobile-header": "node --import tsx apps/workbench/scripts/interaction-check/mobile-header.mjs",

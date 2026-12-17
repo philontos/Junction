@@ -6,7 +6,8 @@
 // are disposed when their task goes away (archive / cleanup / delete / vanished
 // from the list — see disposePty/prunePanes, called from tasks.js). The live-pane
 // set is therefore bounded by the set of active tasks; no separate eviction needed.
-// Terminal/FitAddon are the globals from the vendored xterm scripts.
+// Agent conversations use metadata-only panes; terminal resources load on demand.
+import { loadTerminalAssets, terminalAssetsReady } from "./terminal-assets.js";
 import { $, api, nodePath } from "../core/dom.js";
 import { toast } from "../core/feedback.js";
 import { createCodexUserMarkerOverlay } from "./codex-terminal-markers.js";
@@ -27,14 +28,14 @@ const STABLE_CONNECTION_MS = 10000;
 let openReference = null;
 let interactionHooks = {};
 export function setInteractionHooks(hooks) { interactionHooks = hooks; }
-export function interactionState(id) { return panes.get(id)?.channel.snapshot() || { connected: false, pending: 0 }; }
+export function interactionState(id) { return panes.get(id)?.channel?.snapshot() || { connected: false, pending: 0 }; }
 export function agentTarget(id) { const p = panes.get(id); return p?.unified ? { query: p.query, agent: p.agent } : null; }
 export function watchTranscript(id, cursor, source, update, error) {
-  return panes.get(id)?.channel.watch(cursor, source, update, error) || null;
+  return panes.get(id)?.channel?.watch(cursor, source, update, error) || null;
 }
 export function sendToPane(id, kind, text) {
   const p = panes.get(id);
-  if (!p || p.unified) return null;
+  if (!p?.channel || p.unified) return null;
   ensureSocket(p);
   p.browse?.resume();
   return p.channel.command(kind, text);
@@ -151,7 +152,7 @@ export function reconnectActive() {
 // views must not force the user back to the bottom of a long conversation.
 export function fitActiveNow() {
   const p = activeId != null ? panes.get(activeId) : null;
-  if (p) {
+  if (p?.term) {
     ensureSocket(p);
     try {
       p.fit.fit();
@@ -174,7 +175,7 @@ function termTheme() { return TERM_THEMES[(window.Theme && Theme.theme) || "dark
 
 // Re-skin every live pane on a theme switch (xterm 5.x: assign options.theme).
 export function applyTermTheme() {
-  for (const p of panes.values()) { try { p.term.options.theme = termTheme(); p.menu?.refresh(); p.browse?.refresh(); } catch {} }
+  for (const p of panes.values()) if (p.term) { try { p.term.options.theme = termTheme(); p.menu?.refresh(); p.browse?.refresh(); } catch {} }
 }
 
 // Re-fit the visible pane (background panes can't be measured while display:none,
@@ -188,7 +189,7 @@ function fitActive() {
   requestAnimationFrame(() => {
     fitQueued = false;
     const p = activeId != null ? panes.get(activeId) : null;
-    if (p) {
+    if (p?.term) {
       try {
         p.fit.fit();
         sendResize(p);
@@ -251,7 +252,7 @@ function sendResize(p) {
 // Build a fresh terminal pane for a task: its own xterm + FitAddon + copy/paste
 // /keystroke wiring, mounted (hidden) into the #term stack. The socket is opened
 // separately by ensureSocket(); show happens via showPane().
-function createPane(id, query, agent) {
+function createPane(id, query, agent, unified = false) {
   const pane = document.createElement("div");
   pane.className = "term-pane";
   pane.style.display = "none";
@@ -261,6 +262,37 @@ function createPane(id, query, agent) {
   pane.addEventListener("contextmenu", e => e.preventDefault());
   $("term").appendChild(pane);
 
+  const p = { id, pane, query, agent, unified, title: "", attach: "", claude: "",
+    ws: null, retryTimer: null, connectTimer: null, retryDelay: RETRY_MIN_MS,
+    userTurnRetry: null, userTurnUnknowns: new Set(), disposed: false };
+  panes.set(id, p);
+  if (!unified) {
+    if (terminalAssetsReady()) mountPane(p);
+    else loadPane(p);
+  }
+  return p;
+}
+
+function loadPane(p) {
+  if (p.loading || p.disposed) return;
+  p.loading = true;
+  p.pane.textContent = "正在加载终端…";
+  void loadTerminalAssets().then(() => {
+    if (p.disposed) return;
+    p.pane.replaceChildren(); mountPane(p);
+    if (activeId === p.id) showPane(p);
+    ensureSocket(p);
+  }).catch(error => {
+    if (p.disposed) return;
+    p.pane.replaceChildren();
+    const retry = document.createElement("button");
+    retry.textContent = error.message; retry.onclick = () => loadPane(p);
+    p.pane.append(retry);
+  }).finally(() => { p.loading = false; });
+}
+
+function mountPane(p) {
+  const { id, pane, agent } = p;
   const term = new Terminal({
     fontSize: 13, fontFamily: "Menlo, monospace", cursorBlink: true,
     theme: termTheme(),
@@ -290,9 +322,8 @@ function createPane(id, query, agent) {
   const isMac = navigator.platform.toUpperCase().includes("MAC");
   const imeGuard = mountTerminalImeGuard(term, textarea, { enabled: isMac });
 
-  const p = {
-    id, pane, term, fit, ws: null, query, agent,
-    title: "", desc: "", attach: "", claude: "",
+  Object.assign(p, {
+    term, fit, ws: null,
     resizeKey: "",
     needsReconnect: false, retryTimer: null, connectTimer: null,
     retryDelay: RETRY_MIN_MS, disconnectNotified: false,
@@ -303,7 +334,7 @@ function createPane(id, query, agent) {
     userTurnSource: null, userTurnCursor: 0, userTurnMessages: [],
     userTurnPending: false, userTurnRetry: null,
     userTurnUnknowns: new Set(), userTurnRetries: 0,
-  };
+  });
   p.menu = createTerminalMenu(term, () => p.agent);
   p.channel = createTerminalChannel({
     output(data, done) {
@@ -349,9 +380,6 @@ function createPane(id, query, agent) {
   term.element.addEventListener("paste", (e) => onPasteImage(e, id), true);
   // keystrokes → this pane's own socket
   term.onData(d => p.channel.command("input", d));
-
-  panes.set(id, p);
-  return p;
 }
 
 function clearSocketTimers(p) {
@@ -371,7 +399,7 @@ function closeSocket(p) {
 }
 
 function canReconnect(p) {
-  return !p.unified && panes.get(p.id) === p && activeId === p.id
+  return !!p.term && !p.unified && panes.get(p.id) === p && activeId === p.id
     && document.visibilityState !== "hidden";
 }
 
@@ -459,11 +487,12 @@ function showPane(p) {
   for (const o of panes.values()) o.pane.style.display = o === p ? "block" : "none";
   hideTermEmpty();
   applyBar(p);
+  if (!p.term) return;
   try { p.fit.fit(); } catch {}
   try { p.term.refresh(0, p.term.rows - 1); } catch {}   // canvas can blank while hidden
   try { p.codexMarkers?.schedule(); } catch {}
-  p.menu.refresh();
-  p.browse.refresh();
+  p.menu?.refresh();
+  p.browse?.refresh();
   sendResize(p);
 }
 
@@ -753,21 +782,21 @@ export function openPty(
 ) {
   if (taskId == null) return;
   const normalizedAgent = typeof agent === "string" && /^[a-z][a-z0-9_-]*$/.test(agent) ? agent : "claude";
+  const unified = interaction === "junction-agent/1" && Number.isInteger(taskId);
   let p = panes.get(taskId);
-  if (!p) p = createPane(taskId, query, normalizedAgent);
+  if (p && p.unified !== unified) { disposePty(taskId); p = null; }
+  if (!p) p = createPane(taskId, query, normalizedAgent, unified);
   else {
     p.query = query;                     // session normally unchanged; keep it fresh
     if (p.agent !== normalizedAgent) {
       resetUserTurns(p);
       p.codexMarkers?.dispose();
-      p.codexMarkers = normalizedAgent === "codex" ? createCodexMarkers(p) : null;
+      p.codexMarkers = p.term && normalizedAgent === "codex" ? createCodexMarkers(p) : null;
     }
   }
   p.agent = normalizedAgent; p.title = title; p.attach = attach || ""; p.claude = claude || "";
   p.codeTarget = codeTarget;
   p.referenceTarget = referenceTarget;
-  p.unified = interaction === "junction-agent/1" && Number.isInteger(taskId);
-  if (p.unified) { closeSocket(p); p.startup.hide(); resetUserTurns(p); }
   showPane(p);
   ensureSocket(p);
 }
@@ -782,9 +811,9 @@ export function disposePty(id) {
   p.disposed = true;
   clearUserTurnRetry(p);
   closeSocket(p);
-  p.startup.dispose();
-  p.menu.dispose();
-  p.browse.dispose();
+  p.startup?.dispose();
+  p.menu?.dispose();
+  p.browse?.dispose();
   try { p.imeGuard?.dispose(); } catch {}
   try { p.codexMarkers?.dispose(); } catch {}
   try { p.term.dispose(); } catch {}

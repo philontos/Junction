@@ -157,6 +157,27 @@ try {
   assert.notEqual(retried.id,failed.id);assert.deepEqual(retried.args,failed.args);
   confirmInput(retried);await wait(`document.querySelector('[data-item="native-${retried.id}"]')`);
   await shot('late-input-confirmed');
+  assert.equal(await cdp.evaluate("document.querySelectorAll('.ag-message-delete:not([hidden])').length"), 0);
+  for (const width of [1440, 390, 320]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height:900, deviceScaleFactor:1, mobile:width<760 });
+    const before = test.writes.length;
+    await cdp.evaluate("connect(48);document.getElementById('ti-field').value='删除失败消息';document.getElementById('ti-field').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('ti-send').click();true");
+    await until(() => test.writes.length === before + 1);
+    const discarded = test.writes.at(-1);
+    test.agent.receipt(48, discarded.id, 'failed', 'fixture rejected input');
+    await wait("document.querySelector('.ag-message-delete:not([hidden]):enabled')");
+    await cdp.evaluate("document.getElementById('ti-field').value='删除时保留草稿';document.getElementById('ti-field').dispatchEvent(new Event('input',{bubbles:true}));true");
+    assert.ok(await cdp.evaluate("(()=>{const r=document.querySelector('.ag-message-delete:not([hidden])').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})()"));
+    await shot(`${width}-delete-failed`);
+    await cdp.evaluate("(()=>{const button=document.querySelector('.ag-message-delete:not([hidden])');button.click();button.click();})()");
+    await wait("![...document.querySelectorAll('.rd-bubble')].some(n=>n.textContent==='删除失败消息')");
+    assert.equal(await cdp.evaluate("document.getElementById('ti-field').value"), '删除时保留草稿');
+    test.agent.receipt(48, discarded.id, 'failed', 'late failure');
+    test.agent.disconnect(48);
+    await wait("document.querySelector('.ag-notice').hidden"); await pause(1000);
+    assert.equal(test.writes.length, before + 1, 'delete and reconnect never send or replay commands');
+    assert.equal(await cdp.evaluate("document.querySelectorAll('.ag-message-delete:not([hidden])').length"), 0);
+  }
   const phases = await cdp.evaluate(`(async () => {
     const {createMessageDelivery}=await import('/js/features/agent-content.js');
     const delivery=createMessageDelivery(()=>{});delivery.update({state:'queued'});document.body.append(delivery.node);

@@ -1,5 +1,4 @@
-// App entry point (loaded as <script type="module"> after the i18n + vendored
-// xterm globals are in place). Responsibilities:
+// App entry point (loaded after i18n; terminal assets load on demand). Responsibilities:
 //   1. bridge module functions onto window so the inline onclick="…" handlers
 //      in index.html's markup and the card templates keep working unchanged;
 //   2. wire language-switch re-rendering;
@@ -10,6 +9,7 @@ import { initWorkspaceNavigation } from "./features/workspace-navigation.js";
 import { initCompactHeader } from "./features/compact-header.js";
 import { initCloudWorkspace, repaintCloudWorkspace, restoreCloudWorkspace } from "./features/cloud-workspace.js";
 import { $ } from "./core/dom.js";
+import { foregroundPoll } from "./core/foreground-poll.js";
 import { toast } from "./core/feedback.js";
 import { Selects, csMount } from "./core/select.js";
 import { initTerm, showTermEmpty, applyTermTheme, setViewHooks, setCodeViewOpener, setReferenceOpener } from "./features/terminal.js";
@@ -180,9 +180,9 @@ const navigation = initWorkspaceNavigation({ allTasks, loadTasks, loadRepos, con
 // Show the shell while the selected node loads its authoritative task catalog.
 window.PageLoad.ready();
 initOnboarding();             // independent: slow VPN/DNS checks never block the local dashboard
-setInterval(async () => { await loadTasks(); syncReadWaiting(); }, 4000);
-setInterval(loadHosts, 5000);   // refresh machine liveness dots
-setInterval(loadFleet, 15000);  // refresh each node's live task count (slower — it ssh's out)
+foregroundPoll(async () => { await loadTasks(); syncReadWaiting(); }, 4000);
+foregroundPoll(loadHosts, 5000);   // refresh machine liveness dots
+foregroundPoll(loadFleet, 15000);  // refresh each node's live task count (slower — it ssh's out)
 // Close ordinary modals on backdrop click. The dispatch form is intentionally
 // excluded: an accidental click in the wide desktop scrim must not discard it;
 // its Cancel button / Esc key are the explicit cancellation paths.
@@ -199,4 +199,4 @@ document.addEventListener("keydown", e => {
   closeRepoDetails(); closeRepoModal(); cancelTaskModal(); closeHostModal(); closeOnboardingModal(); closeDiscoveryModal();
 });
 // poll repos so cloning -> ready (and clone errors) show up without manual refresh
-setInterval(() => { if (state.repos.some(r => r.status === "cloning")) loadRepos(); }, 2000);
+foregroundPoll(() => { if (state.repos.some(r => r.status === "cloning")) return loadRepos(); }, 2000);

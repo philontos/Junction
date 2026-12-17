@@ -45,11 +45,12 @@ body.agent-unified .ti-row { padding-left: 0; }
 .ag-message-delivery { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
 .ag-message-delivery .rd-delivery { margin-bottom: 0; align-items: baseline; }
 .ag-message-delivery .ag-feedback-icon { align-self: center; }
-.ag-message-retry { min-height: 24px; padding: 2px 5px; margin: 0; border: 0; border-radius: 4px;
+.ag-message-retry, .ag-message-delete { min-height: 24px; padding: 2px 5px; margin: 0; border: 0; border-radius: 4px;
   background: transparent; color: var(--muted); font-size: 11px; font-weight: normal; }
 .ag-message-retry:enabled:hover { color: var(--text); background: var(--surface-3); }
-.ag-message-retry:disabled { cursor: default; }
-.ag-message-retry[hidden] { display: none; }
+.ag-message-delete:enabled:hover { color: var(--red-text); background: var(--surface-3); }
+.ag-message-retry:disabled, .ag-message-delete:disabled { cursor: default; }
+.ag-message-retry[hidden], .ag-message-delete[hidden] { display: none; }
 .ag-interaction-status > button { justify-content: center; width: 100%; min-height: 28px; margin: 0; padding: 4px 6px;
   background: transparent; border: 0; border-radius: 6px; font-weight: normal; }
 .ag-interaction-status > button:disabled { opacity: 1; cursor: default; }

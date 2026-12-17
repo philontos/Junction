@@ -112,6 +112,16 @@ function attach(id = 1) {
   return sockets.at(-1);
 }
 
+test('Agent conversations never allocate terminals or terminal sockets', () => {
+  for (let id = 1; id <= 12; id++) openPty(`session=task-${id}`, `Agent ${id}`, '', id, '', 'codex', null, null, 'junction-agent/1');
+  assert.equal(terminals.length, 0);
+  assert.equal(sockets.length, 0);
+  fitActiveNow();
+  visibility('hidden'); visibility('visible');
+  assert.equal(terminals.length, 0);
+  assert.equal(sockets.length, 0);
+});
+
 test("cloud workspace pins terminal connections to its device URL", () => {
   document.querySelector = () => ({ content: "/nodes/owned-device" });
   const socket = attach();
