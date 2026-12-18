@@ -34,6 +34,7 @@
     "test:terminal-regressions": "node --import tsx apps/workbench/scripts/interaction-check/draft-fixes.mjs",
     "test:shell-input": "node --import tsx --test apps/workbench/server/session/shell-input.test.ts && node --import tsx apps/workbench/scripts/interaction-check/shell-input.mjs",
     "test:markdown-tables": "node --test apps/workbench/web/js/core/markdown-table.test.mjs && node --import tsx apps/workbench/scripts/interaction-check/markdown-tables.mjs",
+    "test:markdown-math": "node --test apps/workbench/web/js/core/markdown-math.test.mjs && node --import tsx apps/workbench/scripts/interaction-check/markdown-math.mjs",
     "test:agent-view": "node --import tsx apps/workbench/scripts/interaction-check/unified.mjs",
     "test:mobile-experience": "node --import tsx apps/workbench/scripts/interaction-check/mobile-experience.mjs",
     "test:mobile-lifecycle": "node --test apps/workbench/web/js/core/foreground-poll.test.mjs && node --import tsx apps/workbench/scripts/interaction-check/mobile-lifecycle.mjs",
