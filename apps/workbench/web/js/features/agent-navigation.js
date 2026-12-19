@@ -33,7 +33,7 @@ export function createAgentNavigation({ snapshot, select, beforeOpen }) {
   const filters = dialog.querySelector('.agent-switch-filters'), closeButton = dialog.querySelector('.agent-switch-close');
   let current, members = [], context, lastTabMarkup = '', lastResultMarkup = '', filter = 'all';
   let recent = [], opener, scope, composing = false;
-  const t = key => I18N.t('agentNav.' + key);
+  const t = (key, values) => I18N.t('agentNav.' + key, values);
   const attention = task => task.waiting || task.status === 'error' || task.runtime?.state === 'exited' && (task.runtime.signal || task.runtime.exitCode > 0);
   const panelName = task => context.panels.find(p => p.id === task.panel_id)?.title || t('independent');
   const repoName = task => context.repos.find(r => r.id === task.repo_id)?.name || t('independent');
@@ -48,10 +48,13 @@ export function createAgentNavigation({ snapshot, select, beforeOpen }) {
     dialog.close(); browse.setAttribute('aria-expanded', 'false');
     if (restore && opener?.isConnected) opener.focus({ preventScroll: true });
   }
-  function choose(id) {
+  function choose(id, keepTabFocus = false) {
     if (!context.tasks.some(task => task.id === id)) return;
     if (dialog.open) close(false);
     select(id);
+    // Connecting a session normally focuses its composer. A tab click or arrow
+    // navigation must instead leave focus on the tab for the next arrow key.
+    if (keepTabFocus) tabs.querySelector(`[data-agent="${id}"]`)?.focus({ preventScroll: true });
   }
   function paintResults() {
     const query = search.value.trim().toLocaleLowerCase();
@@ -142,12 +145,12 @@ export function createAgentNavigation({ snapshot, select, beforeOpen }) {
     });
     browse.innerHTML = `${icon('search')}<span>${escape(t('all'))}</span><kbd>${mac ? '⌘' : 'Ctrl'} K</kbd>`;
     browse.setAttribute('aria-label', t('title')); browse.setAttribute('aria-haspopup', 'dialog');
-    browse.title = t('title');
+    browse.title = t('shortcutHint', { shortcut:mac ? '⌘K' : 'Ctrl+K' });
     if (dialog.open) paintResults();
   }
   tabs.addEventListener('click', event => {
     const button = event.target.closest('[data-agent]');
-    if (button) choose(Number(button.dataset.agent));
+    if (button) choose(Number(button.dataset.agent), true);
   });
   tabs.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229 || composing || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -162,7 +165,7 @@ export function createAgentNavigation({ snapshot, select, beforeOpen }) {
       return;
     }
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? members.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + members.length) % members.length;
-    choose(members[next].id);
+    choose(members[next].id, true);
   });
   browse.onclick = open; closeButton.onclick = () => close();
   search.oninput = () => { paintResults(); results.scrollTop = 0; };

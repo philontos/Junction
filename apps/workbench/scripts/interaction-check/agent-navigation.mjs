@@ -119,10 +119,22 @@ try {
     assert.equal(await cdp.evaluate("document.querySelector('.agent-switch-dialog').open"),false);
   }
   if(mac)assert.equal(await cdp.evaluate("(()=>{const f=document.querySelector('#ti-field');f.focus();const e=new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true});f.dispatchEvent(e);return e.defaultPrevented})()"),false,'Mac Control-K remains a text edit');
-  await cdp.evaluate("document.querySelector('.agent-tab.is-current').focus();true");await key('ArrowLeft','ArrowLeft',8);
+  await mouse('mousePressed',await point(67));await mouse('mouseReleased',await point(67));
+  assert.equal(await cdp.evaluate("document.activeElement.matches('.agent-tab.is-current')"),true,'clicking a tab makes its keyboard navigation reachable');
+  await key('ArrowLeft','ArrowLeft',8);
   assert.deepEqual(await order(),[67,66,68,65]);
   assert.equal(await cdp.evaluate("document.querySelector('.agent-tab.is-current').dataset.agent"),'67','keyboard reorder does not switch');
   await key('ArrowRight');assert.equal(await cdp.evaluate("document.querySelector('.agent-tab.is-current').dataset.agent"),'66');
+  for(const id of [68,65,67,66]){
+    await key('ArrowRight');
+    assert.equal(await cdp.evaluate("document.querySelector('.agent-tab.is-current').dataset.agent"),String(id));
+    assert.equal(await cdp.evaluate("document.activeElement.matches('.agent-tab.is-current')"),true,'successive switches keep keyboard focus on the selected tab');
+  }
+  await cdp.evaluate("const input=document.querySelector('#ti-field');input.value='draft';input.focus();input.setSelectionRange(1,1);true");
+  await key('ArrowRight');
+  assert.equal(await cdp.evaluate("document.querySelector('#ti-field').selectionStart"),2,'composer arrows still edit text');
+  assert.equal(await cdp.evaluate("document.querySelector('.agent-tab.is-current').dataset.agent"),'66');
+  assert.equal(fixture.writes.length,0,'navigation and editing do not submit or stop an agent');
 
   const touch = (type,p) => cdp.send('Input.dispatchTouchEvent',{type,touchPoints:p?[{...p,id:1}]:[]});
   await size(390);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});
