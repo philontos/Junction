@@ -1,4 +1,5 @@
 import { handoffReportButton } from "./handoff-report.js";
+import { createAgentNavigation } from "./agent-navigation.js";
 import { readWorkbenchData } from "../core/workbench-data.js";
 import { panelRows, unclaimedPanels, panelCounts, mentionOptions } from "../core/panel-groups.js";
 import { agentCatalog, agentName, loadAgentCatalog, requireAgent } from "../core/agents.js";
@@ -896,10 +897,11 @@ export async function deletePanelConfirm(id) {
 // The open task's panel, and its other agents, right where you are working. The
 // switcher only navigates (connect) — it never starts, stops or re-points anything,
 // so it stays safe to use mid-conversation.
-let panelMenuOpen = false, panelMenuMarkup = "";
+let panelMenuOpen = false, panelMenuMarkup = "", agentNavigation;
 const panelMembers = panelId => taskOrder.map(id => tasksById[id])
   .filter(tk => tk && tk.panel_id === panelId && tk.status !== "cleaned");
 export function paintPanelBar() {
+  agentNavigation?.paint();
   const el = $("term-panel"), menu = $("term-panel-menu");
   if (!el) return;
   const task = tasksById[state.selectedTaskId];
@@ -999,6 +1001,13 @@ async function runPanelOption(op, id) {
   panelOps[op]?.(id);
 }
 export function initPanelSwitch() {
+  agentNavigation = createAgentNavigation({
+    snapshot: () => ({
+      tasks: taskOrder.map(id => tasksById[id]).filter(task => task && task.kind !== 'local' && task.status !== 'cleaned' && (state.activeHostId == null || hostOfTask(task) === state.activeHostId)),
+      panels: panelsCache, repos: state.repos, current: state.selectedTaskId, host: state.activeHostId,
+    }),
+    select: switchPanelAgent, beforeOpen: closePanelSwitch,
+  });
   $("term-panel-menu")?.addEventListener("click", event => {
     const act = event.target.closest(".panel-opt-act");
     if (act) { event.stopPropagation(); return runPanelOption(act.dataset.op, Number(act.dataset.id)); }
