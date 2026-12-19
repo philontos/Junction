@@ -57,6 +57,8 @@
     "test:adapter-contract": "node --import tsx --test packages/agent-adapters/node/content.test.ts packages/agent-adapters/node/claude-lifecycle.test.ts",
     "design:build": "node apps/workbench/scripts/build-design.mjs",
     "design:preview": "node --import tsx apps/workbench/scripts/design-preview.mjs",
+    "preview:agents": "node --import tsx apps/workbench/scripts/agent-navigation-preview.mjs",
+    "test:agent-navigation": "node --test apps/workbench/web/js/core/agent-tab-order.test.mjs && node --import tsx apps/workbench/scripts/interaction-check/agent-navigation.mjs",
     "test:design": "node --import tsx apps/workbench/scripts/interaction-check/design.mjs",
     "setup:legacy-context": "node deploy/setup.mjs --legacy-context",
     "test:node-authority": "node deploy/test-node-authority.mjs"

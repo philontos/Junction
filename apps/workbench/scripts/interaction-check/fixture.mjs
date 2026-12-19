@@ -14,7 +14,7 @@ import { createAgentFixture } from './agent-fixture.mjs';
 import { workspaceHtml } from '../../server/cloud/workspace.ts';
 import { publicAssetHeaders } from '../../server/http/static-assets.ts';
 import { buildWeb } from '../../../../deploy/build-web.mjs';
-export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false, built = false, probeDelay = 0, documentDelay = 0, installation = null, extraDevices = [], upgrades = null } = {}) {
+export async function fixture({ unified = false, provider = "codex", cloud = false, portal = false, built = false, probeDelay = 0, documentDelay = 0, installation = null, extraDevices = [], upgrades = null, host = '127.0.0.1', port = 0, configure = () => {} } = {}) {
   const temporary = built ? await fs.mkdtemp(path.join(os.tmpdir(), 'junction-web-fixture-')) : null;
   const webRoot = temporary ? path.join(temporary, 'web') : path.resolve('apps/workbench/web');
   if (temporary) {
@@ -39,6 +39,7 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
   let dropNext = false, online = true, reads = 0, historyReads = 0, historyPages = 0, historyAcks = 0;
   const LATENCY = Number(process.env.INTERACTION_LATENCY_MS || 800);
   const agent = createAgentFixture(tasks, LATENCY, writes);
+  configure(app);
   const history = session => {
     if (!native.has(session)) native.set(session, Array.from({ length: session.includes('48') ? 5000 : 200 }, (_, i) => ({ t: i % 5 === 0 ? 'user' : 'assistant', text: `Message ${i}: 本地滚动与输入验证。` + 'A bounded, incremental conversation. '.repeat(3) })));
     return native.get(session);
@@ -161,8 +162,8 @@ export async function fixture({ unified = false, provider = "codex", cloud = fal
     });
     ws.on('close',()=>{stream.close();terminalHistory.close();connections.delete(connection);});
   });
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  fixtureOrigin = `http://127.0.0.1:${server.address().port}`;
+  await new Promise((resolve, reject)=>{server.once('error', reject); server.listen(port,host,resolve);});
+  fixtureOrigin = `http://${host}:${server.address().port}`;
   return {app,url:fixtureOrigin, writes, tasks, uploads, agent, requests, deviceId, webRoot,
     failNextList(name){failedLists.add('/'+name);},
     get heldContextLists(){return heldLists.length;},
