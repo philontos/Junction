@@ -109,7 +109,15 @@ function paint(s) {
     rows: state.rows, waitingForInput: s.channel.interactions.size > 0 });
   if (s.contentDirty || activityVisible !== s.activityVisible) {
     s.contentDirty = false; s.activityVisible = activityVisible;
-    s.view.update([...state.rows.filter(hasAgentContent), ...(activityVisible ? [s.activity.row] : [])]);
+    const rows = state.rows.filter(hasAgentContent);
+    if (activityVisible) {
+      // Local inputs have not entered the native transcript yet. Keep the
+      // Agent's current work status with its output, ahead of those inputs.
+      let index = rows.length;
+      while (index > 0 && rows[index - 1].local && rows[index - 1].kind === "user") index--;
+      rows.splice(index, 0, s.activity.row);
+    }
+    s.view.update(rows);
   }
   // Receipt polling updates the small status in place. Rebuilding the message
   // would reset its CSS animation every time the same pending receipt arrives.
