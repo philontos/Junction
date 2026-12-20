@@ -716,7 +716,7 @@ function panelRow(panel, members, pending) {
         ? I18N.t("task.panelMeta", { agents: members.length, running })
         : I18N.t(fill.archived ? "task.panelArchived" : "task.panelEmpty");
   return `<div class="card panel-row${pending.length ? " is-creating" : ""}" data-panel="${panel.id}" onclick="openPanel(${panel.id})">
-    <div class="p-head">${dot}<span class="p-name" title="${I18N.t("task.panelRenameHint")}" ondblclick="renamePanel(event,${panel.id})">${escapeText(panel.title)}</span><span class="p-count">${fill.total}/${fill.cap}</span>${legacy}${add}${del}</div>
+    <div class="p-head">${dot}<span class="p-name" title="${I18N.t("task.panelRenameHint")}" ondblclick="renamePanel(event,${panel.id})">${escapeText(panel.title)}</span>${legacy}${add}${del}</div>
     <div class="p-meta">${meta}</div>
   </div>`;
 }
@@ -910,10 +910,7 @@ export function paintPanelBar() {
   el.hidden = false;
   el.title = panel.description || I18N.t("task.panelSwitch");
   $("term-panel-name").textContent = panel.title;
-  const count = $("term-panel-count"), members = panelMembers(panel.id), fill = panelCounts(panel, members, panelCap);
-  count.textContent = `${fill.total}/${fill.cap}`;
-  count.hidden = members.length < 2;
-  if (panelMenuOpen && menu) paintPanelMenu(panel, members, task.id);
+  if (panelMenuOpen && menu) paintPanelMenu(panel, panelMembers(panel.id), task.id);
 }
 // An agent's controls live in this menu now: the sidebar is the panel level, so
 // stopping, resuming, removing a worktree or deleting one agent happens on the
