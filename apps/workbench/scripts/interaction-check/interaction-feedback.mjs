@@ -116,8 +116,22 @@ try {
   assert.ok(await cdp.evaluate("deliverySpinner.isConnected && deliverySpinner.getAnimations()[0]===deliverySpin && deliverySpin.startTime===deliverySpinStart && deliverySpin.currentTime>2000"), 'pending receipt polling keeps the border moving without resetting its phase');
   assert.equal(await cdp.evaluate("getComputedStyle(deliverySpinner).strokeWidth"), '1px');
   await shot('320-gradient-pending');
+  test.agent.state(48, {activity:{phase:'waiting'}});
+  await wait("document.querySelector('.ag-activity[data-phase=waiting]')");
+  assert.ok(await cdp.evaluate("!!(document.querySelector('.ag-activity').compareDocumentPosition(document.querySelector('.ag-message-delivery').closest('article')) & Node.DOCUMENT_POSITION_FOLLOWING)"), 'waiting does not imply an unconfirmed input was delivered');
   test.agent.receipt(48, submitted.id, 'delivered');
   await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=delivered]')");
+  const activityAfterInput = "!!(document.querySelector('.ag-message-delivery').closest('article').compareDocumentPosition(document.querySelector('.ag-activity')) & Node.DOCUMENT_POSITION_FOLLOWING)";
+  await wait(activityAfterInput);
+  await shot('320-waiting-after-delivery');
+  test.agent.state(48, {activity:{phase:'tool',tool:'Bash'}});
+  await wait("document.querySelector('.ag-activity[data-phase=tool]')");
+  await wait(`!(${activityAfterInput})`);
+  test.agent.state(48, {activity:{phase:'waiting'}});
+  await wait("document.querySelector('.ag-activity[data-phase=waiting]')");
+  await wait(activityAfterInput); // State-only changes must also reposition the row.
+  test.agent.state(48, {activity:{phase:'tool',tool:'Bash'}});
+  await wait("document.querySelector('.ag-activity[data-phase=tool]')");
   // Consecutive inputs can be accepted after their acknowledgement times out.
   // A native item with the exact client ID must clear only its own warning.
   for (const text of ['追加要求一', '追加要求二']) {
@@ -190,6 +204,30 @@ try {
     assert.equal(test.writes.length, before + 1, 'delete and reconnect never send or replay commands');
     assert.equal(await cdp.evaluate("document.querySelectorAll('.ag-message-delete:not([hidden])').length"), 0);
   }
+  await cdp.evaluate(`(async()=>{
+    const {createMessageDelivery}=await import('/js/features/agent-content.js');
+    window.compactDelivery=createMessageDelivery(()=>{},()=>{});
+    compactDelivery.node.style.cssText='position:fixed;top:180px;left:16px;right:16px;z-index:100';
+    const text=document.createElement('div');text.className='rd-text';compactDelivery.content.append(text);
+    document.body.append(compactDelivery.node);
+  })()`);
+  for (const width of [1440, 390, 320]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width,height:900,deviceScaleFactor:1,mobile:width<760});
+    for (const text of ['好，继续。', '我们先确认数据版本和检查点，再按新的结构整理。'.repeat(4)]) {
+      for (const state of ['pending','delivered','unknown','failed']) {
+        await cdp.evaluate(`compactDelivery.content.firstChild.textContent=${JSON.stringify(text)};compactDelivery.update({state:${JSON.stringify(state)}});true`);
+        const bounds=await cdp.evaluate(`(()=>{
+          const n=compactDelivery.node,b=n.getBoundingClientRect(),c=compactDelivery.content.getBoundingClientRect(),a=n.querySelector('.ag-message-actions').getBoundingClientRect();
+          return {separate:c.right<=a.left,compact:b.height<=Math.max(c.height,a.height)+22,inside:a.right<=b.right&&b.right<=innerWidth,
+            touch:[...n.querySelectorAll('summary,button:not([hidden])')].every(n=>n.getBoundingClientRect().width>=44)};
+        })()`);
+        assert.ok(bounds.separate&&bounds.compact&&bounds.inside, 'message controls share the text area without overlap, a spare footer or horizontal overflow');
+        if(width<760) assert.ok(bounds.touch, 'compact controls retain mobile touch targets');
+      }
+    }
+    await shot(`${width}-compact-message`);
+  }
+  await cdp.evaluate('compactDelivery.node.remove();delete window.compactDelivery;true');
   const phases = await cdp.evaluate(`(async () => {
     const {createMessageDelivery}=await import('/js/features/agent-content.js');
     const delivery=createMessageDelivery(()=>{});delivery.update({state:'queued'});document.body.append(delivery.node);

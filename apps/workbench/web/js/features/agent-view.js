@@ -107,14 +107,19 @@ function paint(s) {
   const state = s.channel.state;
   const activityVisible = s.activity.update({ scope: state.runtime?.threadId, runtime: state.runtime, connected: state.connected,
     rows: state.rows, waitingForInput: s.channel.interactions.size > 0 });
-  if (s.contentDirty || activityVisible !== s.activityVisible) {
-    s.contentDirty = false; s.activityVisible = activityVisible;
+  const waitingForResponse = activityVisible && s.activity.node.dataset.phase === "waiting";
+  if (s.contentDirty || activityVisible !== s.activityVisible || waitingForResponse !== s.waitingForResponse) {
+    s.contentDirty = false; s.activityVisible = activityVisible; s.waitingForResponse = waitingForResponse;
     const rows = state.rows.filter(hasAgentContent);
     if (activityVisible) {
-      // Local inputs have not entered the native transcript yet. Keep the
-      // Agent's current work status with its output, ahead of those inputs.
+      // Current work belongs before queued follow-ups. A delivered input may
+      // still await its native echo, but waiting for its response belongs below it.
       let index = rows.length;
-      while (index > 0 && rows[index - 1].local && rows[index - 1].kind === "user") index--;
+      while (index > 0 && rows[index - 1].local && rows[index - 1].kind === "user") {
+        const command = s.channel.commands.get(rows[index - 1].commandId);
+        if (waitingForResponse && command?.operation === "submit" && command.state === "delivered") break;
+        index--;
+      }
       rows.splice(index, 0, s.activity.row);
     }
     s.view.update(rows);
