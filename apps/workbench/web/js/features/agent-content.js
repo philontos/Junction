@@ -28,7 +28,14 @@ function feedbackContent(node, state, label = interactionStatus(state)) {
 // the message. Transport checks stay behind this action, never in the composer.
 export function createMessageDelivery(onRetry, onDelete) {
   const node = element("div", "ag-message-delivery"), content = element("div", "ag-message-content");
-  node.innerHTML = '<svg class="ag-message-border" aria-hidden="true"><rect x=".5" y=".5" rx="7.5" pathLength="100"></rect></svg>';
+  // Each message owns its paint server, including when other agent panes are hidden.
+  // getRandomValues also works on an HTTP LAN preview.
+  const gradientId = "ag-message-flow-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+  node.innerHTML = `<svg class="ag-message-border" aria-hidden="true"><defs>
+    <linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" class="ag-message-flow-start"></stop><stop offset="35%" class="ag-message-flow-middle"></stop>
+      <stop offset="65%" class="ag-message-flow-end"></stop><stop offset="100%" class="ag-message-flow-last"></stop>
+    </linearGradient></defs><rect x=".5" y=".5" rx="7.5" pathLength="100" stroke="url(#${gradientId})"></rect></svg>`;
   const actions = element("div", "ag-message-actions"), details = element("details", "ag-message-status");
   const feedback = element("summary", "rd-delivery ag-feedback"), description = element("div", "ag-message-detail");
   feedback.addEventListener("click", () => feedback.focus({ preventScroll: true }));

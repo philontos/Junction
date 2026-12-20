@@ -43,13 +43,19 @@ body.agent-unified .ti-row { padding-left: 0; }
 .ag-interaction-status { flex: 0 0 80px; }
 .ag-feedback { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; line-height: 1.5; white-space: nowrap; }
 .ag-message-delivery { --message-tone: var(--accent); position: relative; min-width: 0; padding: 9px 12px 6px;
+  --message-flow-start: #c47750; --message-flow-middle: #c37b94; --message-flow-end: #947ac3; --message-flow-last: #7697c4;
   border: 1px solid #d9775729; border-radius: 8px; background: #d9775714; }
+:root[data-theme="dark"] .ag-message-delivery { --message-flow-start: #e4a17e; --message-flow-middle: #d892ad; --message-flow-end: #b19bd9; --message-flow-last: #8eafe0; }
+.ag-message-flow-start { stop-color: var(--message-flow-start); }
+.ag-message-flow-middle { stop-color: var(--message-flow-middle); }
+.ag-message-flow-end { stop-color: var(--message-flow-end); }
+.ag-message-flow-last { stop-color: var(--message-flow-last); }
 .ag-message-delivery[data-tone="failed"] { --message-tone: var(--red-text); border-color: color-mix(in srgb, var(--message-tone) 65%, transparent); }
 .ag-message-delivery[data-tone="unknown"] { --message-tone: var(--amber); border-color: color-mix(in srgb, var(--message-tone) 65%, transparent); }
 .ag-message-content > .rd-bubble { border: 0; padding: 0; background: none; }
 .ag-message-border { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); pointer-events: none; overflow: visible; }
 /* The single 1px stroke follows the existing border's centerline and radius. */
-.ag-message-border rect { width: calc(100% - 1px); height: calc(100% - 1px); fill: none; stroke: var(--message-tone);
+.ag-message-border rect { width: calc(100% - 1px); height: calc(100% - 1px); fill: none;
   stroke-width: 1px; stroke-linecap: butt; stroke-dasharray: 13 87; }
 .ag-message-delivery[data-tone="pending"] .ag-message-border rect { animation: ag-message-border-travel 3.8s linear infinite; }
 .ag-message-delivery:not([data-tone="pending"]) .ag-message-border { visibility: hidden; }

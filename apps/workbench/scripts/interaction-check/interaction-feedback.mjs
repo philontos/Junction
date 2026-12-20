@@ -115,6 +115,7 @@ try {
   await pause(2600); // Includes the normal pending-receipt polling cycle.
   assert.ok(await cdp.evaluate("deliverySpinner.isConnected && deliverySpinner.getAnimations()[0]===deliverySpin && deliverySpin.startTime===deliverySpinStart && deliverySpin.currentTime>2000"), 'pending receipt polling keeps the border moving without resetting its phase');
   assert.equal(await cdp.evaluate("getComputedStyle(deliverySpinner).strokeWidth"), '1px');
+  await shot('320-gradient-pending');
   test.agent.receipt(48, submitted.id, 'delivered');
   await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=delivered]')");
   // Consecutive inputs can be accepted after their acknowledgement times out.
@@ -192,19 +193,29 @@ try {
   const phases = await cdp.evaluate(`(async () => {
     const {createMessageDelivery}=await import('/js/features/agent-content.js');
     const delivery=createMessageDelivery(()=>{});delivery.update({state:'queued'});document.body.append(delivery.node);
+    const sibling=createMessageDelivery(()=>{});sibling.update({state:'sending'});document.body.prepend(sibling.node);
+    const theme=document.documentElement.dataset.theme;
     const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     try {
       await frame();const icon=delivery.node.querySelector('.ag-message-border rect'),animation=icon.getAnimations()[0],start=animation.startTime;
+      const paintId=icon.getAttribute('stroke').slice(5,-1),paint=document.getElementById(paintId);
+      const ownPaint=delivery.node.contains(paint) && document.querySelectorAll('#'+paintId).length===1;
+      const colors=()=>[...paint.children].map(stop=>getComputedStyle(stop).stopColor);
+      document.documentElement.dataset.theme='light';const light=colors();
+      document.documentElement.dataset.theme='dark';const dark=colors();
+      sibling.node.hidden=true;await frame();sibling.node.remove();await frame();
+      const isolatedPaint=ownPaint && document.getElementById(paintId)===paint && paint.isConnected;
+      const themedGradient=new Set(light).size>1 && new Set(dark).size>1 && light.join()!==dark.join();
       const results=[];
       for(const state of ['sending','ready','dispatching']) {
         delivery.update({state});await frame();
         results.push({label:delivery.node.querySelector('.ag-feedback').textContent,continuous:icon.getAnimations()[0]===animation && animation.startTime===start});
       }
       delivery.update({state:'delivered'});await frame();
-      return {results,settled:icon.getAnimations().length===0};
-    } finally {delivery.node.remove();}
+      return {results,settled:icon.getAnimations().length===0,isolatedPaint,themedGradient};
+    } finally {delivery.node.remove();sibling.node.remove();document.documentElement.dataset.theme=theme;}
   })()`);
-  assert.deepEqual(phases, {results:[{label:'发送中',continuous:true},{label:'等待送达',continuous:true},{label:'发送中',continuous:true}],settled:true}, 'multi-agent delivery phases keep the same rotation until delivery settles');
+  assert.deepEqual(phases, {results:[{label:'发送中',continuous:true},{label:'等待送达',continuous:true},{label:'发送中',continuous:true}],settled:true,isolatedPaint:true,themedGradient:true}, 'delivery keeps its themed gradient and rotation when sibling messages hide, disappear or change phase');
   assert.deepEqual(browser.errors, []);
   console.log('feedback: stable 1440/390/320px layouts; light/dark; reduced motion; preserved fields; explicit retry; no replay on unknown/reconnect; one error notice; shared message receipts; consecutive delayed inputs clear their own warnings without disturbing drafts');
 } catch (error) { await shot('failure'); throw error; }
