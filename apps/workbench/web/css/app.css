@@ -630,8 +630,29 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .termbar { padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); display: flex; align-items: center; gap: 10px; flex: none; }
 .termbar code { background: var(--bg); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); flex: none; }
 #term-title { color: var(--text); font-weight: 600; white-space: nowrap; flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
-.attach-btn { flex: none; border: 1px solid var(--border); background: var(--bg); color: var(--muted); border-radius: 4px; padding: 2px 8px; font: inherit; font-size: 12px; cursor: pointer; }
-.attach-btn:hover { color: var(--text); border-color: var(--accent); }
+.term-details { flex: none; height: 26px; min-height: 0; margin: 0; padding: 0 8px; display: inline-flex;
+  align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.term-details:hover { color: var(--text); border-color: var(--accent); }
+.term-details:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.term-details[hidden] { display: none; }
+.term-details .j-icon { --icon-size: 15px; }
+.session-details-dialog { width: min(520px, calc(100vw - 32px)); max-height: 85dvh; box-sizing: border-box;
+  padding: 24px; border: 1px solid var(--border); border-radius: 16px; overflow: auto;
+  background: var(--surface); color: var(--text); box-shadow: 0 18px 60px var(--shadow); }
+.session-details-dialog::backdrop { background: #0006; }
+.session-details-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.session-details-head h2 { margin: 0; font-size: 18px; text-transform: none; letter-spacing: 0; }
+.session-details-dialog button { min-height: 34px; margin: 0; padding: 6px 12px; }
+.session-details-dialog button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.session-details-task { margin: 8px 0 22px; color: var(--muted); overflow-wrap: anywhere; }
+.session-details-dialog section + section { margin-top: 24px; }
+.session-details-dialog section[hidden] { display: none; }
+.session-details-dialog h3 { margin: 0 0 6px; font-size: 13px; text-transform: none; letter-spacing: 0; }
+.session-details-dialog section p { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.session-details-dialog pre { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); font: 12px/1.6 Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-details-feedback { min-height: 18px; margin: 16px 0 0; color: var(--muted); font-size: 12px; }
 .term-code, .term-ref { flex: none; height: 26px; margin: 0;
   display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 6px;
   color: var(--muted); background: var(--bg); }
@@ -645,12 +666,6 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .term-ref-count[hidden] { display: none; }
 .term-code:hover, .term-ref:hover { color: var(--text); border-color: var(--accent); background: var(--surface-2); }
 .term-code[hidden], .term-ref[hidden] { display: none; }
-/* Claude session id: show the full UUID when the bar has room, ellipsis it when
-   it doesn't (flex:0 1 auto + min-width:0 lets it shrink past its content). Click
-   copies the full id (wired in terminal.js); the title shows the complete value.
-   The flex override matters — `.termbar code` is flex:none, which would never shrink. */
-.term-claude { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; color: var(--faint); }
-.term-claude:hover { color: var(--text); border-color: var(--accent); }
 /* Same-panel agent switcher in the dock bar. The panel is the context, the list
    is its agents; picking one only moves the dock to that agent's session. */
 .termbar { position: relative; }
@@ -990,7 +1005,12 @@ body[data-page-loading] > :not(#boot) { visibility: hidden; }
   }
   #term-back .j-icon { --icon-size: 20px; }
   #term-back:active { background: var(--surface-2); }
-  #term-attach, .term-claude { display: none; }
+  .term-details { width: 44px; height: 44px; padding: 0; border-radius: 12px; background: transparent; }
+  .term-details .j-icon { --icon-size: 18px; }
+  .term-details-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .session-details-dialog { padding: 20px; }
+  .session-details-dialog button { min-height: 44px; }
   #term-title { flex: 1; max-width: none; font-size: 13px; text-align: left; padding-right: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .term-code, .term-ref { width: 44px; height: 44px; padding: 0; border-radius: 12px; background: transparent; }
   .term-ref { position: relative; }
