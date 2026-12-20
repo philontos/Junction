@@ -9,7 +9,6 @@
 .agent-tab { position:relative; flex:none; min-width:146px; max-width:230px; padding:8px 12px 10px; margin:0; border:1px solid transparent; border-radius:10px; background:transparent; color:var(--muted); text-align:left; }
 .agent-tab:hover { background:var(--surface-2); color:var(--text); }
 .agent-tab.is-current { color:var(--text); background:color-mix(in srgb,var(--accent) 7%,var(--surface)); border-color:color-mix(in srgb,var(--accent) 23%,var(--border)); }
-.agent-tab.is-current::after { content:''; position:absolute; bottom:4px; left:12px; right:12px; height:2px; background:var(--accent); border-radius:2px; }
 .agent-tab-title { display:flex; gap:7px; align-items:center; min-width:0; }
 .agent-tab-title strong { font-size:12px; font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .agent-navigation .sdot, .agent-result .sdot { width:6px; height:6px; flex:none; box-shadow:none; animation:none; }
