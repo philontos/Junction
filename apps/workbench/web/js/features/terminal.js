@@ -17,11 +17,13 @@ import { mountTerminalStartup } from "./terminal-startup.js";
 import { createTerminalMenu } from "./terminal-menu.js";
 import { createTerminalBrowse } from "./terminal-browse.js";
 import { createTerminalChannel, TERMINAL_PROTOCOL } from "../core/terminal-channel.js";
+import { createSessionDetails } from "./session-details.js";
 
 // taskId -> { id, pane, term, fit, ws, query, agent, title, attach,
 //             codeTarget, referenceTarget, resizeKey }
 const panes = new Map();
 let activeId = null;   // the task whose pane is currently visible (null = none)
+let sessionDetails;
 let openCodeView = null;
 const RETRY_MIN_MS = 500, RETRY_MAX_MS = 10000, CONNECT_TIMEOUT_MS = 10000;
 const STABLE_CONNECTION_MS = 10000;
@@ -200,6 +202,7 @@ function fitActive() {
 }
 
 export function initTerm() {
+  sessionDetails = createSessionDetails($("term-details"));
   window.addEventListener("resize", fitActive);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") reconnectActive();
@@ -219,22 +222,6 @@ export function initTerm() {
   $("term-ref").addEventListener("click", () => {
     const target = activeId != null ? panes.get(activeId)?.referenceTarget : null;
     if (target && openReference) openReference(target);
-  });
-  // click the Claude session-id chip → copy the full uuid (dataset.sid, never the
-  // possibly-truncated visible text) to the clipboard.
-  $("term-claude").addEventListener("click", () => {
-    const sid = $("term-claude").dataset.sid;
-    if (!sid) return;
-    navigator.clipboard.writeText(sid)
-      .then(() => toast(I18N.t("toast.claudeCopied"), "success"))
-      .catch(() => {});
-  });
-  $("term-attach").addEventListener("click", () => {
-    const attach = $("term-attach").dataset.attach;
-    if (!attach) return;
-    navigator.clipboard.writeText(attach)
-      .then(() => toast(I18N.t("toast.attachCopied"), "success"))
-      .catch(() => {});
   });
 }
 
@@ -501,28 +488,9 @@ function applyBar(p) {
   // language switch won't overwrite the title back to "Not connected".
   $("term-title").removeAttribute("data-i18n");
   $("term-title").textContent = p.title;
-  $("term-attach").dataset.attach = p.attach || "";
-  $("term-attach").disabled = !p.attach;
-  applyClaude(p.claude);
+  sessionDetails?.update(p);
   applyReferenceTarget(p.referenceTarget);
   applyCodeTarget(p.codeTarget);
-}
-
-// Fill (or hide) the Claude-session-id chip. The raw id is stashed in dataset.sid
-// so the click handler copies the FULL uuid even when the bar truncated it; title
-// shows it complete on hover. Empty (local shell tasks, or claude not booted) hides.
-function applyClaude(sid) {
-  const el = $("term-claude");
-  if (sid) {
-    el.dataset.sid = sid;
-    el.textContent = "claude: " + sid;
-    el.title = sid + " — " + I18N.t("term.claudeCopy");
-    el.style.display = "";
-  } else {
-    delete el.dataset.sid;
-    el.textContent = "";
-    el.style.display = "none";
-  }
 }
 
 function applyCodeTarget(target) {
@@ -561,14 +529,12 @@ export function setTaskReferences(taskId, nodeId, references) {
   if (activeId === paneId) applyReferenceTarget(p.referenceTarget);
 }
 
-// Update a task's stored Claude session id and, if it's the visible pane, the bar.
-// Called from the task poll so the chip appears as soon as claude writes its id,
-// without waiting for a reconnect.
+// Keep open details current when the task poll discovers the native session id.
 export function setClaudeSession(taskId, sid) {
   const p = panes.get(taskId);
   if (!p || p.claude === (sid || "")) return;
   p.claude = sid || "";
-  if (activeId === taskId) applyClaude(p.claude);
+  if (activeId === taskId) sessionDetails?.update(p);
 }
 
 // Intercept an image paste (screenshot in clipboard) and route it to the pane's
@@ -649,6 +615,7 @@ export function detachDock() {
 // The terminal column is permanent (col3); the empty-state overlay shows when no
 // pane is attached. showPane() hides it; disposing the last/active pane re-shows it.
 export function showTermEmpty() {
+  sessionDetails?.update(null);
   if (onEmpty) onEmpty();
   applyReferenceTarget(null);
   applyCodeTarget(null);
@@ -689,9 +656,7 @@ function hidePendingView() {
 function pendingBar(title) {
   $("term-title").removeAttribute("data-i18n");
   $("term-title").textContent = title;
-  $("term-attach").dataset.attach = "";
-  $("term-attach").disabled = true;
-  applyClaude("");
+  sessionDetails?.update(null);
   applyReferenceTarget(null);
   applyCodeTarget(null);
 }

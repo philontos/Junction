@@ -14,7 +14,7 @@ const main = readFileSync(new URL("../main.js", import.meta.url), "utf8");
 test("task code action lives at the right edge of the tmux bar, not on cards", () => {
   const bar = html.match(/<div class="termbar">([\s\S]*?)<\/div>\s*<!-- mobile-only/)?.[1] || "";
   assert.match(bar, /id="term-code"/);
-  assert.ok(bar.indexOf('id="term-code"') > bar.indexOf('id="term-claude"'));
+  assert.ok(bar.indexOf('id="term-code"') > bar.indexOf('id="term-details"'));
   assert.doesNotMatch(tasks, /class="card-code"/);
   assert.doesNotMatch(hosts, /class="card-code"/);
   assert.match(terminal, /applyCodeTarget\(p\.codeTarget\)/);

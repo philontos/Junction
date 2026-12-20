@@ -76,6 +76,16 @@
       "term.attachCopy": "点击复制 tmux attach 命令",
       "term.empty": "点左侧任务进入终端",
       "term.claudeCopy": "点击复制完整 session id",
+      "sessionDetails.title": "会话详情",
+      "sessionDetails.close": "关闭",
+      "sessionDetails.attach": "终端连接（Attach）",
+      "sessionDetails.attachHelp": "复制命令后，在对应设备的终端中连接会话。",
+      "sessionDetails.sessionHelp": "用于定位记录、恢复会话和排查问题。",
+      "sessionDetails.copyCommand": "复制命令",
+      "sessionDetails.copyId": "复制 ID",
+      "sessionDetails.unavailable": "暂未提供",
+      "sessionDetails.copied": "已复制",
+      "sessionDetails.copyFailed": "复制失败，请选中文字手动复制。",
 
       // read-only repository tree + task diff explorer
       "code.open": "查看代码",
@@ -574,6 +584,16 @@
       "term.attachCopy": "Click to copy the tmux attach command",
       "term.empty": "Pick a task on the left to open its terminal",
       "term.claudeCopy": "Click to copy the full session id",
+      "sessionDetails.title": "Session details",
+      "sessionDetails.close": "Close",
+      "sessionDetails.attach": "Terminal connection (Attach)",
+      "sessionDetails.attachHelp": "Copy the command and run it in the corresponding device’s terminal to connect.",
+      "sessionDetails.sessionHelp": "Use this ID to locate history, resume the session or troubleshoot issues.",
+      "sessionDetails.copyCommand": "Copy command",
+      "sessionDetails.copyId": "Copy ID",
+      "sessionDetails.unavailable": "Not available yet",
+      "sessionDetails.copied": "Copied",
+      "sessionDetails.copyFailed": "Copy failed. Select the text and copy it manually.",
 
       // read-only repository tree + task diff explorer
       "code.open": "Browse code",

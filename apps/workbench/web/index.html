@@ -55,9 +55,10 @@
       </button>
       <div id="term-panel-menu" class="panel-menu" hidden role="group"></div>
       <span id="term-status" class="term-status" role="status" aria-live="polite"></span>
-      <button id="term-attach" class="attach-btn" type="button" data-i18n="term.attach" data-i18n-title="term.attachCopy"></button>
-      <code id="term-claude" class="term-claude" style="display:none"></code>
       <span class="termbar-spacer" style="flex:1"></span>
+      <button id="term-details" class="term-details" type="button" hidden data-i18n-title="sessionDetails.title" aria-haspopup="dialog" aria-controls="session-details" aria-expanded="false">
+        <span class="j-icon" data-icon="info" aria-hidden="true"></span><span class="term-details-label" data-i18n="sessionDetails.title"></span>
+      </button>
       <button id="term-ref" class="term-ref" type="button" data-i18n-title="runtimeRef.open" aria-label="Add reference" hidden>
         <span class="term-ref-plus" aria-hidden="true"><span class="j-icon" data-icon="plus" aria-hidden="true"></span></span><span class="term-ref-label" data-i18n="runtimeRef.short"></span><span id="term-ref-count" class="term-ref-count" hidden></span>
       </button>
