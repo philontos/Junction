@@ -4,7 +4,6 @@
 .agent-navigation[hidden] { display:none; }
 .has-agent-navigation #term-title { display:none; }
 .has-agent-navigation .term-panel { border-color:transparent; background:transparent; color:var(--text); font-size:13px; font-weight:600; max-width:50%; padding-left:0; }
-.has-agent-navigation .term-panel-count { font-weight:400; font-size:11px; margin-left:5px; }
 .agent-tabs { display:flex; flex:1; min-width:0; gap:6px; overflow:auto; scrollbar-width:none; position:relative; overscroll-behavior-x:contain; touch-action:pan-y pinch-zoom; }
 .agent-tabs::-webkit-scrollbar { display:none; }
 .agent-tab { position:relative; flex:none; min-width:146px; max-width:230px; padding:8px 12px 10px; margin:0; border:1px solid transparent; border-radius:10px; background:transparent; color:var(--muted); text-align:left; }
