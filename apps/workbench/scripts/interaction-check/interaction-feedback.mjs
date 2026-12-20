@@ -103,14 +103,18 @@ try {
     await cdp.evaluate("document.querySelectorAll('#toasts .toast').forEach(node=>node.remove());true");
   }
 
+  test.agent.state(48, {status:'active',turnId:'t',activity:{phase:'tool',tool:'Bash'}});
+  await wait("document.querySelector('.ag-activity[data-phase=tool]')");
   await cdp.evaluate("const input=document.getElementById('ti-field');input.value='检查消息回执';input.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('ti-send').click();true");
   await until(() => test.writes.some(write => write.operation === 'submit'));
   const submitted = test.writes.find(write => write.operation === 'submit');
   await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=pending]')");
-  await wait("document.querySelector('.ag-message-delivery .ag-feedback-icon')?.getAnimations()[0]?.startTime != null");
-  await cdp.evaluate("window.deliverySpinner=document.querySelector('.ag-message-delivery .ag-feedback-icon');window.deliverySpin=deliverySpinner.getAnimations()[0];window.deliverySpinStart=deliverySpin.startTime;true");
+  await wait("document.querySelector('.ag-message-border rect')?.getAnimations()[0]?.startTime != null");
+  assert.ok(await cdp.evaluate("!!(document.querySelector('.ag-activity').compareDocumentPosition(document.querySelector('.ag-message-delivery').closest('article')) & Node.DOCUMENT_POSITION_FOLLOWING)"), 'current tool activity precedes the newly queued user input');
+  await cdp.evaluate("window.deliverySpinner=document.querySelector('.ag-message-border rect');window.deliverySpin=deliverySpinner.getAnimations()[0];window.deliverySpinStart=deliverySpin.startTime;true");
   await pause(2600); // Includes the normal pending-receipt polling cycle.
-  assert.ok(await cdp.evaluate("deliverySpinner.isConnected && deliverySpinner.getAnimations()[0]===deliverySpin && deliverySpin.startTime===deliverySpinStart && deliverySpin.currentTime>2000"), 'pending receipt polling keeps the spinner rotating without resetting its phase');
+  assert.ok(await cdp.evaluate("deliverySpinner.isConnected && deliverySpinner.getAnimations()[0]===deliverySpin && deliverySpin.startTime===deliverySpinStart && deliverySpin.currentTime>2000"), 'pending receipt polling keeps the border moving without resetting its phase');
+  assert.equal(await cdp.evaluate("getComputedStyle(deliverySpinner).strokeWidth"), '1px');
   test.agent.receipt(48, submitted.id, 'delivered');
   await wait("document.querySelector('.rd-delivery.ag-feedback[data-state=delivered]')");
   // Consecutive inputs can be accepted after their acknowledgement times out.
@@ -122,6 +126,7 @@ try {
   const pendingInputs=test.writes.filter(write => write.operation === 'submit').slice(-2);
   for (const input of pendingInputs) test.agent.receipt(48,input.id,'unknown','等待消息确认超时：'+input.id);
   await wait("document.querySelectorAll('.ag-message-delivery[data-state=unknown]').length===2");
+  assert.ok(await cdp.evaluate("[...document.querySelectorAll('.ag-message-delivery[data-state=unknown]')].every(message=>document.querySelector('.ag-activity').compareDocumentPosition(message.closest('article')) & Node.DOCUMENT_POSITION_FOLLOWING)"), 'multiple unconfirmed inputs stay after the current Agent activity');
   assert.equal(await cdp.evaluate("document.getElementById('ti-recover').hidden && document.querySelector('.ag-notice').hidden"),true,'message errors have no duplicate recovery or notice strip');
   assert.ok(!await cdp.evaluate("document.getElementById('term-status').textContent.includes('确认')"));
   await cdp.evaluate("document.getElementById('ti-field').value='尚未发送的草稿';document.getElementById('ti-field').dispatchEvent(new Event('input',{bubbles:true}));true");
@@ -136,6 +141,7 @@ try {
   assert.equal(await cdp.evaluate("document.querySelectorAll('.ag-message-delivery[data-state=unknown]').length"),1,'one acknowledged input cannot clear another unresolved input');
   confirmInput(pendingInputs[0]);
   await wait("!document.querySelector('.ag-message-delivery[data-state=unknown]')");
+  assert.ok(await cdp.evaluate("!!(document.querySelector('.rd-row[data-item^=native-]').compareDocumentPosition(document.querySelector('.ag-activity')) & Node.DOCUMENT_POSITION_FOLLOWING)"), 'confirmed native input belongs before subsequent Agent activity');
   test.agent.receipt(48,pendingInputs[0].id,'unknown','迟到的旧回执');
   await pause(400);
   assert.equal(await cdp.evaluate("document.getElementById('ti-recover').hidden"),true,'an old receipt cannot restore a resolved recovery warning');
@@ -147,6 +153,11 @@ try {
   const failed=test.writes.filter(write=>write.operation==='submit').at(-1);
   test.agent.receipt(48,failed.id,'failed','连接尚未就绪，操作未发送。');
   await wait("document.querySelector('.ag-message-delivery[data-state=failed] .ag-message-retry')");
+  await cdp.evaluate("document.querySelector('.ag-message-delivery[data-state=failed] summary').click();true");
+  await wait("document.querySelector('.ag-message-status[open] .ag-message-detail').textContent.includes('连接尚未就绪')");
+  await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  assert.equal(await cdp.evaluate("document.querySelector('.ag-message-status[open]')"), null);
   await cdp.evaluate("document.getElementById('ti-field').value='继续写另一条';document.getElementById('ti-field').dispatchEvent(new Event('input',{bubbles:true}));true");
   await shot('1440-inline-retry');
   await cdp.evaluate("document.querySelector('.ag-message-delivery[data-state=failed] .ag-message-retry').click();true");
@@ -183,7 +194,7 @@ try {
     const delivery=createMessageDelivery(()=>{});delivery.update({state:'queued'});document.body.append(delivery.node);
     const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     try {
-      await frame();const icon=delivery.node.querySelector('.ag-feedback-icon'),animation=icon.getAnimations()[0],start=animation.startTime;
+      await frame();const icon=delivery.node.querySelector('.ag-message-border rect'),animation=icon.getAnimations()[0],start=animation.startTime;
       const results=[];
       for(const state of ['sending','ready','dispatching']) {
         delivery.update({state});await frame();

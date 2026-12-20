@@ -27,21 +27,41 @@ function feedbackContent(node, state, label = interactionStatus(state)) {
 // Every conversation keeps delivery feedback and its recovery actions with
 // the message. Transport checks stay behind this action, never in the composer.
 export function createMessageDelivery(onRetry, onDelete) {
-  const node = element("div", "ag-message-delivery"), feedback = element("span", "rd-delivery ag-feedback");
-  feedback.setAttribute("role", "status"); feedback.setAttribute("aria-live", "polite");
-  const action = button("重试", () => onRetry?.(), "ag-message-retry");
-  const remove = button("删除", () => onDelete?.(), "ag-message-delete");
-  action.setAttribute("aria-label", "重试这条消息");
-  remove.setAttribute("aria-label", "删除这条发送失败的消息"); node.append(feedback, action, remove);
-  return { node, action, remove, update({ state = "pending", error = "", retrying = false, busy = false, canRetry = ["failed", "unknown"].includes(state) }) {
+  const node = element("div", "ag-message-delivery"), content = element("div", "ag-message-content");
+  node.innerHTML = '<svg class="ag-message-border" aria-hidden="true"><rect x=".5" y=".5" rx="7.5" pathLength="100"></rect></svg>';
+  const actions = element("div", "ag-message-actions"), details = element("details", "ag-message-status");
+  const feedback = element("summary", "rd-delivery ag-feedback"), description = element("div", "ag-message-detail");
+  feedback.addEventListener("click", () => feedback.focus({ preventScroll: true }));
+  const heading = element("strong"), explanation = element("p"), announcement = element("span", "ag-message-announcement");
+  announcement.setAttribute("role", "status"); announcement.setAttribute("aria-live", "polite");
+  description.append(heading, explanation); details.append(feedback, description);
+  const action = button("", () => { details.open = false; onRetry?.(); }, "ag-message-retry");
+  const remove = button("", () => onDelete?.(), "ag-message-delete");
+  action.innerHTML = '<span class="j-icon" data-icon="refresh" aria-hidden="true"></span>';
+  remove.innerHTML = '<span class="j-icon" data-icon="trash" aria-hidden="true"></span>';
+  remove.setAttribute("aria-label", "删除这条发送失败的消息"); remove.title = "删除";
+  actions.append(details, action, remove); node.append(content, actions, announcement);
+  node.addEventListener("keydown", event => {
+    if (event.key === "Escape" && details.open) { event.preventDefault(); event.stopPropagation(); details.open = false; feedback.focus({ preventScroll: true }); }
+  });
+  return { node, content, action, remove, update({ state = "pending", error = "", retrying = false, busy = false, canRetry = ["failed", "unknown"].includes(state) }) {
     const tone = retrying || ["queued", "sending", "retrying", "ready", "dispatching"].includes(state) ? "pending"
       : ["rejected", "canceled"].includes(state) ? "failed" : state === "auth-required" ? "unknown" : state;
     const label = retrying ? "重试中" : ({ queued: "等待发送", sending: "发送中", retrying: "重试中", ready: "等待送达", dispatching: "发送中",
       unknown: "等待送达确认", failed: "发送失败", "auth-required": "等待授权", rejected: "已拒绝", canceled: "已取消" }[state] || interactionStatus(state));
     if (feedback.dataset.state !== tone || feedback.textContent !== label) feedbackContent(feedback, tone, label);
-    feedback.title = error; node.dataset.state = state;
+    feedback.title = label; feedback.setAttribute("aria-label", label + "，查看状态详情");
+    if (heading.textContent !== label) heading.textContent = label;
+    const detailText = error || ({ unknown: "暂时无法确认是否送达。检查状态不会重复发送消息。", delivered: "设备已收到消息，送达不表示 Agent 已完成回答。",
+      failed: "消息发送失败，可以重试或移除这条消息。", pending: "正在等待设备确认送达。" }[tone] || label);
+    if (explanation.textContent !== detailText) explanation.textContent = detailText;
+    if (announcement.textContent !== label) announcement.textContent = label;
+    node.dataset.state = state; node.dataset.tone = tone;
+    action.title = state === "unknown" ? "检查送达状态" : "重试";
+    action.setAttribute("aria-label", state === "unknown" ? "检查送达状态，不重复发送" : "重试这条消息");
     action.hidden = !onRetry || !canRetry; action.disabled = busy || retrying;
     remove.hidden = !onDelete || state !== "failed"; remove.disabled = busy || retrying;
+    if ((document.activeElement === action && action.hidden) || (document.activeElement === remove && remove.hidden)) feedback.focus({ preventScroll: true });
   } };
 }
 
@@ -147,6 +167,9 @@ export function renderAgentRow(s, row) {
     if (command?.args.images?.length) node.append(element("div", "rd-delivery", `${command.args.images.length} 张图片`));
     const delivery = createMessageDelivery(s.retrySubmit && (() => s.retrySubmit(row.commandId)),
       s.removeFailedMessage && (() => s.removeFailedMessage(row.commandId)));
+    // Keep the original text/image nodes intact; receipt updates only repaint
+    // the surrounding border and actions, preserving selection and disclosures.
+    for (const child of [...node.children]) if (!child.classList.contains("rd-role")) delivery.content.append(child);
     const update = () => delivery.update(s.channel.commands.get(row.commandId) || {});
     s.deliveryNodes?.set(row, { node, update });
     update(); node.append(delivery.node);
