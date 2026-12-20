@@ -241,8 +241,9 @@ try {
       const colors=()=>[...paint.children].map(stop=>getComputedStyle(stop).stopColor);
       document.documentElement.dataset.theme='light';const light=colors();
       document.documentElement.dataset.theme='dark';const dark=colors();
-      sibling.node.hidden=true;await frame();sibling.node.remove();await frame();
-      const isolatedPaint=ownPaint && document.getElementById(paintId)===paint && paint.isConnected;
+      sibling.node.hidden=true;await frame();const siblingHidden=sibling.node.getBoundingClientRect().height===0;
+      sibling.node.remove();await frame();
+      const isolatedPaint=ownPaint && siblingHidden && document.getElementById(paintId)===paint && paint.isConnected;
       const themedGradient=new Set(light).size>1 && new Set(dark).size>1 && light.join()!==dark.join();
       const results=[];
       for(const state of ['sending','ready','dispatching']) {
