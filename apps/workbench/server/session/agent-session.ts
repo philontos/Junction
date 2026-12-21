@@ -31,6 +31,7 @@ export class AgentTaskSession {
   private catalogError = "";
   private listeners = new Set<(event: object) => void>();
   private records = new Map<string, { signature: string; operation: string; receipt: Receipt; at: number }>();
+  private acknowledgedInputs = new Set<string>();
   private content = new Map<string, AgentItem>();
   private contentBytes = 0;
   private queue = Promise.resolve();
@@ -87,10 +88,17 @@ export class AgentTaskSession {
   private emit(event: object) { for (const listener of this.listeners) listener(event); }
   private confirmInput(item: AgentItem) {
     if (item.kind !== "user" || !item.clientId) return;
-    const entry = this.records.get(item.clientId);
-    if (entry?.operation !== "submit" || entry.receipt.state === "delivered") return;
-    entry.receipt = { type: "receipt", id: item.clientId, state: "delivered" };
-    this.emit(entry.receipt);
+    this.confirmInputId(item.clientId);
+  }
+  private confirmInputId(id: string) {
+    const entry = this.records.get(id);
+    if (entry && entry.operation !== "submit") return;
+    if (this.acknowledgedInputs.has(id)) return;
+    this.acknowledgedInputs.add(id);
+    while (this.acknowledgedInputs.size > 1000) this.acknowledgedInputs.delete(this.acknowledgedInputs.values().next().value!);
+    const receipt: Receipt = { type: "receipt", id, state: "delivered" };
+    if (entry) entry.receipt = receipt;
+    this.emit(receipt);
   }
   private remember(item: AgentItem) {
     this.confirmInput(item);
@@ -104,7 +112,8 @@ export class AgentTaskSession {
   }
   private event(event: AgentEvent) {
     if (this.closed) return;
-    if (event.type === "item") { this.remember(event.item); this.emit({ type: "item", item: previewItem(event.item) }); }
+    if (event.type === "input-ack") this.confirmInputId(event.id);
+    else if (event.type === "item") { this.remember(event.item); this.emit({ type: "item", item: previewItem(event.item) }); }
     else if (event.type === "delta") {
       const item = this.content.get(event.id) || { id: event.id, turnId: event.turnId, nativeType: "stream", kind: event.kind, text: "" };
       const previous = item[event.field] || "";
@@ -139,8 +148,9 @@ export class AgentTaskSession {
     const existing = this.records.get(id)?.receipt;
     if (existing) return existing;
     // A restarted workbench may have history from the still-running host but
-    // no in-memory operation ledger. Only an exact native input proves delivery.
-    const confirmed = [...this.content.values()].some(item => item.kind === "user" && item.clientId === id);
+    // no in-memory operation ledger. Exact provider acknowledgements and native
+    // user IDs are evidence; unrelated output or matching text never is.
+    const confirmed = this.acknowledgedInputs.has(id) || [...this.content.values()].some(item => item.kind === "user" && item.clientId === id);
     return { type: "receipt", id, state: confirmed ? "delivered" : "unknown" };
   }
   execute(id: string, operation: string, args: any, alive: () => boolean) {

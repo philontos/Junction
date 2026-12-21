@@ -37,6 +37,9 @@ export interface AgentActivity {
   tool?: string; estimatedThinkingTokens?: number; outputTokens?: number; retryAttempt?: number;
 }
 export type AgentEvent =
+  // Exact provider acknowledgement of a submitted client ID, including late
+  // replies. Delivery evidence is separate from immutable native history.
+  | { type: "input-ack"; id: string }
   | { type: "item"; item: AgentItem }
   | { type: "delta"; id: string; turnId: string; field: "text" | "detail"; text: string; kind: AgentItem["kind"] }
   | { type: "state"; state: AgentState }

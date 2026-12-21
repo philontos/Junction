@@ -59,6 +59,30 @@ test("exact native input evidence settles an unknown receipt and survives a late
   await f.session.history();
   assert.equal(f.session.receipt('restored').state, 'delivered', 'a receipt query after reconnect can use exact native history');
 });
+test('provider acknowledgements recover late and reconnected receipts without synthetic history', async t => {
+  const f = await fixture(t), events: any[] = [];
+  f.session.listen(event => events.push(event));
+  f.adapter.submit = async () => { throw new RpcError('ack timed out', true); };
+  for (const id of ['late', 'other']) {
+    f.session.execute(id, 'submit', { text: 'same text', images: [] }, () => true);
+    assert.equal((await f.done(id)).state, 'unknown');
+  }
+  f.emit({ type: 'input-ack', id: 'late' });
+  assert.equal(f.session.receipt('late').state, 'delivered');
+  assert.equal(f.session.receipt('other').state, 'unknown');
+  const count = events.length;
+  f.emit({ type: 'input-ack', id: 'late' });
+  assert.equal(events.length, count, 'repeated evidence does not emit duplicate feedback');
+  f.emit({ type: 'input-ack', id: 'before-node-reconnect' });
+  assert.equal(f.session.receipt('before-node-reconnect').state, 'delivered');
+  assert.deepEqual((await f.session.history()).items, []);
+  f.adapter.submit = async id => {
+    f.emit({ type: 'input-ack', id });
+    throw new RpcError('transport response lost', true);
+  };
+  f.session.execute('racing', 'submit', { text: 'input', images: [] }, () => true);
+  assert.equal((await f.done('racing')).state, 'delivered');
+});
 test("model choices are validated and persisted for this thread, without changing the running model", async t => {
   const f = await fixture(t);
   f.session.execute("bad", "model", { model: "unknown" }, () => true); assert.equal((await f.done("bad")).state, "failed");

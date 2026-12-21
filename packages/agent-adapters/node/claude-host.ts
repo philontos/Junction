@@ -50,7 +50,8 @@ export async function startClaudeHost(binding: ClaudeBinding, testOptions?: Clau
     if (operation === 'shutdown') { setTimeout(() => void close(), 50); return {}; }
     await ready;
     if (operation === 'open') return { cwd: binding.cwd, state: adapter.state, models: await adapter.models(),
-      commands: adapter.commands, capabilities: adapter.capabilities, interactions: [...adapter.interactions.values()] };
+      commands: adapter.commands, capabilities: adapter.capabilities, interactions: [...adapter.interactions.values()],
+      acknowledgedInputs: adapter.acknowledgedInputs };
     if (operation === 'history') return adapter.history(args?.cursor, args?.limit);
     if (operation === 'item') return adapter.item(args?.id, args?.turnId);
     if (operation === 'status') return adapter.status({ quota: args?.quota === true });

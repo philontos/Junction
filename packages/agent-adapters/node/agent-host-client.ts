@@ -46,6 +46,11 @@ export class AgentHostClient implements AgentSession {
     this.state = ready.state; this.commands = ready.commands; this.capabilities = ready.capabilities;
     this.catalog = ready.models;
     this.interactions = new Map(ready.interactions.map((i: AgentInteraction) => [i.id, i]));
+    // A node reconnect can miss live acknowledgements from the task-owned host.
+    // Older hosts omit this additive field; never replay an input to recover it.
+    if (Array.isArray(ready.acknowledgedInputs)) for (const id of ready.acknowledgedInputs.slice(-1000)) {
+      if (typeof id === 'string' && id.length <= 128) this.emit({ type: 'input-ack', id });
+    }
   }
   private receive(frame: any) {
     if (frame.type === 'response') {
