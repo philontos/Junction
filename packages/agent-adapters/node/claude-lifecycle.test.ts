@@ -137,3 +137,40 @@ test('a Claude input echoed after the acknowledgement deadline retains its exact
   assert.equal(item.clientId, 'browser-input'); assert.equal(item.kind, 'user');
   assert.equal((await session.history()).items.find(row => row.id === item.id)?.clientId, 'browser-input');
 });
+test('late Claude reply acknowledgements settle only their exact inputs without inventing user history', async t => {
+  const root = await fixture(t), events: any[] = [], output: any[] = [];
+  let prompt: AsyncIterator<any>, wake: (() => void) | undefined, ended = false;
+  const factory: any = (config: any) => {
+    prompt = config.prompt[Symbol.asyncIterator]();
+    return { initializationResult: async () => ({}), supportedModels: async () => [], supportedCommands: async () => [],
+      async *[Symbol.asyncIterator]() {
+        while (!ended) { if (output.length) yield output.shift(); else await new Promise<void>(resolve => { wake = resolve; }); }
+      }, close() { ended = true; wake?.(); } };
+  };
+  const session = new ClaudeSession({ threadId: 'fixture', cwd: root, binary: '/fixture/claude', projection: path.join(root, 'history') },
+    event => events.push(event), factory);
+  await session.open(); t.after(() => session.close());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const inputs: any[] = [];
+  for (const id of ['first', 'second', 'unconfirmed']) {
+    const uncertain = assert.rejects(session.submit(id, 'same text', []), /尚未确认/);
+    inputs.push((await prompt!.next()).value);
+    t.mock.timers.tick(25001); await uncertain;
+  }
+  const deliver = async (frame: any) => {
+    output.push({ session_id: 'fixture', ...frame }); wake?.();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await deliver({ type: 'result', subtype: 'success', user_message_uuid: 'unrelated', is_error: false });
+  await deliver({ type: 'result', subtype: 'error_during_execution', user_message_uuid: inputs[2].uuid, is_error: true });
+  assert.deepEqual(events.filter(e => e.type === 'input-ack'), []);
+  await deliver({ type: 'stream_event', user_message_uuid: inputs[0].uuid,
+    event: { type: 'message_start', message: { id: 'reply-api', usage: {} } } });
+  assert.deepEqual(events.filter(e => e.type === 'input-ack'), [{ type: 'input-ack', id: 'first' }]);
+  // Batches can name several consumed inputs. Repeated evidence is idempotent.
+  await deliver({ type: 'result', subtype: 'success', user_message_uuid: inputs[1].uuid,
+    user_message_uuids: [inputs[0].uuid, inputs[1].uuid], is_error: false });
+  assert.deepEqual(events.filter(e => e.type === 'input-ack').map(e => e.id), ['first', 'second']);
+  assert.deepEqual(session.acknowledgedInputs, ['first', 'second']);
+  assert.deepEqual((await session.history()).items, [], 'delivery evidence is not a synthetic native message');
+});

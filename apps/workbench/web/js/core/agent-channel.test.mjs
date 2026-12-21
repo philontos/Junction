@@ -85,6 +85,29 @@ test("a different thread clears stale history and interactions", async t => {
   assert.equal(f.channel.state.rows.length, 0); assert.equal(f.channel.interactions.size, 0);
   f.reply({ items: [], cursor: null }); await turn();
 });
+test('view eviction keeps local messages until their own native echo and never replays them', async t => {
+  const f = fixture(t); f.ready(); f.reply({ items: [item('existing')], cursor: null }); await turn();
+  const ids = ['pending', 'delivered', 'failed'].map(text => f.channel.command('submit', { text, images: ['paste-fixture.png'] }));
+  f.channel.receive({ type: 'receipt', id: ids[1], state: 'delivered' });
+  f.channel.receive({ type: 'receipt', id: ids[2], state: 'failed', error: 'not sent' });
+  const localInputs = f.channel.localInputs(); f.channel.close();
+  assert.equal(localInputs.entries.length, 3);
+  assert.ok(localInputs.entries.every(entry => entry.row.local), 'native history is not retained with local sends');
+  const writes = [], recovered = createAgentChannel({ localInputs });
+  t.after(() => recovered.close()); recovered.open(raw => writes.push(JSON.parse(raw)));
+  recovered.receive({ type: 'ready', state: { threadId: 'one', status: 'idle' }, models: [], commands: [] });
+  assert.deepEqual(recovered.state.rows.map(row => row.text), ['pending', 'delivered', 'failed']);
+  assert.deepEqual(ids.map(id => recovered.commands.get(id).state), ['unknown', 'delivered', 'failed']);
+  assert.ok(!writes.some(frame => frame.type === 'command'));
+  const history = writes.find(frame => frame.type === 'request' && frame.operation === 'history');
+  recovered.receive({ type: 'response', id: history.id, result: { items: [item('existing')], cursor: null } }); await turn();
+  assert.equal(recovered.state.rows.filter(row => row.local).length, 3, 'a receipt alone never removes the local text');
+  recovered.receive({ type: 'item', item: { ...item('native', 'delivered'), kind: 'user', clientId: ids[1] } });
+  assert.equal(recovered.state.rows.filter(row => row.text === 'delivered').length, 1);
+  assert.equal(recovered.localInputs().entries.length, 2);
+  recovered.receive({ type: 'ready', state: { threadId: 'replacement' }, models: [], commands: [] });
+  assert.equal(recovered.state.rows.length, 0); assert.equal(recovered.commands.size, 0, 'receipt and retry state cannot cross native sessions');
+});
 test("first paint can precede bounded background history and slow models without losing live updates", async t => {
   const f = fixture(t);
   f.channel.receive({ type: "ready", state: { threadId: "one" }, models: [], modelsLoading: true, commands: [] });

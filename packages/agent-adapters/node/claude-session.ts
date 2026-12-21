@@ -66,6 +66,8 @@ export class ClaudeSession implements AgentSession {
   private answers = new Map<string, { promise: Promise<any>; resolve: (value: any) => void; parse: (value: any) => any }>();
   private acks = new Map<string, { id: string; resolve: () => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private echoed = new Map<string, string>();
+  private acknowledged = new Set<string>();
+  get acknowledgedInputs() { return [...this.acknowledged]; }
   private usageByMessage = new Map<string, any>();
   private currentApi = '';
   private contextWindow: number | null = null;
@@ -167,8 +169,16 @@ export class ClaudeSession implements AgentSession {
   }
   private ack(uuid?: string) {
     if (!uuid) return;
-    const pending = this.acks.get(uuid); if (!pending) return;
-    clearTimeout(pending.timer); this.acks.delete(uuid); pending.resolve();
+    const id = this.echoed.get(uuid); if (!id) return;
+    // The promise may have timed out while Claude was compacting/working.
+    // Keep exact acknowledgement evidence independent of that deadline.
+    if (!this.acknowledged.has(id)) {
+      this.acknowledged.add(id);
+      while (this.acknowledged.size > 1000) this.acknowledged.delete(this.acknowledged.values().next().value!);
+      this.emit({ type: 'input-ack', id });
+    }
+    const pending = this.acks.get(uuid);
+    if (pending) { clearTimeout(pending.timer); this.acks.delete(uuid); pending.resolve(); }
   }
   private async consume() {
     try {
@@ -176,8 +186,12 @@ export class ClaudeSession implements AgentSession {
         if (this.stopped) break;
         const event: any = raw;
         if (event.session_id && event.session_id !== this.options.threadId) throw Error('Claude 返回了另一个会话，已拒绝继续执行。');
-        this.ack(event.user_message_uuid);
-        for (const id of event.user_message_uuids || []) this.ack(id);
+        // Error results may echo a failed delivery's queue key. Only a reply,
+        // successful result or explicit consumed-input list proves delivery.
+        if (event.type === 'assistant' || event.type === 'stream_event' || event.type === 'result' && event.subtype === 'success') this.ack(event.user_message_uuid);
+        if (['assistant', 'stream_event', 'result'].includes(event.type) && Array.isArray(event.user_message_uuids)) {
+          for (const id of event.user_message_uuids) this.ack(id);
+        }
         const activity = claudeActivity(event, this.state.activity);
         if (activity && (this.state.status === 'active' || event.type === 'stream_event')) {
           if (event.type === 'stream_event') this.state = { ...this.state, activity };

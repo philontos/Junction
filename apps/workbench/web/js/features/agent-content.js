@@ -54,12 +54,12 @@ export function createMessageDelivery(onRetry, onDelete) {
   return { node, content, action, remove, update({ state = "pending", error = "", retrying = false, busy = false, canRetry = ["failed", "unknown"].includes(state) }) {
     const tone = retrying || ["queued", "sending", "retrying", "ready", "dispatching"].includes(state) ? "pending"
       : ["rejected", "canceled"].includes(state) ? "failed" : state === "auth-required" ? "unknown" : state;
-    const label = retrying ? "重试中" : ({ queued: "等待发送", sending: "发送中", retrying: "重试中", ready: "等待送达", dispatching: "发送中",
+    const label = retrying ? (state === "unknown" ? "正在核对送达状态" : "重试中") : ({ queued: "等待发送", sending: "发送中", retrying: "重试中", ready: "等待送达", dispatching: "发送中",
       unknown: "等待送达确认", failed: "发送失败", "auth-required": "等待授权", rejected: "已拒绝", canceled: "已取消" }[state] || interactionStatus(state));
     if (feedback.dataset.state !== tone || feedback.textContent !== label) feedbackContent(feedback, tone, label);
     feedback.title = label; feedback.setAttribute("aria-label", label + "，查看状态详情");
     if (heading.textContent !== label) heading.textContent = label;
-    const detailText = error || ({ unknown: "暂时无法确认是否送达。检查状态不会重复发送消息。", delivered: "设备已收到消息，送达不表示 Agent 已完成回答。",
+    const detailText = state === "unknown" ? [error || "暂时无法确认是否送达。", "检查状态不会重复发送消息；确认送达后也仍需等待 Agent 回答。"].join("\n") : error || ({ delivered: "设备已收到消息，送达不表示 Agent 已完成回答。",
       failed: "消息发送失败，可以重试或移除这条消息。", pending: "正在等待设备确认送达。" }[tone] || label);
     if (explanation.textContent !== detailText) explanation.textContent = detailText;
     if (announcement.textContent !== label) announcement.textContent = label;

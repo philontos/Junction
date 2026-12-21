@@ -4,12 +4,21 @@ import { projectContext, updateContextFields } from "../../../../../packages/age
 export const AGENT_PROTOCOL = "junction-agent/1";
 const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
 const messageOperation = operation => operation === "submit" || operation === "side";
-export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid = uid } = {}) {
+export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid = uid, localInputs = null } = {}) {
   let write = null, generation = 0, sequence = 0, runtimeVersion = 0, timer = null;
   let tailTimer = null, tailRequested = false, tailVersion = 0, tailAttempt = 0;
   const requests = new Map(), commands = new Map(), items = new Map(), interactions = new Map(), checks = new Map();
   const state = { connected: false, error: "", rows: [], models: [], modelsLoading: false, modelsError: "", commands: [], selection: null, runtime: null,
     cursor: null, loading: false, loaded: false, recentPending: false, backgroundLoading: false, loadingOlder: false, olderRequested: false, historyError: "" };
+  // An evicted view releases its transcript/DOM, not the person's local sends.
+  // These copies are never native history and restoring them never sends input.
+  if (localInputs) {
+    if (localInputs.threadId) state.runtime = { threadId: localInputs.threadId, status: "connecting" };
+    for (const { row, command } of localInputs.entries) {
+      state.rows.push({ ...row });
+      commands.set(command.id, { ...command, state: command.state === "pending" ? "unknown" : command.state, retrying: false, retryOnConnect: false });
+    }
+  }
   const notify = kind => change(state, kind);
   function clearTail() {
     clearTimeout(tailTimer); tailTimer = null; tailRequested = false; tailAttempt = 0; tailVersion++;
@@ -165,7 +174,7 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     let frame;
     try { frame = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { state.error = "此节点尚未支持统一会话，请升级节点。"; notify("error"); return; }
     if (frame.type === "ready") {
-      if (state.runtime && state.runtime.threadId !== frame.state.threadId) { clearTail(); items.clear(); state.rows = []; state.cursor = null; state.loaded = false; }
+      if (state.runtime && state.runtime.threadId !== frame.state.threadId) { clearTail(); items.clear(); commands.clear(); state.rows = []; state.cursor = null; state.loaded = false; }
       state.connected = true; state.error = ""; state.runtime = frame.state; runtimeVersion++;
       state.models = frame.models; state.modelsLoading = !!frame.modelsLoading; state.modelsError = frame.modelsError || "";
       state.commands = frame.commands; state.capabilities = frame.capabilities || {}; state.selection = frame.selection;
@@ -264,6 +273,10 @@ export function createAgentChannel({ change = () => {}, receipt = () => {}, uuid
     notify("offline");
   }
   return { state, commands, interactions, receive, command, retrySubmit, removeFailedMessage, request, history, close,
+    localInputs() {
+      return { threadId: state.runtime?.threadId, entries: state.rows.filter(row => row.local && commands.has(row.commandId))
+        .map(row => ({ row: { ...row }, command: { ...commands.get(row.commandId), retrying: false, retryOnConnect: false } })) };
+    },
     prefetch() {
       if (state.recentPending && state.connected && !state.loading && !state.error) return history(true, { limit: 36, background: true });
     },

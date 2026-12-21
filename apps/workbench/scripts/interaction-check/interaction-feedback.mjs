@@ -6,6 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const test = await fixture({ unified: true, built: true });
+const evictionTasks = Array.from({ length: 6 }, (_, i) => ({ ...test.tasks.find(task => task.id === 48),
+  id: 101 + i, session: 'feedback-eviction-' + i, title: '缓存切换 ' + i }));
+test.tasks.push(...evictionTasks);
+for (const task of evictionTasks) test.agent.replaceHistory(task.id, [{ id: 'fixture-' + task.id, turnId: 'fixture',
+  kind: 'assistant', nativeType: 'fixture', text: '隔离的切换测试会话 ' + task.id }]);
 const browser = await launchBrowser().catch(async error => { await test.close(); throw error; });
 const { cdp, wait } = browser;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -147,6 +152,7 @@ try {
   await cdp.evaluate("document.getElementById('ti-field').value='尚未发送的草稿';document.getElementById('ti-field').dispatchEvent(new Event('input',{bubbles:true}));true");
   await cdp.evaluate("document.querySelector('.ag-message-delivery[data-state=unknown] .ag-message-retry').click();true");
   await wait("document.querySelector('.ag-message-delivery[data-state=unknown] .ag-message-retry:disabled')");
+  assert.equal(await cdp.evaluate("document.querySelector('.ag-message-delivery[data-state=unknown] .ag-feedback').textContent"), '正在核对送达状态');
   await wait("document.querySelector('.ag-message-delivery[data-state=unknown] .ag-message-retry:enabled')");
   assert.equal(test.writes.filter(write=>write.operation==='submit').length,3,'an unknown input is checked without replay');
   await shot('320-inline-retry');
@@ -255,7 +261,26 @@ try {
     } finally {delivery.node.remove();sibling.node.remove();document.documentElement.dataset.theme=theme;}
   })()`);
   assert.deepEqual(phases, {results:[{label:'发送中',continuous:true},{label:'等待送达',continuous:true},{label:'发送中',continuous:true}],settled:true,isolatedPaint:true,themedGradient:true}, 'delivery keeps its themed gradient and rotation when sibling messages hide, disappear or change phase');
+  const writesBeforeEviction = test.writes.filter(write => write.operation === 'submit').length;
+  await cdp.evaluate("(()=>{connect(48);const input=document.getElementById('ti-field');input.value='缓存回收后仍要保留这条消息';input.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('ti-send').click();})()");
+  await until(() => test.writes.filter(write => write.operation === 'submit').length === writesBeforeEviction + 1);
+  const evictedInput = test.writes.filter(write => write.operation === 'submit').at(-1);
+  test.agent.receipt(48, evictedInput.id, 'delivered');
+  const evictedMessage = `.ag-session:not([hidden]) [data-item="local:${evictedInput.id}"]`;
+  await wait(`document.querySelector(${JSON.stringify(evictedMessage)})?.querySelector('.ag-message-delivery[data-state=delivered]')`);
+  await cdp.evaluate(`window.evictedView=document.querySelector(${JSON.stringify(evictedMessage)}).closest('.ag-session');true`);
+  for (const task of evictionTasks) {
+    await cdp.evaluate(`connect(${task.id});true`);
+    await wait(`document.querySelector('.ag-session:not([hidden]) [data-item="fixture-${task.id}"]')`);
+  }
+  assert.equal(await cdp.evaluate('evictedView.isConnected'), false, 'transcript cache still releases old DOM');
+  await cdp.evaluate('connect(48);true');
+  await wait(`document.querySelector(${JSON.stringify(evictedMessage)})?.querySelector('.ag-message-delivery[data-state=delivered]')`);
+  assert.match(await cdp.evaluate(`document.querySelector(${JSON.stringify(evictedMessage)}).textContent`), /缓存回收后仍要保留/);
+  assert.equal(test.writes.filter(write => write.operation === 'submit').length, writesBeforeEviction + 1, 'reopening never sends again');
+  confirmInput(evictedInput);
+  await wait(`!document.querySelector(${JSON.stringify(evictedMessage)}) && document.querySelector('[data-item="native-${evictedInput.id}"]')`);
   assert.deepEqual(browser.errors, []);
-  console.log('feedback: stable 1440/390/320px layouts; light/dark; reduced motion; preserved fields; explicit retry; no replay on unknown/reconnect; one error notice; shared message receipts; consecutive delayed inputs clear their own warnings without disturbing drafts');
+  console.log('feedback: stable 1440/390/320px layouts; light/dark; reduced motion; preserved fields; explicit retry; no replay on unknown/reconnect; one error notice; shared message receipts; delayed inputs clear only their own warnings; local sends survive transcript eviction without replay');
 } catch (error) { await shot('failure'); throw error; }
 finally { await browser.close(); await test.close(); }
