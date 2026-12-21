@@ -26,10 +26,10 @@ export function initAgentViews(callbacks) {
       for (const s of allSessions()) { s.activity.pause(); disconnect(s); }
     }
     // Desktop tab switching keeps healthy transports; rendering still sleeps.
-    if (document.visibilityState !== "hidden" && active) { schedule(active); connect(active); }
+    if (document.visibilityState !== "hidden" && active) { schedule(active); connect(active); refreshRecent(active); }
   });
   window.addEventListener("pagehide", () => { for (const s of allSessions()) disconnect(s); });
-  window.addEventListener("pageshow", () => { if (active) { schedule(active); connect(active); } });
+  window.addEventListener("pageshow", () => { if (active) { schedule(active); connect(active); refreshRecent(active); } });
 }
 function create(id, target, parent = null, sideId = null, localInputs = null) {
   const root = element("section", "ag-session");
@@ -57,7 +57,7 @@ function create(id, target, parent = null, sideId = null, localInputs = null) {
     removeFailedMessage(commandId) {
       if (s.channel.removeFailedMessage(commandId) && s === active) field.focus({ preventScroll: true });
     },
-    interactionNodes: new Map(), deliveryNodes: new Map(), ws: null, timer: null, timeout: null, warmTimer: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
+    interactionNodes: new Map(), deliveryNodes: new Map(), ws: null, timer: null, timeout: null, warmTimer: null, recentTimer: null, frame: null, retryDelay: 500, startupAttempts: 0, disposed: false, shown: false, lastUsed: Date.now() };
   s.channel = createAgentChannel({ localInputs, change: (_state, kind) => {
     if (kind === "content" || kind === "receipt" || kind === "prepend" || kind === "history" || kind === "ready") s.contentDirty = true;
     schedule(s);
@@ -75,6 +75,7 @@ function create(id, target, parent = null, sideId = null, localInputs = null) {
   return s;
 }
 function selectSession(s) {
+  const returning = active !== s;
   if (active && active !== s) { active.root.hidden = true; active.shown = false; active.activity.pause(); }
   active = s;
   (s.parent || s).showSide = !!s.parent;
@@ -82,6 +83,19 @@ function selectSession(s) {
   if (s.parent) s.parent.lastUsed = s.lastUsed;
   hooks.scope?.(s.id, s.sideId || "");
   document.body.classList.add("agent-unified"); s.view.show(); schedule(s); connect(s);
+  if (returning) refreshRecent(s);
+}
+function refreshRecent(s) {
+  clearTimeout(s.recentTimer); s.recentTimer = null;
+  // Keep the cached conversation and healthy socket. Notifications can be
+  // missed while hidden even without a disconnect; reconcile on return.
+  if (!s.channel.state.connected || !s.channel.state.loaded) return;
+  s.recentTimer = setTimeout(() => {
+    s.recentTimer = null;
+    if (s.shown && !s.disposed && document.visibilityState !== "hidden") {
+      void s.channel.history(false, { limit: 12, background: true });
+    }
+  }, 150); // Fast tab browsing only refreshes the view the person settles on.
 }
 function openSide(parent, sideId, operationId) {
   parent.openedSides ||= new Set();
@@ -149,6 +163,7 @@ function paint(s) {
 function disconnect(s) {
   clearTimeout(s.timer); clearTimeout(s.timeout); s.timer = s.timeout = null;
   clearTimeout(s.warmTimer); s.warmTimer = null;
+  clearTimeout(s.recentTimer); s.recentTimer = null;
   const ws = s.ws; s.ws = null;
   if (ws) { ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null; ws.close(); }
   s.channel.close();
