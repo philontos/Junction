@@ -9,7 +9,7 @@
 .terminal-menu-preview .xterm-viewport { display: none; }
 .terminal-menu-preview .xterm { padding: 0; }
 #term-read { position: relative; }
-.read-session { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
+.read-session { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
   -webkit-overflow-scrolling: touch; scroll-behavior: auto; padding: 18px 20px; scrollbar-gutter: stable; }
 .read-session[hidden] { display: none; }
 .rd-row { display: flow-root; padding-bottom: 4px; overflow-anchor: none; }

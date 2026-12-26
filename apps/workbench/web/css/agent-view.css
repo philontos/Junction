@@ -166,7 +166,9 @@ body.agent-unified .ti-row { padding-left: 0; }
   .ag-jump { width: 40px; height: 40px; min-height: 40px; }
 }
 
-/* Math and tables stay within the transcript column on narrow screens. */
+/* Wide content scrolls inside its own block, never the conversation column. */
+.jx-code-block { min-width: 0; max-width: 100%; }
+.jx-code-block pre { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .jx-table-scroll { max-width: 100%; overflow-x: auto; margin: .8em 0; overscroll-behavior-x: contain; }
 .jx-table { width: 100%; min-width: calc(var(--table-columns) * 160px); table-layout: fixed; border-collapse: collapse; }
 .jx-table th, .jx-table td { padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
