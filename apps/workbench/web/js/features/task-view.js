@@ -12,6 +12,7 @@ import { panelMentionOptions } from "./tasks.js";
 
 const tasks = new Map();
 let active = null, field, status, recovery, recoverLabel, recoverAction, keyButtons = [];
+let composing = false, pendingSubmit = null, submitTimer = null;
 let surface = null;
 export function registerTaskSurface(value) { surface = value; }
 export function refreshTaskSurface() { if (active !== null && surface?.owns(active)) paintStatus(); }
@@ -20,6 +21,7 @@ export function refreshTaskSurface() { if (active !== null && surface?.owns(acti
 export function setTaskSurfaceScope(id, scope) {
   const state = get(id);
   if ((state.scope || "") === scope) return;
+  if (id === active) cancelSubmit();
   state.scope = scope;
   const files = images.items(id).map(image => image.file);
   images.clear(id);
@@ -112,6 +114,7 @@ function paintStatus() {
 }
 
 export function activateTaskView(id, readable) {
+  cancelSubmit();
   capture(); surface?.hide(); closeMention(); active = id;
   const state = get(id); state.readable = !!readable; state.unified = !!agentTarget(id);
   field.value = state.draft;
@@ -124,6 +127,7 @@ export function activateTaskView(id, readable) {
 }
 
 export function deactivateTaskView() {
+  cancelSubmit();
   capture(); surface?.hide(); active = null; closeReading(); closeAgentView();
   document.body.classList.remove("task-open");
   document.body.classList.add("mode-live");
@@ -153,7 +157,32 @@ export function setTaskMode(mode) {
   if (!mobile()) field.focus({ preventScroll: true });
 }
 
+function cancelSubmit() {
+  clearTimeout(submitTimer); submitTimer = null; pendingSubmit = null;
+}
+function settleSubmit() {
+  if (!pendingSubmit || composing) return;
+  clearTimeout(submitTimer);
+  // compositionend can precede the final input, and blur can queue a final
+  // dictation replacement. Read the field after those edits, not on the click.
+  submitTimer = setTimeout(() => {
+    const request = pendingSubmit;
+    cancelSubmit();
+    if (!request || document.hidden || active !== request.id || get(active) !== request.state
+      || (request.state.scope || "") !== request.scope) return;
+    commitSubmit(request.kind);
+  }, 0);
+}
 function submit(kind = "submit") {
+  if (active === null || pendingSubmit) return;
+  if (!mobile() && !composing) { commitSubmit(kind); return; }
+  pendingSubmit = { id: active, state: get(active), scope: get(active).scope || "", kind };
+  // End the native editing session before clearing its marked/dictated range.
+  // A new editing session or conversation switch cancels this pending send.
+  field.blur();
+  settleSubmit();
+}
+function commitSubmit(kind = "submit") {
   if (active === null) return;
   capture();
   const id = active, state = get(id);
@@ -183,7 +212,7 @@ function submit(kind = "submit") {
     const result = submitAgent(id, state.draft, tokens);
     if (!result) return;
     state.draft = ""; state.start = state.end = 0; images.clear(id); field.value = ""; grow();
-    field.focus({ preventScroll: true }); return;
+    if (!mobile()) field.focus({ preventScroll: true }); return;
   }
   const text = [images.text(id), state.draft].filter(Boolean).join("\n");
   if (!text.trim()) return; // a second click must not send an unintended bare Enter
@@ -198,7 +227,7 @@ function submit(kind = "submit") {
   if (kind === "complete") setTaskMode("live");
   else scrollReadingToBottom();
   refreshReading(id);
-  field.focus({ preventScroll: true });
+  if (!mobile()) field.focus({ preventScroll: true });
 }
 
 function sendKey(key) {
@@ -310,6 +339,7 @@ export function initTaskView() {
     scope(id, scope) {
       const state = get(id);
       if ((state.scope || "") === scope) return;
+      if (id === active) cancelSubmit();
       if (id === active) capture();
       state.scopeDrafts ||= new Map();
       state.scopeDrafts.set(state.scope || "", { draft: state.draft, start: state.start, end: state.end, images: images.snapshot(id) });
@@ -358,7 +388,17 @@ export function initTaskView() {
     },
     dispose(id) { disposeAgentView(id); tasks.delete(id); images.clear(id); disposeReading(id); },
   });
-  field.addEventListener("input", () => { capture(); grow(); if (custom(active)) surface.draft(field.value); else if (active !== null && get(active).unified) agentDraftChanged(field.value); if (!custom(active)) paintMention(); });
+  field.addEventListener("compositionstart", () => { cancelSubmit(); composing = true; });
+  field.addEventListener("compositionend", () => { composing = false; settleSubmit(); });
+  field.addEventListener("focus", cancelSubmit);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) cancelSubmit(); });
+  field.addEventListener("input", () => {
+    capture(); grow();
+    if (custom(active)) surface.draft(field.value);
+    else if (active !== null && get(active).unified) agentDraftChanged(field.value);
+    if (!custom(active)) paintMention();
+    settleSubmit();
+  });
   // Moving the caret out of a mention closes the menu; it reopens on the next
   // keystroke that puts the caret back inside one.
   field.addEventListener("click", () => { if (!custom(active)) paintMention(); });
@@ -399,7 +439,7 @@ export function initTaskView() {
     if (!images.add(target.id, files)) issue("image.limit");
   });
   field.addEventListener("keydown", event => {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (composing || event.isComposing || event.keyCode === 229) return;
     if (custom(active)) {
       if (surface.key?.(event)) return;
       if (event.key === "Enter" && !event.shiftKey && (!mobile() || event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
